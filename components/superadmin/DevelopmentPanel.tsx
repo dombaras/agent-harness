@@ -242,7 +242,7 @@ export function DevelopmentPanel({ board, loading, error, retry, onAction }: { b
         <Button size="sm" onClick={() => setDialog({ kind: "add" })}><Plus className="me-1 h-4 w-4" />{t("add")}</Button>
       </div>
 
-      <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 md:grid-cols-3">
         <Column title={t("open")} count={board.open.length}>
           {board.open.length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : board.open.map(row => (
             <CardShell key={row.id}>
@@ -290,19 +290,21 @@ export function DevelopmentPanel({ board, loading, error, retry, onAction }: { b
           ))}
         </Column>
 
-        <Column title={t("done")} count={board.archive.length}>
-          {board.archive.length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : board.archive.map(row => (
-            <CardShell key={row.id}>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-muted-foreground">{row.id}</span>
-                <EpicBadge epicKey={row.epic} epics={board.epics} />
-              </div>
-              <p className="text-sm font-medium text-start">{row.task}</p>
-              {row.closed && <p className="break-words text-xs text-muted-foreground">{row.closed}</p>}
-            </CardShell>
-          ))}
-        </Column>
       </div>
+
+      <details className="rounded-lg border bg-muted/30">
+        <summary className="cursor-pointer px-3 py-2 text-sm font-semibold">{t("done")} <Badge variant="secondary" className="ms-2">{board.archive.length}</Badge></summary>
+        <div className="divide-y border-t">
+          {board.archive.length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : [...board.archive].reverse().map(row => (
+            <div key={row.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <span className="text-xs font-mono text-muted-foreground">{row.id}</span>
+              <EpicBadge epicKey={row.epic} epics={board.epics} />
+              <strong className="min-w-0 flex-1 text-sm font-medium text-start">{row.task}</strong>
+              {row.closed && <span className="break-words text-xs text-muted-foreground">{row.closed}</span>}
+            </div>
+          ))}
+        </div>
+      </details>
 
       {board.frozen.length > 0 && (
         <details className="rounded-lg border bg-muted/30">
