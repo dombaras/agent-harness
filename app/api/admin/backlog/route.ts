@@ -1,0 +1,81 @@
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { NextResponse } from "next/server";
+import { requireSuperadmin } from "@/lib/auth";
+
+const ACTIONS = ["add", "take", "archive", "freeze", "priority"] as const;
+const PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
+type Action = (typeof ACTIONS)[number];
+type Priority = (typeof PRIORITIES)[number];
+
+function scriptPath() {
+  return path.join(process.cwd(), "scripts", "backlog.js");
+}
+
+function run(args: string[]) {
+  return execFileSync("node", [scriptPath(), ...args], { cwd: process.cwd(), encoding: "utf8" }).trim();
+}
+
+function board() {
+  return JSON.parse(run(["list", "--json"]));
+}
+
+function text(value: unknown) {
+  return typeof value === "string" ? value.trim() : undefined;
+}
+
+function scriptError(error: unknown) {
+  if (typeof error === "object" && error !== null && "stderr" in error) {
+    const stderr = (error as { stderr?: string | Buffer }).stderr;
+    if (stderr) return String(stderr).trim();
+  }
+  return error instanceof Error ? error.message : "Backlog action failed.";
+}
+
+export async function GET(request: Request) {
+  const auth = await requireSuperadmin(request);
+  if (auth instanceof NextResponse) return auth;
+  try {
+    return NextResponse.json(board());
+  } catch (error) {
+    return NextResponse.json({ error: scriptError(error) }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  const auth = await requireSuperadmin(request);
+  if (auth instanceof NextResponse) return auth;
+
+  try {
+    const body = await request.json() as Record<string, unknown>;
+    const action = text(body.action)?.toLowerCase() as Action | undefined;
+    const id = text(body.id);
+    const priority = text(body.priority)?.toUpperCase() as Priority | undefined;
+    const task = text(body.task);
+    const evidence = text(body.evidence);
+    const handoff = text(body.handoff);
+    const why = text(body.why);
+    const reopen = text(body.reopen);
+    const closed = text(body.closed);
+
+    if (!action || !ACTIONS.includes(action)) throw new Error("action must be add, take, archive, freeze, or priority");
+    if (id && !/^(?:F|T)-\d+$/i.test(id)) throw new Error("id must match F-123 or T-123");
+    if (priority && !PRIORITIES.includes(priority)) throw new Error("priority must be P1, P2, P3, or P4");
+    if (action === "add" && !task) throw new Error("task is required for add");
+    if (action !== "add" && !id) throw new Error("id is required for this action");
+    if (action === "priority" && !priority) throw new Error("priority is required for priority action");
+    if (action === "freeze" && (!why || !reopen)) throw new Error("why and reopen are required for freeze");
+
+    let args: string[];
+    if (action === "add") args = ["add", task!, ...(priority ? ["--p", priority] : []), ...(evidence ? ["--evidence", evidence] : [])];
+    else if (action === "take") args = ["take", id!, ...(handoff ? ["--handoff", handoff] : [])];
+    else if (action === "archive") args = ["archive", id!, ...(closed ? ["--closed", closed] : [])];
+    else if (action === "freeze") args = ["freeze", id!, "--why", why!, "--reopen", reopen!];
+    else args = ["priority", id!, "--p", priority!];
+
+    const result = run(args);
+    return NextResponse.json({ ok: true, result, board: board() });
+  } catch (error) {
+    return NextResponse.json({ error: scriptError(error) }, { status: 400 });
+  }
+}
