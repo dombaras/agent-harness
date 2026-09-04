@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth";
+import { realtimeBus } from "@/lib/realtime-events";
 
 const ACTIONS = ["add", "take", "queue", "archive", "freeze", "priority", "epic"] as const;
 const PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
@@ -79,6 +80,7 @@ export async function POST(request: Request) {
     else args = ["epic", id!, "--to", to!];
 
     const result = run(args);
+    realtimeBus.dispatchGlobal({ type: "backlog_changed", data: { action, result } });
     return NextResponse.json({ ok: true, result, board: board() });
   } catch (error) {
     return NextResponse.json({ error: scriptError(error) }, { status: 400 });
