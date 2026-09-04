@@ -3,7 +3,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth";
 
-const ACTIONS = ["add", "take", "archive", "freeze", "priority", "epic"] as const;
+const ACTIONS = ["add", "take", "queue", "archive", "freeze", "priority", "epic"] as const;
 const PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
 type Action = (typeof ACTIONS)[number];
 type Priority = (typeof PRIORITIES)[number];
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     const epic = text(body.epic);
     const to = text(body.to);
 
-    if (!action || !ACTIONS.includes(action)) throw new Error("action must be add, take, archive, freeze, priority, or epic");
+    if (!action || !ACTIONS.includes(action)) throw new Error("action must be add, take, queue, archive, freeze, priority, or epic");
     if (id && !/^(?:F|T)-\d+$/i.test(id)) throw new Error("id must match F-123 or T-123");
     if (priority && !PRIORITIES.includes(priority)) throw new Error("priority must be P1, P2, P3, or P4");
     if (action === "add" && !task) throw new Error("task is required for add");
@@ -72,6 +72,7 @@ export async function POST(request: Request) {
     let args: string[];
     if (action === "add") args = ["add", task!, ...(priority ? ["--p", priority] : []), ...(evidence ? ["--evidence", evidence] : []), ...(epic ? ["--epic", epic] : [])];
     else if (action === "take") args = ["take", id!, ...(handoff ? ["--handoff", handoff] : [])];
+    else if (action === "queue") args = ["queue", id!];
     else if (action === "archive") args = ["archive", id!, ...(closed ? ["--closed", closed] : [])];
     else if (action === "freeze") args = ["freeze", id!, "--why", why!, "--reopen", reopen!];
     else if (action === "priority") args = ["priority", id!, "--p", priority!];
