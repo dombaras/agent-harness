@@ -2,9 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { useAuth, type SessionUser } from "@/components/SessionAuthProvider";
+import { type SessionUser } from "@/components/SessionAuthProvider";
 import { DevelopmentPanel, type BacklogAction, type BacklogBoard } from "@/components/superadmin/DevelopmentPanel";
-import { DownloadScreen, LoadingScreen, LoginScreen } from "@/components/superadmin/AuthScreens";
+import { requireSuperAdmin } from "@/components/superadmin/AuthScreens";
 
 function DevelopmentDashboard({ currentUser }: { currentUser: SessionUser }) {
   const t = useTranslations("Superadmin");
@@ -19,10 +19,4 @@ function DevelopmentDashboard({ currentUser }: { currentUser: SessionUser }) {
   return <div className="space-y-8"><header><p className="text-sm text-muted-foreground">{t("signedInAs", { name: currentUser.name })}</p><h1 className="text-3xl font-bold tracking-tight">{t("development.title")}</h1><p className="text-muted-foreground">{t("development.subtitle")}</p></header><DevelopmentPanel board={board} loading={loading} error={error} retry={() => void loadBacklog()} onAction={saveBacklogAction} /></div>;
 }
 
-export default function DevelopmentPage() {
-  const { currentUser, isLoading } = useAuth();
-  if (isLoading) return <LoadingScreen />;
-  if (!currentUser) return <LoginScreen />;
-  if (currentUser.role !== "SUPER_ADMIN") return <DownloadScreen />;
-  return <DevelopmentDashboard currentUser={currentUser} />;
-}
+export default requireSuperAdmin(DevelopmentDashboard);
