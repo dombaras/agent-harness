@@ -1,39 +1,20 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { ArrowRight, Check, Database, ExternalLink, ListTodo, MoreHorizontal, Plus, Snowflake } from "lucide-react";
+import { ArrowRight, Check, Database, ExternalLink, ListTodo, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StateError } from "@/components/superadmin/StateError";
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup,
-  DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent,
-  DropdownMenuSubTrigger, DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { CardMenu } from "@/components/superadmin/backlog/CardMenu";
+import { AddDialog } from "@/components/superadmin/backlog/AddDialog";
+import { ArchiveDialog } from "@/components/superadmin/backlog/ArchiveDialog";
+import { FreezeDialog } from "@/components/superadmin/backlog/FreezeDialog";
+import type { BacklogAction, BacklogBoard } from "@/components/superadmin/backlog/types";
 
-export interface BacklogBoard {
-  epics: { key: string; label: string; goal: string }[];
-  active: string[];
-  inprogress: { id: string; epic: string; task: string; handoff: string }[];
-  queued: { id: string; priority: string; epic: string; task: string; evidence: string }[];
-  open: { id: string; priority: string; epic: string; task: string; evidence: string }[];
-  frozen: { id: string; epic: string; task: string; condition: string }[];
-  archive: { id: string; epic: string; task: string; closed: string }[];
-}
-
-export type BacklogAction = {
-  action: "add" | "take" | "queue" | "archive" | "freeze" | "priority" | "epic";
-  id?: string; priority?: string; task?: string; evidence?: string; handoff?: string; why?: string; reopen?: string; closed?: string; epic?: string; to?: string;
-};
-
-type ActionFn = (payload: BacklogAction) => Promise<boolean>;
+export type { BacklogAction, BacklogBoard } from "@/components/superadmin/backlog/types";
 
 const PRIORITY_TONE: Record<string, string> = {
   P1: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400",
@@ -75,148 +56,8 @@ function EmptyColumn({ children }: { children: ReactNode }) {
   return <p className="px-1 py-6 text-center text-xs text-muted-foreground">{children}</p>;
 }
 
-function CardMenu({ id, priority, epic, epics, withPriority, withEpic, withFreeze, withArchive, onAction, onFreeze, onArchive }: {
-  id: string; priority: string; epic: string; epics: BacklogBoard["epics"];
-  withPriority: boolean; withEpic: boolean; withFreeze: boolean; withArchive: boolean;
-  onAction: ActionFn; onFreeze: () => void; onArchive: () => void;
-}) {
-  const t = useTranslations("Superadmin.development");
-  const hasSubmenu = withPriority || withEpic;
-  const hasActions = withFreeze || withArchive;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
-          <MoreHorizontal className="h-4 w-4" />
-          <span className="sr-only">{t("more")}</span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {withPriority && (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t("setPriority")}</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup value={priority} onValueChange={v => void onAction({ action: "priority", id, priority: v })}>
-                {["P1", "P2", "P3", "P4"].map(p => <DropdownMenuRadioItem key={p} value={p}>{p}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        )}
-        {withEpic && (
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>{t("assignEpic")}</DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              <DropdownMenuRadioGroup value={epic} onValueChange={v => void onAction({ action: "epic", id, to: v })}>
-                <DropdownMenuRadioItem value="?">{t("unassigned")}</DropdownMenuRadioItem>
-                {epics.map(e => <DropdownMenuRadioItem key={e.key} value={e.key}>{e.label}</DropdownMenuRadioItem>)}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        )}
-        {hasSubmenu && hasActions && <DropdownMenuSeparator />}
-        {withFreeze && <DropdownMenuItem onSelect={onFreeze}><Snowflake className="me-2 h-4 w-4" />{t("freeze")}</DropdownMenuItem>}
-        {withArchive && <DropdownMenuItem onSelect={onArchive}><Check className="me-2 h-4 w-4" />{t("archive")}</DropdownMenuItem>}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function CardShell({ children }: { children: ReactNode }) {
   return <div className="space-y-2 rounded-lg border bg-card p-3">{children}</div>;
-}
-
-function AddDialog({ epics, open, onOpenChange, onAction }: { epics: BacklogBoard["epics"]; open: boolean; onOpenChange: (o: boolean) => void; onAction: ActionFn }) {
-  const t = useTranslations("Superadmin.development");
-  const [task, setTask] = useState("");
-  const [priority, setPriority] = useState("P3");
-  const [evidence, setEvidence] = useState("");
-  const [epic, setEpic] = useState("?");
-  const submit = async () => {
-    if (!task.trim()) return;
-    if (await onAction({ action: "add", task: task.trim(), priority, evidence: evidence.trim() || undefined, epic })) {
-      setTask(""); setEvidence(""); setEpic("?"); setPriority("P3");
-      onOpenChange(false);
-    }
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("addItem")}</DialogTitle>
-          <DialogDescription>{t("addItemDesc")}</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <label className="space-y-1 text-sm"><span>{t("task")}</span><Input autoFocus required value={task} onChange={e => setTask(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void submit(); } }} /></label>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="space-y-1 text-sm"><span>{t("priority")}</span><select value={priority} onChange={e => setPriority(e.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm"><option>P1</option><option>P2</option><option>P3</option><option>P4</option></select></label>
-            <label className="space-y-1 text-sm"><span>{t("epic")}</span><select aria-label={t("selectEpic")} value={epic} onChange={e => setEpic(e.target.value)} className="h-10 rounded-md border bg-background px-3 text-sm"><option value="?">{t("unassigned")}</option>{epics.map(e => <option key={e.key} value={e.key}>{e.label}</option>)}</select></label>
-            <label className="space-y-1 text-sm"><span>{t("evidence")}</span><Input value={evidence} onChange={e => setEvidence(e.target.value)} /></label>
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={!task.trim()}>{t("add")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ArchiveDialog({ id, task, open, onOpenChange, onAction }: { id: string; task: string; open: boolean; onOpenChange: (o: boolean) => void; onAction: ActionFn }) {
-  const t = useTranslations("Superadmin.development");
-  const [closed, setClosed] = useState("");
-  const submit = async () => {
-    if (await onAction({ action: "archive", id, closed: closed.trim() || undefined })) {
-      setClosed("");
-      onOpenChange(false);
-    }
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("archive")}</DialogTitle>
-          <DialogDescription>{task}</DialogDescription>
-        </DialogHeader>
-        <label className="space-y-1 text-sm"><span>{t("closedNote")}</span><Input placeholder={t("closedNote")} value={closed} onChange={e => setClosed(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void submit(); } }} /></label>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
-          <Button onClick={() => void submit()}>{t("archive")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function FreezeDialog({ id, task, open, onOpenChange, onAction }: { id: string; task: string; open: boolean; onOpenChange: (o: boolean) => void; onAction: ActionFn }) {
-  const t = useTranslations("Superadmin.development");
-  const [why, setWhy] = useState("");
-  const [reopen, setReopen] = useState("");
-  const submit = async () => {
-    if (!why.trim() || !reopen.trim()) return;
-    if (await onAction({ action: "freeze", id, why: why.trim(), reopen: reopen.trim() })) {
-      setWhy(""); setReopen("");
-      onOpenChange(false);
-    }
-  };
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{t("freeze")}</DialogTitle>
-          <DialogDescription>{task}</DialogDescription>
-        </DialogHeader>
-        <div className="space-y-3">
-          <label className="space-y-1 text-sm"><span>{t("why")}</span><Input value={why} onChange={e => setWhy(e.target.value)} /></label>
-          <label className="space-y-1 text-sm"><span>{t("reopen")}</span><Input value={reopen} onChange={e => setReopen(e.target.value)} /></label>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>{t("cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={!why.trim() || !reopen.trim()}>{t("freeze")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 export function DevelopmentPanel({ board, loading, error, retry, onAction }: { board: BacklogBoard | null; loading: boolean; error: string | null; retry: () => void; onAction: (payload: BacklogAction) => Promise<void> }) {
