@@ -14,7 +14,7 @@ function scriptPath() {
 }
 
 function run(args: string[]) {
-  return execFileSync("node", [scriptPath(), ...args], { cwd: process.cwd(), encoding: "utf8" }).trim();
+  return execFileSync(process.execPath, [scriptPath(), ...args], { cwd: process.cwd(), encoding: "utf8" }).trim();
 }
 
 function board() {
