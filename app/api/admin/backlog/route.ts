@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import path from "node:path";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth";
 import { realtimeBus } from "@/lib/realtime-events";
 
@@ -19,6 +19,42 @@ function run(args: string[]) {
 
 function board() {
   return JSON.parse(run(["list", "--json"]));
+}
+
+/* Publishing the board is a network fetch + push (and the push runs the project's
+ * pre-push gates), which used to block every write for ~12s. The mutation is now
+ * applied and committed locally (`--defer`) so the request returns immediately,
+ * and the fetch/push runs after the response. Bursts coalesce: while a sync is
+ * running, further writes only mark it dirty and it loops once more. */
+let syncPending = false;
+let syncRunning: Promise<void> | null = null;
+
+function runSync(): Promise<void> {
+  return new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      [scriptPath(), "sync"],
+      { cwd: process.cwd(), encoding: "utf8" },
+      (error, _stdout, stderr) => {
+        if (error) console.error(`backlog: background sync failed: ${String(stderr || error.message).trim()}`);
+        resolve();
+      }
+    );
+  });
+}
+
+function scheduleSync(): Promise<void> {
+  syncPending = true;
+  if (!syncRunning) {
+    syncRunning = (async () => {
+      while (syncPending) {
+        syncPending = false;
+        await runSync();
+      }
+      syncRunning = null;
+    })();
+  }
+  return syncRunning;
 }
 
 function text(value: unknown) {
@@ -79,9 +115,11 @@ export async function POST(request: Request) {
     else if (action === "priority") args = ["priority", id!, "--p", priority!];
     else args = ["epic", id!, "--to", to!];
 
-    const result = run(args);
+    const result = run([...args, "--defer"]);
     realtimeBus.dispatchGlobal({ type: "backlog_changed", data: { action, result } });
-    return NextResponse.json({ ok: true, result, board: board() });
+    const snapshot = board();
+    after(() => scheduleSync());
+    return NextResponse.json({ ok: true, result, board: snapshot });
   } catch (error) {
     return NextResponse.json({ error: scriptError(error) }, { status: 400 });
   }
