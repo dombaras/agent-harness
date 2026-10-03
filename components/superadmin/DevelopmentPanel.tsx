@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowRight, Check, Database, ExternalLink, History, ListTodo, Plus } from "lucide-react";
+import { ArrowRight, Check, Database, History, ListTodo, Plus } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -30,13 +30,6 @@ import {
 
 export type { BacklogAction, BacklogBoard } from "@/components/superadmin/backlog/types";
 
-const PRIORITY_TONE: Record<string, string> = {
-  P1: "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-400",
-  P2: "border-orange-500/40 bg-orange-500/10 text-orange-700 dark:text-orange-400",
-  P3: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  P4: "border-slate-400/40 bg-slate-400/10 text-slate-600 dark:text-slate-400",
-};
-
 const RECENTS_EVENT = "backlog-recents";
 
 function subscribeRecents(cb: () => void) {
@@ -57,28 +50,31 @@ function writeRecents(list: string[]) {
   window.dispatchEvent(new Event(RECENTS_EVENT));
 }
 
-function PriorityBadge({ p }: { p: string }) {
-  if (!p || p === "?") return null;
-  return <Badge variant="outline" className={PRIORITY_TONE[p] ?? PRIORITY_TONE.P4}>{p}</Badge>;
-}
-
 function EpicBadge({ epicKey, epics }: { epicKey: string; epics: BacklogBoard["epics"] }) {
   const label = epicLabel(epicKey, epics);
   if (!label) return null;
   return <Badge variant="secondary" className="me-auto">{label}</Badge>;
 }
 
-function Column({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+function Section({
+  title,
+  count,
+  children,
+  className,
+}: {
+  title: string;
+  count: number;
+  children: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="flex flex-col rounded-lg border bg-muted/30">
+    <section className={`flex flex-col overflow-hidden rounded-lg border bg-muted/30 ${className ?? ""}`}>
       <div className="flex items-center gap-2 border-b px-3 py-2">
         <h3 className="text-sm font-semibold">{title}</h3>
         <Badge variant="secondary" className="ms-auto">{count}</Badge>
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto p-2" style={{ maxHeight: "70vh" }}>
-        {children}
-      </div>
-    </div>
+      <div className="flex-1 overflow-y-auto">{children}</div>
+    </section>
   );
 }
 
@@ -86,56 +82,63 @@ function EmptyColumn({ children }: { children: ReactNode }) {
   return <p className="px-1 py-6 text-center text-xs text-muted-foreground">{children}</p>;
 }
 
-function RowCard({
+/* Full-width Open row: the business-value task as a single line, with quick
+ * queue + overflow actions. Technical fields live behind the detail overlay. */
+function OpenRow({
   row,
-  epics,
+  menu,
   onOpen,
-  onArchive,
-  onFreeze,
-  withPriority,
-  withEpic,
-  footer,
-  onAction,
+  onQueue,
 }: {
   row: TriageRow;
-  epics: BacklogBoard["epics"];
+  menu: ReactNode;
   onOpen: () => void;
-  onArchive: () => void;
-  onFreeze: () => void;
-  withPriority: boolean;
-  withEpic: boolean;
-  footer: ReactNode;
-  onAction: (payload: BacklogAction) => Promise<boolean>;
+  onQueue: () => void;
 }) {
+  const t = useTranslations("Superadmin.development");
   return (
-    <div className="space-y-2 rounded-lg border bg-card p-3">
-      <div className="flex items-center gap-2">
-        {withPriority && <PriorityBadge p={row.priority} />}
-        <span className="text-xs font-mono text-muted-foreground">{row.id}</span>
-        {withEpic && <EpicBadge epicKey={row.epic} epics={epics} />}
-        <CardMenu
-          id={row.id}
-          priority={row.priority}
-          epic={row.epic}
-          epics={epics}
-          withPriority={withPriority}
-          withEpic
-          withFreeze
-          withArchive
-          onAction={onAction}
-          onFreeze={onFreeze}
-          onArchive={onArchive}
-        />
-      </div>
-      <button type="button" onClick={onOpen} className="block w-full text-start">
-        <p className="text-sm font-medium">{row.task}</p>
-        {row.evidence && row.evidence !== "?" && (
-          <p className="break-words text-xs text-muted-foreground">
-            {row.evidence}
-          </p>
-        )}
+    <div className="flex items-center gap-2 border-b px-3 py-2.5 last:border-b-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="min-w-0 flex-1 text-start"
+        aria-label={t("viewDetails")}
+        title={row.task}
+      >
+        <p className="truncate text-sm font-medium">{row.task}</p>
       </button>
-      {footer}
+      {menu}
+      <Button size="sm" variant="outline" className="shrink-0" onClick={onQueue}>
+        <ArrowRight className="me-1 h-4 w-4" />
+        {t("queue")}
+      </Button>
+    </div>
+  );
+}
+
+/* Compact one-liner used by the Queued and In progress lists. */
+function RowOneLine({
+  row,
+  action,
+  onOpen,
+}: {
+  row: TriageRow;
+  action: ReactNode;
+  onOpen: () => void;
+}) {
+  const t = useTranslations("Superadmin.development");
+  return (
+    <div className="flex items-center gap-2 border-b px-3 py-2 last:border-b-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        className="min-w-0 flex-1 text-start"
+        aria-label={t("viewDetails")}
+        title={row.task}
+      >
+        <p className="truncate text-sm">{row.task}</p>
+      </button>
+      {action}
     </div>
   );
 }
@@ -178,15 +181,6 @@ export function DevelopmentPanel({ board, loading, error, retry, onAction }: { b
   const openFreeze = (row: TriageRow) => setDialog({ kind: "freeze", id: row.id, task: row.task });
   const openArchive = (row: TriageRow) => setDialog({ kind: "archive", id: row.id, task: row.task });
 
-  const cardProps = (row: TriageRow) => ({
-    row,
-    epics: board.epics,
-    onOpen: () => openRow(row.id),
-    onArchive: () => openArchive(row),
-    onFreeze: () => openFreeze(row),
-    onAction: safeAction,
-  });
-
   const selectRow = (id: string) => openRow(id);
 
   return (
@@ -202,8 +196,8 @@ export function DevelopmentPanel({ board, loading, error, retry, onAction }: { b
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1 font-medium"><History className="h-3.5 w-3.5" />{t("recentlyOpened")}</span>
           {recentRows.map((row) => (
-            <button key={row.id} type="button" onClick={() => selectRow(row.id)} className="rounded-full border px-2 py-0.5 hover:bg-accent">
-              <span className="font-mono">{row.id}</span>
+            <button key={row.id} type="button" onClick={() => selectRow(row.id)} className="max-w-[16rem] truncate rounded-full border px-2 py-0.5 hover:bg-accent">
+              {row.task}
             </button>
           ))}
         </div>
@@ -212,30 +206,54 @@ export function DevelopmentPanel({ board, loading, error, retry, onAction }: { b
       {(options.query || options.epic || options.priority || options.status || options.continuationOnly) && visible.length === 0 ? (
         <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">{t("noMatches")}</div>
       ) : (
-      <div className="grid gap-4 md:grid-cols-3">
-        <Column title={t("open")} count={byKind("open").length}>
-          {byKind("open").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("open").map(row => (
-            <RowCard key={row.id} {...cardProps(row)} withPriority withEpic onAction={safeAction} footer={
-              <Button size="sm" variant="outline" className="w-full" onClick={() => void safeAction({ action: "queue", id: row.id })}><ArrowRight className="me-1 h-4 w-4" />{t("queue")}</Button>
-            } />
+      <div className="space-y-4">
+        <Section title={t("open")} count={byKind("open").length} className="min-h-[50vh]">
+          {byKind("open").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("open").map((row) => (
+            <OpenRow
+              key={row.id}
+              row={row}
+              onOpen={() => openRow(row.id)}
+              onQueue={() => void safeAction({ action: "queue", id: row.id })}
+              menu={
+                <CardMenu
+                  id={row.id}
+                  priority={row.priority}
+                  epic={row.epic}
+                  epics={board.epics}
+                  withPriority
+                  withEpic
+                  withFreeze
+                  withArchive
+                  onAction={safeAction}
+                  onFreeze={() => openFreeze(row)}
+                  onArchive={() => openArchive(row)}
+                />
+              }
+            />
           ))}
-        </Column>
+        </Section>
 
-        <Column title={t("queued")} count={byKind("queued").length}>
-          {byKind("queued").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("queued").map(row => (
-            <RowCard key={row.id} {...cardProps(row)} withPriority withEpic onAction={safeAction} footer={
-              <Button size="sm" className="w-full" onClick={() => void safeAction({ action: "take", id: row.id, handoff: `.agents/handoffs/${row.id}.md` })}>{t("start")}</Button>
-            } />
+        <Section title={t("queued")} count={byKind("queued").length}>
+          {byKind("queued").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("queued").map((row) => (
+            <RowOneLine
+              key={row.id}
+              row={row}
+              onOpen={() => openRow(row.id)}
+              action={<Button size="sm" onClick={() => void safeAction({ action: "take", id: row.id, handoff: `.agents/handoffs/${row.id}.md` })}>{t("start")}</Button>}
+            />
           ))}
-        </Column>
+        </Section>
 
-        <Column title={t("inProgress")} count={byKind("inprogress").length}>
-          {byKind("inprogress").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("inprogress").map(row => (
-            <RowCard key={row.id} {...cardProps(row)} withPriority={false} withEpic onAction={safeAction} footer={
-              <Button size="sm" variant="outline" className="w-full" onClick={() => openArchive(row)}><Check className="me-1 h-4 w-4" />{t("done")}</Button>
-            } />
+        <Section title={t("inProgress")} count={byKind("inprogress").length}>
+          {byKind("inprogress").length === 0 ? <EmptyColumn>{t("empty")}</EmptyColumn> : byKind("inprogress").map((row) => (
+            <RowOneLine
+              key={row.id}
+              row={row}
+              onOpen={() => openRow(row.id)}
+              action={<Button size="sm" variant="outline" onClick={() => openArchive(row)}><Check className="me-1 h-4 w-4" />{t("done")}</Button>}
+            />
           ))}
-        </Column>
+        </Section>
       </div>
       )}
 

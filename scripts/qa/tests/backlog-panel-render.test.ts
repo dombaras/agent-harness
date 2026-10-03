@@ -5,9 +5,11 @@ import React from 'react';
 import { renderToString } from 'react-dom/server';
 import { NextIntlClientProvider } from 'next-intl';
 import { Dialog } from '../../../components/ui/dialog';
+import { DevelopmentPanel } from '../../../components/superadmin/DevelopmentPanel';
 import { BoardToolbar } from '../../../components/superadmin/backlog/BoardToolbar';
 import { RowDetailBody } from '../../../components/superadmin/backlog/RowDetailDialog';
 import { EMPTY_OPTIONS, flattenBoard, relatedByEpic, type BoardLike } from '../../../lib/backlog-view';
+import type { BacklogBoard } from '../../../components/superadmin/backlog/types';
 
 const en = JSON.parse(fs.readFileSync('messages/en.json', 'utf8')) as { Superadmin: Record<string, unknown> };
 
@@ -78,4 +80,30 @@ test('F-321 render: the row detail renders the task, evidence, related epic sibl
   assert.match(html, /Related in Testing/, 'related-items heading names the epic');
   assert.match(html, /F-3/, 'a same-epic sibling is listed as related');
   assert.doesNotMatch(html, /MISSING_MESSAGE/, 'no missing translation key');
+});
+
+test('F-322 render: Open/Queued/In progress stack vertically and rows lead with the task (not technical ids)', () => {
+  const html = render(
+    React.createElement(DevelopmentPanel, {
+      board: board as unknown as BacklogBoard,
+      loading: false,
+      error: null,
+      retry: () => {},
+      onAction: async () => {},
+    })
+  );
+  const openIdx = html.search(/Open/);
+  const queuedIdx = html.search(/Queued/);
+  const inProgressIdx = html.search(/In progress/);
+  assert.ok(openIdx > -1 && queuedIdx > -1 && inProgressIdx > -1, 'all three sections render');
+  assert.ok(openIdx < queuedIdx && queuedIdx < inProgressIdx, 'sections stack Open -> Queued -> In progress');
+  assert.match(html, /min-h-\[50vh\]/, 'Open occupies most of the screen');
+  assert.match(html, /fix flaky e2e/, 'open row leads with its task');
+  assert.match(html, /add coverage/, 'queued one-liner shows its task');
+  assert.match(html, /wire deploy/, 'in-progress one-liner shows its task');
+  assert.doesNotMatch(html, />F-1</, 'open row hides its technical id by default');
+  assert.doesNotMatch(html, />F-3</, 'queued row hides its technical id by default');
+  assert.doesNotMatch(html, /screenshot/, 'evidence is hidden from the default rows');
+  assert.doesNotMatch(html, /Related in/, 'the detail overlay is closed by default');
+  assert.doesNotMatch(html, /MISSING_MESSAGE/, 'no missing translation key (viewDetails resolves)');
 });
