@@ -82,8 +82,9 @@ function EmptyColumn({ children }: { children: ReactNode }) {
   return <p className="px-1 py-6 text-center text-xs text-muted-foreground">{children}</p>;
 }
 
-/* Full-width Open row: the business-value task as a single line, with quick
- * queue + overflow actions. Technical fields live behind the detail overlay. */
+/* Full-width Open row: the id as a first column, the business-value task as a
+ * single line, and quick queue + overflow actions. Remaining technical fields
+ * live behind the detail overlay. */
 function OpenRow({
   row,
   menu,
@@ -98,6 +99,7 @@ function OpenRow({
   const t = useTranslations("Superadmin.development");
   return (
     <div className="flex items-center gap-2 border-b px-3 py-2.5 last:border-b-0">
+      <span className="w-16 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{row.id}</span>
       <button
         type="button"
         onClick={onOpen}
@@ -129,6 +131,7 @@ function RowOneLine({
   const t = useTranslations("Superadmin.development");
   return (
     <div className="flex items-center gap-2 border-b px-3 py-2 last:border-b-0">
+      <span className="w-16 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{row.id}</span>
       <button
         type="button"
         onClick={onOpen}

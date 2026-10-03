@@ -101,8 +101,8 @@ test('F-322 render: Open/Queued/In progress stack vertically and rows lead with 
   assert.match(html, /fix flaky e2e/, 'open row leads with its task');
   assert.match(html, /add coverage/, 'queued one-liner shows its task');
   assert.match(html, /wire deploy/, 'in-progress one-liner shows its task');
-  assert.doesNotMatch(html, />F-1</, 'open row hides its technical id by default');
-  assert.doesNotMatch(html, />F-3</, 'queued row hides its technical id by default');
+  assert.match(html, />F-1</, 'open row shows its id as the first column');
+  assert.match(html, />F-3</, 'queued row shows its id as the first column');
   assert.doesNotMatch(html, /screenshot/, 'evidence is hidden from the default rows');
   assert.doesNotMatch(html, /Related in/, 'the detail overlay is closed by default');
   assert.doesNotMatch(html, /MISSING_MESSAGE/, 'no missing translation key (viewDetails resolves)');
