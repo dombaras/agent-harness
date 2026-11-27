@@ -1,10 +1,11 @@
 "use client";
 
 import { FlaskConical, Globe, Route as RouteIcon, Server, Smartphone } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { formatDateTime } from "@/lib/format-date";
 import type { TestingLayer, TestingLayerKey } from "@/lib/testing-health";
 
 const LAYER_ICONS: Record<TestingLayerKey, typeof FlaskConical> = {
@@ -15,11 +16,8 @@ const LAYER_ICONS: Record<TestingLayerKey, typeof FlaskConical> = {
   "device-e2e": Smartphone,
 };
 
-function formatTimestamp(value: string | undefined): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString();
+function formatTimestamp(value: string | undefined, locale: string): string | null {
+  return formatDateTime(value, locale);
 }
 
 function formatDuration(ms: number | undefined): string | null {
@@ -39,6 +37,7 @@ function formatDuration(ms: number | undefined): string | null {
  */
 export function LayerCard({ layer }: { layer: TestingLayer }) {
   const t = useTranslations("Superadmin");
+  const locale = useLocale();
   const Icon = LAYER_ICONS[layer.layer] ?? FlaskConical;
 
   const label =
@@ -61,9 +60,9 @@ export function LayerCard({ layer }: { layer: TestingLayer }) {
   const verdictVariant =
     layer.last.verdict === "fail" ? "destructive" : layer.last.verdict === "pass" ? "default" : "secondary";
 
-  const recordedAt = formatTimestamp(layer.last.recordedAt);
+  const recordedAt = formatTimestamp(layer.last.recordedAt, locale);
   const duration = formatDuration(layer.last.durationMs);
-  const runningStarted = formatTimestamp(layer.running.startedAt);
+  const runningStarted = formatTimestamp(layer.running.startedAt, locale);
   const failures = layer.last.failures;
 
   return (

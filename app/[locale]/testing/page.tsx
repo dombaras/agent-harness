@@ -1,22 +1,19 @@
-"use client";
+import { NextIntlClientProvider } from "next-intl";
+import { getServerSessionUser } from "@/lib/server-session";
+import { getScopedMessages, PAGE_MESSAGES } from "@/lib/page-messages";
+import { TestingHealthView } from "./testing-view";
 
-import { useTranslations } from "next-intl";
-import { type SessionUser } from "@/components/SessionAuthProvider";
-import { TestingHealthPanel } from "@/components/superadmin/testing/TestingHealthPanel";
-import { requireSuperAdmin } from "@/components/superadmin/AuthScreens";
+/** F-383 (PR-D-02) — server-side guard + page-scoped catalog. */
+export default async function TestingPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  const [, messages] = await Promise.all([
+    getServerSessionUser(),
+    getScopedMessages(locale, PAGE_MESSAGES.testing),
+  ]);
 
-function TestingHealthDashboard({ currentUser }: { currentUser: SessionUser }) {
-  const t = useTranslations("Superadmin");
   return (
-    <div className="space-y-8">
-      <header>
-        <p className="text-sm text-muted-foreground">{t("signedInAs", { name: currentUser.name })}</p>
-        <h1 className="text-3xl font-bold tracking-tight">{t("testingHealth.title")}</h1>
-        <p className="text-muted-foreground">{t("testingHealth.subtitle")}</p>
-      </header>
-      <TestingHealthPanel />
-    </div>
+    <NextIntlClientProvider messages={messages} locale={locale}>
+      <TestingHealthView />
+    </NextIntlClientProvider>
   );
 }
-
-export default requireSuperAdmin(TestingHealthDashboard);

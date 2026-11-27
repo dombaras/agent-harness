@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, PlayCircle, RefreshCw } from "lucide-react";
-import { useTranslations } from "next-intl";
+import { useTranslations, useLocale } from "next-intl";
 import { StateError } from "@/components/superadmin/StateError";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TestingHealthResponse } from "@/lib/testing-health";
+import { formatDateTime } from "@/lib/format-date";
 import { LayerCard } from "./LayerCard";
 
 function SummaryStat({ label, value }: { label: string; value: string | number }) {
@@ -46,6 +47,7 @@ function PanelSkeleton() {
  */
 export function TestingHealthPanel() {
   const t = useTranslations("Superadmin");
+  const locale = useLocale();
   const [data, setData] = useState<TestingHealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -117,7 +119,7 @@ export function TestingHealthPanel() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
           {t("testingHealth.lastUpdated", {
-            time: new Date(data.generatedAt).toLocaleTimeString(),
+            time: formatDateTime(data.generatedAt, locale, { timeStyle: "short" }) ?? "",
           })}
         </p>
         <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing}>
