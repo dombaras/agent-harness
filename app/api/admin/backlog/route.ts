@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth";
 import { realtimeBus } from "@/lib/realtime-events";
 import { applyAction, readBoard, type BacklogAction } from "@/lib/board-service";
+import { logServerError } from "@/lib/error-log";
 
 const ACTIONS = ["add", "take", "queue", "archive", "freeze", "priority", "epic"] as const;
 const PRIORITIES = ["P1", "P2", "P3", "P4"] as const;
@@ -26,7 +27,10 @@ export async function GET(request: Request) {
   try {
     return NextResponse.json(await readBoard());
   } catch (error) {
-    return NextResponse.json({ error: scriptError(error) }, { status: 500 });
+    // F-381: a board-read failure is a server error — log it and keep the client
+    // body generic (the POST validation path below legitimately returns 400s).
+    void logServerError({ request, error, route: '/api/admin/backlog', status: 500 });
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }
 
