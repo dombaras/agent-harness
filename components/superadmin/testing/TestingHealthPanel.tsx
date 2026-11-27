@@ -9,7 +9,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { TestingHealthResponse } from "@/lib/testing-health";
 import { formatDateTime } from "@/lib/format-date";
+import { startVisibilityPoll } from "@/lib/visibility-poll";
 import { LayerCard } from "./LayerCard";
+
+// F-384 (PR-I-07): 30 s refresh only while the tab is visible. A hidden tab
+// cancels its timer and refreshes once when it becomes visible again.
+const POLL_INTERVAL_MS = 30_000;
 
 function SummaryStat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -73,15 +78,16 @@ export function TestingHealthPanel() {
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const initial = window.setTimeout(() => {
       void load(false);
     }, 0);
-    const interval = window.setInterval(() => {
-      void load(true);
-    }, 30000);
+    const stopPolling = startVisibilityPoll({
+      intervalMs: POLL_INTERVAL_MS,
+      poll: () => load(true),
+    });
     return () => {
-      window.clearTimeout(timer);
-      window.clearInterval(interval);
+      stopPolling();
+      window.clearTimeout(initial);
     };
   }, [load]);
 
