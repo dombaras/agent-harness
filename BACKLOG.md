@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-089 | unified-runtime | Unified runtime Phase 2 (enforced agy personas via run_workflow): ship templates/.agents/workflows/{persona_dispatch.py,feature_pipeline.py} with dispatch-persona.js preflight and JSON-schema finish outputs, enforce persona path-glob write ACLs and parent/child lease handling in agy-guard.js, and keep OpenCode's 16 .opencode/agents/*.md untouched with zero cross-CLI prefix bytes. | .agents/handoffs/F-089.md (worktree: ../.worktrees/agent-harness/f-089; branch: f-089) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -177,6 +176,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-086 | ? | Optimize Antigravity CLI and OpenCode Go model routing policy from telemetry audit: migrate deprecated gemini-pro-orchestrator-neon slug to Orchestrator (Neon), remove Nov 30 EOL gemini-3.8-flash alias, add Claude pool aliases, upgrade content tier + qa-runner to opencode-go/gpt-6-luna, cap runaway general subagent, raise saturated engineer/planner step caps, and refresh models.allowlist.txt. | shipped |
 | F-087 | ? | v0.7.4 Antigravity CLI statusLine chaining: statusline.js --wrap forwards stdin to existing custom statusline and appends harness badge, install-global wraps custom statusLine idempotently, and doctor audits wrapped vs unwrapped custom statusLine. | shipped |
 | F-088 | unified-runtime | Unified runtime Phase 1 (agy hook stability & dialect hygiene): fix freshness.js SessionStart proto panic (strip metadata.user_markdown), move slow npm/update checks off synchronous hook path, and emit agy-native read_file(Path, StartLine, EndLine) hints in context-guard-core/agy-guard without altering OpenCode wording. | shipped |
+| F-089 | unified-runtime | Unified runtime Phase 2 (enforced agy personas via run_workflow): ship templates/.agents/workflows/{persona_dispatch.py,feature_pipeline.py} with dispatch-persona.js preflight and JSON-schema finish outputs, enforce persona path-glob write ACLs and parent/child lease handling in agy-guard.js, and keep OpenCode's 16 .opencode/agents/*.md untouched with zero cross-CLI prefix bytes. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
