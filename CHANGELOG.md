@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4 — 2026-11-28
+
+- Antigravity CLI (`agy`) `statusLine` chaining: `contrib/agy-global/statusline.js` now accepts `--wrap <cmd>` (or `HARNESS_STATUSLINE_WRAP`), forwards the raw stdin JSON payload to any existing custom statusline command with a bounded timeout, recursion guard (`HARNESS_STATUSLINE_DEPTH`), and fail-open behavior, and appends the `harness v...` badge underneath inside harness-managed repos while leaving non-harness repos untouched; `agy-settings-merge.js` (`install-global`) idempotently wraps existing custom `statusLine.command` entries instead of skipping them, preserves wrapped commands across harness upgrades, respects `enabled: false` and `--force`, and `doctor` reports wrapped vs unwrapped custom statuslines. (F-087)
+
 ## 0.7.3 — 2026-11-28
 
 - Model routing policy optimized across Antigravity CLI (`agy`) and OpenCode Go from telemetry audit: migrated the retired `gemini-pro-orchestrator-neon` default slug to `"Orchestrator (Neon)"` (eliminating the startup fallback to single-agent Neon High), replaced the Nov 30 EOL `gemini-3.8-flash-high` `flash` alias with `gemini-4-hydrogen-medium`, added `sonnet`/`opus` Claude-pool overflow aliases, added automatic legacy-model migration + `doctor` audit in `agy-settings-merge.js`, and shell-quoted spaced model labels in `backlog worktree --open --agent agy`; upgraded OpenCode Go content personas (`product-manager`, `ui-designer`, `docs`, `features`) and `qa-runner` onto `opencode-go/gpt-6-luna` (offloading mechanical QA runs from the DeepSeek Flash quota pool), added an add-only `agents.general.steps: 60` cap in `opencode.json`, raised saturated engineering/planner step caps (`planner` 35, `system-architect` 50, engineers 60), refreshed `models.allowlist.txt` to live `opencode-go/*` IDs, and added `go-luna`/`go-kimi` overflow aliases to `/switch-model`. (F-086)

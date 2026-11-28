@@ -49,7 +49,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-087 | ? | v0.7.4 Antigravity CLI statusLine chaining: statusline.js --wrap forwards stdin to existing custom statusline and appends harness badge, install-global wraps custom statusLine idempotently, and doctor audits wrapped vs unwrapped custom statusLine. | .agents/handoffs/F-087.md (worktree: ../.worktrees/agent-harness/f-087; branch: f-087) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -171,6 +170,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-084 | ? | v0.7.1 Antigravity CLI full behavioral parity with OpenCode: global agy freshness auto-updater, persistent statusLine harness version badge, agy-guard parity (branch-switch, capacity, state-doc pre-read, fallback checkpoint on Stop, session-start sync/prune/update probe, shell hygiene + guard-events.jsonl), and agent-harness run --agent agy. | shipped v0.7.1 Antigravity CLI full behavioral parity with OpenCode |
 | F-085 | ? | agy 0.7.2 regression fix — terminal sandbox deny globs, PreToolUse allow contract, freshness notice cleanup | shipped |
 | F-086 | ? | Optimize Antigravity CLI and OpenCode Go model routing policy from telemetry audit: migrate deprecated gemini-pro-orchestrator-neon slug to Orchestrator (Neon), remove Nov 30 EOL gemini-3.8-flash alias, add Claude pool aliases, upgrade content tier + qa-runner to opencode-go/gpt-6-luna, cap runaway general subagent, raise saturated engineer/planner step caps, and refresh models.allowlist.txt. | shipped |
+| F-087 | ? | v0.7.4 Antigravity CLI statusLine chaining: statusline.js --wrap forwards stdin to existing custom statusline and appends harness badge, install-global wraps custom statusLine idempotently, and doctor audits wrapped vs unwrapped custom statusLine. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

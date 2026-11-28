@@ -2302,11 +2302,22 @@ function doctor(target) {
         add("warn", "agy settings", `${settingsFile} unreadable (${parseErr}) — run: agent-harness install-global`);
       } else {
         const audit = agySettings.auditAgySettings(parsed);
-        if (audit.ok) {
+        if (audit.ok && audit.customStatusLineUnwrapped) {
+          add(
+            "warn",
+            "agy settings",
+            `model=${audit.model}; managed denies present; custom statusLine without harness badge (${audit.statusLine}) — run: agent-harness install-global to chain both`
+          );
+        } else if (audit.ok) {
+          const badgeState = audit.harnessBadge
+            ? audit.wrappedStatusLine
+              ? `on (wrapping ${audit.wrappedStatusLine})`
+              : "on"
+            : "off";
           add(
             "ok",
             "agy settings",
-            `model=${audit.model}; managed denies present; badge=${audit.statusLine ? "on" : "off"}${
+            `model=${audit.model}; managed denies present; badge=${badgeState}${
               audit.missingAllow.length ? ` (${audit.missingAllow.length} optional allow missing)` : ""
             }`
           );
@@ -2318,6 +2329,7 @@ function doctor(target) {
           if (audit.missingDeny.length) issues.push(`${audit.missingDeny.length} managed deny rule(s) missing`);
           if (audit.legacyDeny && audit.legacyDeny.length)
             issues.push(`${audit.legacyDeny.length} legacy glob deny rule(s)`);
+          if (audit.customStatusLineUnwrapped) issues.push("custom statusLine without harness badge");
           add("warn", "agy settings", `${issues.join("; ")} — run: agent-harness install-global`);
         }
       }
@@ -3558,9 +3570,14 @@ function syncAgyGlobalSettings(opts = {}) {
     console.log(`  [current] settings.json (model: ${res.model})`);
     return { ok: true, file, ...res };
   }
+  const statusLineNote = res.statusLineChanged
+    ? res.wrappedStatusLine
+      ? `, statusLine: harness badge (wrapping ${res.wrappedStatusLine})`
+      : ", statusLine: harness badge"
+    : "";
   const summary = `+${res.addedAllow.length} allow, +${res.addedDeny.length} deny, model: ${res.model}${
     res.migratedModel ? ` (migrated from ${res.migratedModel.from})` : ""
-  }${res.statusLineChanged ? ", statusLine: harness badge" : ""}`;
+  }${statusLineNote}`;
   if (dryRun) {
     console.log(`  [would ${existed ? "update" : "create"}] ${file} (${summary})`);
     return { ok: true, file, ...res };

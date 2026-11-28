@@ -17,6 +17,7 @@
  */
 const fs = require("fs");
 const path = require("path");
+const { spawnSync } = require("child_process");
 
 function cmpVer(a, b) {
   const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
@@ -170,13 +171,52 @@ function renderStatusLine(payload, opts = {}) {
   return `${color}${badge}\x1b[0m`;
 }
 
-function main() {
-  let raw = "";
-  try {
-    raw = fs.readFileSync(0, "utf8");
-  } catch {
-    raw = "";
+function parseArgs(argv) {
+  const args = Array.isArray(argv) ? argv : [];
+  let wrap = null;
+  let noColor;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--wrap" && i + 1 < args.length) {
+      wrap = args[++i];
+    } else if (typeof arg === "string" && arg.startsWith("--wrap=")) {
+      wrap = arg.slice("--wrap=".length);
+    } else if (arg === "--no-color") {
+      noColor = true;
+    }
   }
+  if (!wrap && process.env.HARNESS_STATUSLINE_WRAP) {
+    wrap = process.env.HARNESS_STATUSLINE_WRAP;
+  }
+  return {
+    wrap: typeof wrap === "string" && wrap.trim() ? wrap.trim() : null,
+    noColor,
+  };
+}
+
+function runWrappedStatusLine(wrapCmd, rawInput, opts = {}) {
+  const depth = Number(opts.depth ?? process.env.HARNESS_STATUSLINE_DEPTH ?? 0);
+  if (depth >= 1 || !wrapCmd || !String(wrapCmd).trim()) return "";
+  const rawTimeout = Number(opts.wrapTimeoutMs ?? process.env.HARNESS_STATUSLINE_TIMEOUT_MS ?? 2500);
+  const timeout = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 2500;
+  try {
+    const res = spawnSync(String(wrapCmd).trim(), {
+      shell: true,
+      input: rawInput == null ? "" : String(rawInput),
+      encoding: "utf8",
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout,
+      env: { ...process.env, HARNESS_STATUSLINE_DEPTH: String(depth + 1) },
+    });
+    if (!res || res.stdout == null) return "";
+    return String(res.stdout).replace(/(?:\r?\n)+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function renderCombinedStatusLine(rawInput, opts = {}) {
+  const raw = rawInput == null ? "" : String(rawInput);
   let payload = {};
   if (raw.trim()) {
     try {
@@ -185,7 +225,20 @@ function main() {
       payload = {};
     }
   }
-  const line = renderStatusLine(payload);
+  const wrapped = opts.wrap ? runWrappedStatusLine(opts.wrap, raw, opts) : "";
+  const badge = renderStatusLine(payload, opts);
+  return [wrapped, badge].filter(Boolean).join("\n");
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  let raw = "";
+  try {
+    raw = fs.readFileSync(0, "utf8");
+  } catch {
+    raw = "";
+  }
+  const line = renderCombinedStatusLine(raw, { wrap: args.wrap, noColor: args.noColor });
   if (line) process.stdout.write(line + "\n");
 }
 
@@ -198,4 +251,7 @@ module.exports = {
   readFreshness,
   formatHarnessBadge,
   renderStatusLine,
+  parseArgs,
+  runWrappedStatusLine,
+  renderCombinedStatusLine,
 };

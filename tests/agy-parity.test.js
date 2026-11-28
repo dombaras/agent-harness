@@ -215,6 +215,72 @@ test("agy statusline badge formats version, update arrow, restart, and blocked s
   });
   assert.strictEqual(piped.status, 0, piped.stderr);
   assert.strictEqual(piped.stdout.trim(), "harness v0.7.1 ⚠update failed");
+
+  // --wrap forwards stdin JSON to a custom statusline and appends harness badge.
+  const wrapScript = path.join(repo, "custom-bar.js");
+  fs.writeFileSync(
+    wrapScript,
+    [
+      'const fs = require("fs");',
+      'const raw = fs.readFileSync(0, "utf8");',
+      'const d = JSON.parse(raw || "{}");',
+      'process.stdout.write("BAR:" + (d.model?.display_name || "none") + "\\n");',
+    ].join("\n"),
+    "utf8"
+  );
+  const quotedWrapCmd = `${process.execPath} "${wrapScript}"`;
+  const shellArg = `'${quotedWrapCmd.replace(/'/g, "'\\''")}'`;
+
+  const chained = spawnSync(
+    "sh",
+    ["-c", `"${process.execPath}" "${statusScript}" --wrap ${shellArg}`],
+    {
+      input: JSON.stringify({ cwd: repo, model: { display_name: "Neon" } }),
+      encoding: "utf8",
+      env: { ...process.env, NO_COLOR: "1" },
+    }
+  );
+  assert.strictEqual(chained.status, 0, chained.stderr);
+  assert.strictEqual(chained.stdout, "BAR:Neon\nharness v0.7.1 ⚠update failed\n");
+
+  // Outside a harness repo, --wrap prints wrapped output verbatim with no harness badge.
+  const nonHarnessChained = spawnSync(
+    "sh",
+    ["-c", `"${process.execPath}" "${statusScript}" --wrap ${shellArg}`],
+    {
+      input: JSON.stringify({ cwd: nonHarness, model: { display_name: "Neon" } }),
+      encoding: "utf8",
+      env: { ...process.env, NO_COLOR: "1" },
+    }
+  );
+  assert.strictEqual(nonHarnessChained.status, 0, nonHarnessChained.stderr);
+  assert.strictEqual(nonHarnessChained.stdout, "BAR:Neon\n");
+
+  // Wrapped command failure fails open and still renders harness badge.
+  const failWrapped = spawnSync(
+    process.execPath,
+    [statusScript, "--wrap", "/nonexistent/statusline-binary-xyz"],
+    {
+      input: JSON.stringify({ cwd: repo }),
+      encoding: "utf8",
+      env: { ...process.env, NO_COLOR: "1" },
+    }
+  );
+  assert.strictEqual(failWrapped.status, 0, failWrapped.stderr);
+  assert.strictEqual(failWrapped.stdout.trim(), "harness v0.7.1 ⚠update failed");
+
+  // Recursion guard (HARNESS_STATUSLINE_DEPTH=1) skips invoking wrapped command.
+  const recursive = spawnSync(
+    process.execPath,
+    [statusScript, "--wrap", quotedWrapCmd],
+    {
+      input: JSON.stringify({ cwd: repo, model: { display_name: "Neon" } }),
+      encoding: "utf8",
+      env: { ...process.env, NO_COLOR: "1", HARNESS_STATUSLINE_DEPTH: "1" },
+    }
+  );
+  assert.strictEqual(recursive.status, 0, recursive.stderr);
+  assert.strictEqual(recursive.stdout.trim(), "harness v0.7.1 ⚠update failed");
 });
 
 // ------------------------------------------------------------------ 3. agy-guard full parity

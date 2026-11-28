@@ -175,6 +175,74 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   }
   assert.strictEqual(agySettings.auditAgySettings(healed.merged).ok, true);
   assert.strictEqual(agySettings.mergeAgySettings(healed.merged).changed, false);
+
+  // statusLine chaining helpers + idempotent wrapping + auditAgySettings reporting.
+  const baseCmd = "node /opt/harness/contrib/agy-global/statusline.js";
+  assert.strictEqual(agySettings.isHarnessStatusLineCommand(baseCmd), true);
+  assert.strictEqual(agySettings.isHarnessStatusLineCommand("/home/user/.antigravity/statusline.sh"), false);
+  assert.strictEqual(agySettings.shellQuoteArg("/usr/local/bin/my-bar"), "/usr/local/bin/my-bar");
+  assert.strictEqual(agySettings.shellQuoteArg("/opt/my bar.sh --flag"), "'/opt/my bar.sh --flag'");
+
+  const builtSimple = agySettings.buildWrappedStatusLineCommand(baseCmd, "/usr/local/bin/my-bar");
+  assert.strictEqual(builtSimple, `${baseCmd} --wrap /usr/local/bin/my-bar`);
+  assert.strictEqual(agySettings.extractWrappedStatusLine(builtSimple), "/usr/local/bin/my-bar");
+
+  const builtSpaced = agySettings.buildWrappedStatusLineCommand(baseCmd, "/opt/my bar.sh --flag");
+  assert.strictEqual(agySettings.extractWrappedStatusLine(builtSpaced), "/opt/my bar.sh --flag");
+
+  // Wrapping an existing custom statusLine is idempotent on subsequent merges.
+  const customStatusDoc = {
+    model: "Orchestrator (Neon)",
+    permissions: first.merged.permissions,
+    statusLine: { type: "command", command: "/opt/my bar.sh --flag", enabled: true },
+  };
+  const wrappedOnce = agySettings.mergeAgySettings(customStatusDoc, { statusLineCommand: baseCmd });
+  assert.strictEqual(wrappedOnce.statusLineChanged, true);
+  assert.strictEqual(wrappedOnce.wrappedStatusLine, "/opt/my bar.sh --flag");
+  assert.strictEqual(wrappedOnce.merged.statusLine.command, builtSpaced);
+  assert.strictEqual(wrappedOnce.merged.statusLine.stack_with_default, true);
+
+  const wrappedTwice = agySettings.mergeAgySettings(wrappedOnce.merged, { statusLineCommand: baseCmd });
+  assert.strictEqual(wrappedTwice.changed, false);
+  assert.strictEqual(wrappedTwice.statusLineChanged, false);
+
+  // Upgrading harness statusline path preserves the inner wrapped command.
+  const upgradedCmd = "node /srv/new-harness/contrib/agy-global/statusline.js";
+  const upgraded = agySettings.mergeAgySettings(wrappedOnce.merged, { statusLineCommand: upgradedCmd });
+  assert.strictEqual(upgraded.statusLineChanged, true);
+  assert.strictEqual(upgraded.wrappedStatusLine, "/opt/my bar.sh --flag");
+  assert.strictEqual(
+    agySettings.extractWrappedStatusLine(upgraded.merged.statusLine.command),
+    "/opt/my bar.sh --flag"
+  );
+
+  // Respects enabled: false unless forceStatusLine is passed.
+  const disabledDoc = {
+    model: "Orchestrator (Neon)",
+    permissions: first.merged.permissions,
+    statusLine: { type: "command", command: "/usr/local/bin/my-bar", enabled: false },
+  };
+  const keptDisabled = agySettings.mergeAgySettings(disabledDoc, { statusLineCommand: baseCmd });
+  assert.strictEqual(keptDisabled.statusLineChanged, false);
+  assert.strictEqual(keptDisabled.merged.statusLine.enabled, false);
+
+  const forcedReset = agySettings.mergeAgySettings(wrappedOnce.merged, {
+    statusLineCommand: baseCmd,
+    forceStatusLine: true,
+  });
+  assert.strictEqual(forcedReset.statusLineChanged, true);
+  assert.strictEqual(forcedReset.merged.statusLine.command, baseCmd);
+
+  // auditAgySettings distinguishes wrapped, unwrapped custom, and plain harness badge.
+  const unwrappedAudit = agySettings.auditAgySettings(customStatusDoc);
+  assert.strictEqual(unwrappedAudit.harnessBadge, false);
+  assert.strictEqual(unwrappedAudit.customStatusLineUnwrapped, true);
+  assert.strictEqual(unwrappedAudit.wrappedStatusLine, null);
+
+  const wrappedAudit = agySettings.auditAgySettings(wrappedOnce.merged);
+  assert.strictEqual(wrappedAudit.harnessBadge, true);
+  assert.strictEqual(wrappedAudit.customStatusLineUnwrapped, false);
+  assert.strictEqual(wrappedAudit.wrappedStatusLine, "/opt/my bar.sh --flag");
 });
 
 // ------------------------------------------------------------------ 3. agy-guard.js hook contract
@@ -672,16 +740,42 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   assert.match(run2.out, /\[current\] settings\.json/);
   assert.match(run2.out, /\[current\] agent-harness-freshness/);
 
-  // Custom user statusLine is preserved unless --force is passed.
+  // Custom user statusLine is wrapped idempotently; --no-agy-statusline keeps it untouched; --force resets it.
   const customSettingsFile = path.join(work, "agy", "custom-settings.json");
   fs.writeFileSync(
     customSettingsFile,
     JSON.stringify({ statusLine: { type: "command", command: "/usr/local/bin/my-bar" } }, null, 2)
   );
-  captureInstall({ "--dir": ocDir, "--agy-settings": customSettingsFile });
+  const noSl = captureInstall({ "--dir": ocDir, "--agy-settings": customSettingsFile, "--no-agy-statusline": true });
+  assert.strictEqual(noSl.code, 0, noSl.out);
   assert.strictEqual(
     JSON.parse(fs.readFileSync(customSettingsFile, "utf8")).statusLine.command,
     "/usr/local/bin/my-bar"
+  );
+
+  const wrapRun1 = captureInstall({ "--dir": ocDir, "--agy-settings": customSettingsFile });
+  assert.strictEqual(wrapRun1.code, 0, wrapRun1.out);
+  assert.match(wrapRun1.out, /wrapping \/usr\/local\/bin\/my-bar/);
+  const wrappedCmd = JSON.parse(fs.readFileSync(customSettingsFile, "utf8")).statusLine.command;
+  assert.match(wrappedCmd, /statusline\.js --wrap \/usr\/local\/bin\/my-bar$/);
+
+  const wrapRun2 = captureInstall({ "--dir": ocDir, "--agy-settings": customSettingsFile });
+  assert.strictEqual(wrapRun2.code, 0, wrapRun2.out);
+  assert.match(wrapRun2.out, /\[current\] settings\.json/);
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(customSettingsFile, "utf8")).statusLine.command,
+    wrappedCmd
+  );
+
+  const forceWrapReset = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": customSettingsFile,
+    "--force": true,
+  });
+  assert.strictEqual(forceWrapReset.code, 0, forceWrapReset.out);
+  assert.doesNotMatch(
+    JSON.parse(fs.readFileSync(customSettingsFile, "utf8")).statusLine.command,
+    /--wrap/
   );
 
   // Explicit --agy-model override resolves alias.
@@ -766,6 +860,46 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   assert.match(presentRes.stdout, /\[ok  \] agy plugin: .*deployed/);
   assert.match(presentRes.stdout, /\[ok  \] agy global freshness: agent-harness-freshness ->/);
   assert.match(presentRes.stdout, /\[ok  \] agy settings: model=gemini-4-hydrogen-high; managed denies present; badge=on/);
+
+  // doctor warns on unwrapped custom statusLine and reports ok once wrapped.
+  const unwrappedDoctorSettings = path.join(work, "agy", "unwrapped-doctor.json");
+  const baseMergedForDoc = agySettings.mergeAgySettings({}).merged;
+  fs.writeFileSync(
+    unwrappedDoctorSettings,
+    JSON.stringify(
+      {
+        ...baseMergedForDoc,
+        statusLine: { type: "command", command: "/usr/local/bin/my-bar", enabled: true },
+      },
+      null,
+      2
+    )
+  );
+  const docUnwrappedRes = spawnSync(process.execPath, [cli, "doctor", "--target", docRepo], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      HARNESS_AGY_SETTINGS: unwrappedDoctorSettings,
+      HARNESS_AGY_PLUGINS_DIR: agyPluginsDir,
+    },
+  });
+  assert.match(docUnwrappedRes.stdout, /\[warn\] agy settings: .*custom statusLine without harness badge/);
+
+  captureInstall({ "--dir": ocDir, "--agy-settings": unwrappedDoctorSettings });
+  const docWrappedRes = spawnSync(process.execPath, [cli, "doctor", "--target", docRepo], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      HARNESS_AGY_SETTINGS: unwrappedDoctorSettings,
+      HARNESS_AGY_PLUGINS_DIR: agyPluginsDir,
+    },
+  });
+  assert.match(
+    docWrappedRes.stdout,
+    /\[ok  \] agy settings: .*badge=on \(wrapping \/usr\/local\/bin\/my-bar\)/
+  );
 
   // agent-harness run --agent agy [--model <alias>]
   const agyInv = h.resolveRunInvocation({ "--agent": "agy", "--model": "fast", "--agy": "/bin/agy" }, {});
