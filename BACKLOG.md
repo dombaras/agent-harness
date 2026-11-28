@@ -35,6 +35,7 @@ in-file; no code change needed.
 | inquiry-capability | Inquiry capability | Reliable root-cause discovery, independent falsification, outcome-based done, and attempt memory for future work. |
 | context-economy | Context economy | Cut the repeated token cost of session orientation and state loading: static prefix, rulebook auto-injection, checkpoint size, and progressive disclosure for large state docs. |
 | parallel-orchestration | Parallel orchestration | Run independent feature pipelines concurrently under a deterministic, resource-aware control plane: queue, admission, leases, one lander, conflict control, and crash recovery. |
+| unified-runtime | Unified runtime (OpenCode + agy) | One unified agent-harness core with thin OpenCode and Antigravity CLI adapters: zero cross-CLI prefix tax, enforced personas, unified telemetry, bounded-context governance, and dual-runtime self-healing. |
 
 ## Active / next
 
