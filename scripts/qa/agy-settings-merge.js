@@ -135,6 +135,45 @@ function defaultStatusLineConfig(command) {
   };
 }
 
+function isHarnessStatusLineCommand(cmd) {
+  return (
+    typeof cmd === "string" &&
+    /(?:^|[\s"'\\/])agy-global[\\/]statusline\.js(?:$|[\s"'])/.test(cmd)
+  );
+}
+
+function shellQuoteArg(str) {
+  const s = String(str);
+  if (/^[A-Za-z0-9_./:@+-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function shellUnquoteArg(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replace(/'\\''/g, "'");
+  }
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
+  }
+  return s;
+}
+
+function extractWrappedStatusLine(cmd) {
+  if (!isHarnessStatusLineCommand(cmd)) return null;
+  const m = cmd.trim().match(/statusline\.js["']?\s+--wrap(?:\s+|=)([\s\S]+)$/);
+  if (!m) return null;
+  return shellUnquoteArg(m[1]) || null;
+}
+
+function buildWrappedStatusLineCommand(baseCommand, wrappedCommand) {
+  const base = String(baseCommand || "").trim();
+  const inner = String(wrappedCommand || "").trim();
+  if (!inner || isHarnessStatusLineCommand(inner)) return base;
+  return `${base} --wrap ${shellQuoteArg(inner)}`;
+}
+
 function mergeAgySettings(existing, opts = {}) {
   const base = cloneObject(existing);
   const merged = cloneObject(base);
@@ -160,23 +199,59 @@ function mergeAgySettings(existing, opts = {}) {
   }
 
   let statusLineChanged = false;
+  let wrappedStatusLine = null;
   if (
     opts &&
     typeof opts.statusLineCommand === "string" &&
     opts.statusLineCommand.trim() &&
     !opts.noStatusLine
   ) {
-    const desired = defaultStatusLineConfig(opts.statusLineCommand.trim());
-    const hasCustom =
-      base.statusLine &&
-      typeof base.statusLine === "object" &&
-      typeof base.statusLine.command === "string" &&
-      base.statusLine.command.trim().length > 0;
-    if (!hasCustom || opts.forceStatusLine) {
-      if (JSON.stringify(merged.statusLine || null) !== JSON.stringify(desired)) {
-        merged.statusLine = desired;
-        statusLineChanged = true;
+    const baseCmd = opts.statusLineCommand.trim();
+    const existingObj =
+      base.statusLine && typeof base.statusLine === "object" && !Array.isArray(base.statusLine)
+        ? base.statusLine
+        : null;
+    const existingCmd =
+      existingObj && typeof existingObj.command === "string" ? existingObj.command.trim() : "";
+    const explicitlyDisabled = Boolean(existingObj && existingObj.enabled === false);
+
+    let desired = null;
+    if (opts.forceStatusLine) {
+      desired = defaultStatusLineConfig(baseCmd);
+    } else if (!explicitlyDisabled) {
+      if (!existingCmd) {
+        desired = defaultStatusLineConfig(baseCmd);
+      } else if (isHarnessStatusLineCommand(existingCmd)) {
+        const inner = extractWrappedStatusLine(existingCmd);
+        if (inner) {
+          wrappedStatusLine = inner;
+          desired = {
+            ...existingObj,
+            type: existingObj.type || "command",
+            command: buildWrappedStatusLineCommand(baseCmd, inner),
+            enabled: true,
+            stack_with_default:
+              existingObj.stack_with_default !== undefined ? existingObj.stack_with_default : true,
+          };
+        } else {
+          desired = defaultStatusLineConfig(baseCmd);
+        }
+      } else {
+        wrappedStatusLine = existingCmd;
+        desired = {
+          ...existingObj,
+          type: existingObj.type || "command",
+          command: buildWrappedStatusLineCommand(baseCmd, existingCmd),
+          enabled: true,
+          stack_with_default:
+            existingObj.stack_with_default !== undefined ? existingObj.stack_with_default : true,
+        };
       }
+    }
+
+    if (desired && JSON.stringify(merged.statusLine || null) !== JSON.stringify(desired)) {
+      merged.statusLine = desired;
+      statusLineChanged = true;
     }
   }
 
@@ -231,6 +306,7 @@ function mergeAgySettings(existing, opts = {}) {
     migratedModel,
     modelChanged,
     statusLineChanged,
+    wrappedStatusLine,
     model: merged.model,
     previousModel,
     statusLine: merged.statusLine || null,
@@ -259,6 +335,10 @@ function auditAgySettings(existing) {
     doc.statusLine && typeof doc.statusLine === "object" && typeof doc.statusLine.command === "string"
       ? doc.statusLine.command.trim() || null
       : null;
+  const statusLineEnabled = Boolean(statusLine) && doc.statusLine.enabled !== false;
+  const harnessBadge = statusLineEnabled && isHarnessStatusLineCommand(statusLine);
+  const wrappedStatusLine = harnessBadge ? extractWrappedStatusLine(statusLine) : null;
+  const customStatusLineUnwrapped = statusLineEnabled && !harnessBadge;
   const ok = missingDeny.length === 0 && legacyDeny.length === 0 && Boolean(model) && !legacyModel;
 
   return {
@@ -267,6 +347,10 @@ function auditAgySettings(existing) {
     model,
     legacyModel,
     statusLine,
+    statusLineEnabled,
+    harnessBadge,
+    wrappedStatusLine,
+    customStatusLineUnwrapped,
     missingDeny,
     missingAllow,
     legacyDeny,
@@ -282,6 +366,10 @@ module.exports = {
   LEGACY_MANAGED_DENY,
   resolveAgyModel,
   defaultStatusLineConfig,
+  isHarnessStatusLineCommand,
+  shellQuoteArg,
+  extractWrappedStatusLine,
+  buildWrappedStatusLineCommand,
   mergeAgySettings,
   auditAgySettings,
   defaultSettingsPath,
