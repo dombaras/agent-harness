@@ -3270,7 +3270,10 @@ function runCommand(target, flags) {
       return "";
     }
   };
-  const readHandoff = (feature) => (feature ? readIf(path.join(handoffDir, feature + ".md")) : "");
+  const readHandoff = (feature, handoff) => {
+    const name = handoff ? path.basename(String(handoff)) : feature ? feature + ".md" : "";
+    return name ? readIf(path.join(handoffDir, name)) : "";
+  };
   // Auto clear-resume handshake (F-051): the guard writes this marker when a
   // primary session in a feature worktree crosses the `intervene` request level.
   // The runner reads it after a phase and deletes it once consumed.
@@ -3328,7 +3331,7 @@ function runCommand(target, flags) {
     const marker = phasesRun > 0 ? readMarker() : null;
     const decision = loop.decideRunLoop({
       backlogText: readIf(backlogPath),
-      handoffText: readHandoff(feature),
+      handoffText: readHandoff(feature, marker && marker.handoff),
       feature,
       phasesRun,
       maxPhases,
@@ -3356,7 +3359,7 @@ function runCommand(target, flags) {
     // phase: anything older, or a checkpoint that did not advance, is not a
     // resumable context boundary.
     phaseStartedAt = Date.now();
-    priorCheckpointCount = loop.checkpointCount(readHandoff(phaseFeature));
+    priorCheckpointCount = loop.checkpointCount(readHandoff(phaseFeature, marker && marker.handoff));
     if (dryRun) {
       console.log(`  [dry-run] would run: ${runner.label}`);
       console.log(`  [dry-run] prompt: ${message}`);
@@ -3379,7 +3382,10 @@ function runCommand(target, flags) {
         const fb = fallback.writeFallbackCheckpoint({
           root: target,
           feature: phaseFeature,
-          handoffPath: handoffPathFor(phaseFeature),
+          handoffPath:
+            marker && marker.handoff
+              ? path.join(handoffDir, path.basename(String(marker.handoff)))
+              : handoffPathFor(phaseFeature),
           sessionID: `agent-harness-run:phase-${phase}`,
           stopReason: lastExit === 0 ? "phase-exit" : technicalFailure ? "failed-technical" : "failed",
           baselineCount: priorCheckpointCount,

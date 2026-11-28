@@ -488,6 +488,7 @@ export default {
     }
     const marker = guard.contextResumeMarker({
       feature,
+      handoff: feature + ".md",
       sessionID,
       tokens,
       checkpointCount: runLoop.checkpointCount(handoff),
@@ -574,6 +575,7 @@ export default {
       }
       out.push({
         feature,
+        handoff: stem + ".md",
         checkpointCount,
         session: state.session ? String(state.session) : null,
         updated,
@@ -615,6 +617,7 @@ export default {
     }
     const marker = guard.contextResumeMarker({
       feature: candidate.feature,
+      handoff: candidate.handoff,
       sessionID,
       tokens,
       checkpointCount: candidate.checkpointCount,
@@ -990,9 +993,19 @@ export default {
           beat(sid, `turn ${note.turns}`)
           // Not gated on `newTurn`: a token-band crossing must be logged whenever it
           // actually changes.
+          let resumeArmed = false
           if (note.bandChanged && note.band) {
             logEvent({ kind: "band", sessionID: sid, band: note.band, turn: note.turns })
             await report(`turn ${note.turns}: ${note.band} band`)
+            // F-082: the band nudge tells a compliant session to STOP at the
+            // phase boundary. Arm the resume handshake on the same crossing,
+            // not only when the request-token band happens to reach 120K: a
+            // session that stops at the 60-turn checkpoint with 118K in context
+            // otherwise leaves no marker and waits for manual /resume.
+            if (guard.shouldWriteContextResume(note.band)) {
+              writeContextResume(sid, note.requestTokens)
+              resumeArmed = true
+            }
           }
           if (note.requestChanged && note.requestLevel) {
             logEvent({
@@ -1007,7 +1020,9 @@ export default {
             // run-loop-core.mjs). Arm at checkpoint AND intervene: the
             // checkpoint band already asks a compliant session to stop at the
             // phase boundary, so the marker must exist then (F-066).
-            if (guard.shouldWriteContextResume(note.requestLevel)) writeContextResume(sid, note.requestTokens)
+            if (!resumeArmed && guard.shouldWriteContextResume(note.requestLevel)) {
+              writeContextResume(sid, note.requestTokens)
+            }
           }
           if (note.noStateChanged) {
             logEvent({

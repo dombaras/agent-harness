@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 — 2026-11-28
+
+- Auto-resume now arms at the turn-band checkpoint, new-context, and hard stops (60/80/100 turns), not only at the 120K/160K request-token thresholds: a compliant session that stops at turn 60 below 120K tokens no longer waits for a manual `/resume`. The resume marker also carries the exact `handoff` stem (`marker.handoff`), so batch programs (`F-373-390.md`) seed, write fallback checkpoints, and resume with `--feature F-373-390` in both the TUI and `agent-harness run` instead of stopping on an archived prefix feature (`F-373.md`). (F-082)
+
 ## 0.8.0 — 2026-11-28
 
 - Unified runtime Phase 2 (enforced `agy` personas via `run_workflow`): shipped `templates/.agents/workflows/{persona_dispatch.py,feature_pipeline.py}` backed by `scripts/qa/agy-persona-lib.js` and `dispatch-persona.js` (`runtime: "agy"` preflight, strict JSON `finish` schema `{result, files_changed, evidence, deferred_risks}`, parallel disjointness checks, `capacity-lib.js` concurrency caps, and automatic `## Dispatch log` recording); added parent/child lease primitives (`isChildLease`, `sameSessionFamily`, `otherLiveLeases`, orphaned child pruning) in `lease-lib.js`; enforced per-persona path-glob write ACLs and shell bans in `agy-guard.js` with fail-closed session grants and clean child `Stop` teardown; and updated `agy`-plugin `rules/AGENTS.md` plus `doctor`/`dogfood` in `bin/agent-harness.js` while leaving OpenCode's 16 `.opencode/agents/*.md`, `dispatch.ts`, and prompt-prefix files completely untouched. (F-089)

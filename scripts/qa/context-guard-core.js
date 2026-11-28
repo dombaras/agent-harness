@@ -1723,6 +1723,11 @@ function contextResumeMarker(fields) {
     at: f.at ? String(f.at) : new Date().toISOString(),
     checkpoint_count: Number.isFinite(count) ? count : 0,
   };
+  /* F-082: the exact handoff stem the marker was read from. A batch program may
+   * checkpoint to a slug handoff (`F-373-390.md`) whose feature resolver only
+   * yields `F-373`; the consumer must seed from the file that actually holds the
+   * checkpoint, not from `<feature>.md`. Additive: absent means the old shape. */
+  if (f.handoff) marker.handoff = String(f.handoff);
   /* Only a positive main flag is emitted: the linked-worktree marker shape must
    * stay byte-compatible with the runner's F-051 contract. */
   if (f.main === true) marker.main = true;
@@ -1773,6 +1778,7 @@ function selectMainResumeCandidate(input) {
       checkpointCount,
       session: raw.session ? String(raw.session) : null,
       updated,
+      handoff: raw.handoff ? String(raw.handoff) : null,
     };
     const key = feature.toUpperCase();
     const prior = byFeature.get(key);
@@ -1798,6 +1804,7 @@ function selectMainResumeCandidate(input) {
     return {
       feature: top.feature,
       checkpointCount: top.checkpointCount,
+      handoff: top.handoff,
       reason: own.length
         ? `checkpoint for ${top.feature} records this session`
         : `only recent checkpoint is ${top.feature}`,
@@ -1809,6 +1816,7 @@ function selectMainResumeCandidate(input) {
     return {
       feature: top.feature,
       checkpointCount: top.checkpointCount,
+      handoff: top.handoff,
       reason: `most recent of ${sorted.length} checkpoints is ${top.feature}`,
       candidates: sorted.length,
     };
@@ -1824,14 +1832,22 @@ function selectMainResumeCandidate(input) {
   };
 }
 
-/* Auto clear-resume arms at the checkpoint band, not only at intervene. The
- * checkpoint nudge tells a compliant orchestrator to STOP at the phase
- * boundary; that stop commonly lands between the checkpoint (120K) and
- * intervene (160K) thresholds. Writing the marker only at intervene left those
- * sessions with no fresh-context handshake (F-066). Pure so the arm rule is
- * unit-tested independently of the plugin's event loop. */
+/* Auto clear-resume arms at every band whose nudge tells a compliant
+ * orchestrator to STOP or move to a fresh bounded context:
+ *   - request levels: checkpoint (120K) and intervene (160K) — F-066;
+ *   - turn bands: checkpoint (60), new-context (80) and hard (100) — F-082.
+ * The turn-band checkpoint is a separate trigger from the request band; a
+ * session that stops at turn 60 with 118K in context (below the request
+ * checkpoint threshold) otherwise leaves no marker and waits for manual
+ * /resume. Pure so the arm rule is unit-tested independently of the plugin's
+ * event loop. */
 function shouldWriteContextResume(level) {
-  return level === "checkpoint" || level === "intervene";
+  return (
+    level === "checkpoint" ||
+    level === "intervene" ||
+    level === "new-context" ||
+    level === "hard"
+  );
 }
 
 module.exports = {

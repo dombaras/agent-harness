@@ -342,6 +342,9 @@ export default Plugin.define({
         const branchFeature = plan.featureFromBranch(branch)
         let marker = plan.parseMarker(readText(path.join(directory, RESUME_MARKER_REL)))
         if (marker && marker.sessionID !== sessionID) marker = null
+        // F-082: seed from the exact handoff stem the marker recorded (e.g.
+        // batch F-373-390.md), never from a shipped per-feature file.
+        const markerHandoff = marker && marker.handoff ? path.basename(String(marker.handoff)) : null
 
         // F-067: ALWAYS leave a resume state before the session is treated idle —
         // marker or not, clean or failed. The writer is idempotent and refuses to
@@ -354,6 +357,11 @@ export default Plugin.define({
             const written = fallback.writeFallbackCheckpoint({
               root: directory,
               feature: featureForCheckpoint,
+              // F-082: keep a batch/slug handoff (F-373-390.md) out of the
+              // shipped per-feature file (F-373.md).
+              handoffPath: markerHandoff
+                ? path.join(directory, ".agents", "handoffs", markerHandoff)
+                : undefined,
               sessionID,
               stopReason: idleKind,
               // The TUI cannot know the session-start count; the writer's mtime +
@@ -407,9 +415,11 @@ export default Plugin.define({
           leases: readLeases(directory),
           idleSessionIsChild: !!ended?.parentID,
           isAlive: pidAlive,
-          handoffText: featureFromMarker
-            ? readText(path.join(directory, ".agents", "handoffs", featureFromMarker + ".md"))
-            : "",
+          handoffText: (() => {
+            const name =
+              markerHandoff || (featureFromMarker ? featureFromMarker + ".md" : "")
+            return name ? readText(path.join(directory, ".agents", "handoffs", name)) : ""
+          })(),
           backlogText: readText(path.join(directory, "BACKLOG.md")),
           handled: entry.handled,
           resets: entry.resets,

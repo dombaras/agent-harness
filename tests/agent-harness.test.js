@@ -11369,6 +11369,8 @@ test("context-guard describes the auto clear-resume marker (F-051)", () => {
   assert.strictEqual(CG.shouldWriteContextResume("warn"), false, "warn alone does not arm a fresh context");
   assert.strictEqual(CG.shouldWriteContextResume("checkpoint"), true, "a checkpoint-band stop is resumable");
   assert.strictEqual(CG.shouldWriteContextResume("intervene"), true, "intervene stays armed");
+  assert.strictEqual(CG.shouldWriteContextResume("new-context"), true, "the turn-band new-context stop is resumable");
+  assert.strictEqual(CG.shouldWriteContextResume("hard"), true, "the turn-band hard stop is resumable");
   assert.strictEqual(CG.shouldWriteContextResume(null), false);
 
   const m = CG.contextResumeMarker({
@@ -11401,6 +11403,15 @@ test("context-guard describes the auto clear-resume marker (F-051)", () => {
   });
   assert.strictEqual(main.main, true);
   assert.strictEqual(main.feature, "F-061");
+
+  const batch = CG.contextResumeMarker({
+    feature: "F-373",
+    handoff: "F-373-390.md",
+    sessionID: "ses_test",
+    checkpointCount: 19,
+    main: true,
+  });
+  assert.strictEqual(batch.handoff, "F-373-390.md", "the marker names the exact handoff file (F-082)");
 });
 
 test("context-guard plugin writes the context-resume marker only from a feature worktree (F-051)", () => {
@@ -11426,6 +11437,12 @@ test("context-guard plugin writes the context-resume marker only from a feature 
     /guard\.shouldWriteContextResume\(note\.requestLevel\)/,
     "checkpoint and intervene crossings arm it (F-066)"
   );
+  assert.match(
+    src,
+    /guard\.shouldWriteContextResume\(note\.band\)/,
+    "the turn-band checkpoint/new-context/hard stop arms it too (F-082)"
+  );
+  assert.match(src, /handoff: candidate\.handoff/, "the main marker carries the exact handoff (F-082)");
   assert.match(src, /CONTEXT_RESUME_REL/, "the runner and the guard share one marker path");
 });
 

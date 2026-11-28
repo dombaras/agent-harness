@@ -297,10 +297,21 @@ test("selectMainResumeCandidate picks one recent checkpoint and refuses ambiguit
   const unique = CG.selectMainResumeCandidate({
     sessionID: "ses_alpha",
     now: MAIN_NOW,
-    candidates: [at("F-061", 5)],
+    candidates: [at("F-061", 5, { handoff: "F-061.md" })],
   });
   assert.strictEqual(unique.feature, "F-061");
   assert.strictEqual(unique.checkpointCount, 2);
+  assert.strictEqual(unique.handoff, "F-061.md", "the marker carries the exact handoff stem (F-082)");
+
+  // A batch program checkpoints to a slug file whose feature resolver only
+  // yields F-373; the consumer must seed from F-373-390.md, not F-373.md.
+  const batch = CG.selectMainResumeCandidate({
+    sessionID: "ses_alpha",
+    now: MAIN_NOW,
+    candidates: [at("F-373", 5, { handoff: "F-373-390.md" })],
+  });
+  assert.strictEqual(batch.feature, "F-373");
+  assert.strictEqual(batch.handoff, "F-373-390.md");
 
   const own = CG.selectMainResumeCandidate({
     sessionID: "ses_alpha",
@@ -340,6 +351,44 @@ test("selectMainResumeCandidate picks one recent checkpoint and refuses ambiguit
     candidates: [at("F-061", 5, { landed: true })],
   });
   assert.strictEqual(landed.feature, null, "a landed checkpoint is never resumed");
+});
+
+test("the TUI seeds from the marker's exact handoff and keeps batch state out of the feature file (F-082)", () => {
+  const deployed = fs.readFileSync(
+    path.join(REPO, ".opencode", "plugins", "context-resume", "tui.tsx"),
+    "utf8"
+  );
+  const template = fs.readFileSync(
+    path.join(PLUGIN_DIR, "tui.tsx"),
+    "utf8"
+  );
+  assert.strictEqual(deployed, template, "deployed and template TUI stay byte-identical");
+  assert.match(deployed, /marker\.handoff/, "the marker's exact handoff is read");
+  assert.match(deployed, /handoffPath: markerHandoff/, "the fallback writer keeps the batch handoff");
+  assert.match(deployed, /markerHandoff \|\|/, "the seed file falls back to <feature>.md");
+
+  const cli = fs.readFileSync(path.join(REPO, "bin", "agent-harness.js"), "utf8");
+  assert.match(cli, /readHandoff\([^)]*marker && marker\.handoff/, "the CLI runner honors marker.handoff");
+});
+
+test("a batch main marker resumes with its exact handoff stem even when the prefix feature is archived (F-082)", async () => {
+  const archivedPrefixBacklog = backlog({ archive: true, inProgress: "F-373" }).replaceAll("F-052", "F-373");
+  const decision = await planMain({
+    marker: mainMarker({ feature: "F-373", handoff: "F-373-390.md" }),
+    backlogText: archivedPrefixBacklog,
+    handoffText: handoff({ count: 2 }),
+  });
+  assert.strictEqual(decision.action, "resume");
+  assert.strictEqual(decision.feature, "F-373");
+  assert.match(decision.prompt, /--feature F-373-390\b/, "resume prompt targets the batch handoff stem");
+
+  const shipped = await planMain({
+    marker: mainMarker({ feature: "F-373", handoff: "F-373-390.md" }),
+    backlogText: archivedPrefixBacklog,
+    handoffText: handoff({ count: 2, outcome: "shipped" }),
+  });
+  assert.strictEqual(shipped.action, "stop");
+  assert.strictEqual(shipped.landed, true);
 });
 
 test("a main marker resumes in the main checkout with the safety line (F-061)", async () => {

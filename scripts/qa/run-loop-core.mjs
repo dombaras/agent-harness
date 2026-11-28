@@ -247,8 +247,17 @@ function decideRunLoop(input) {
     Number.isFinite(maxResetsRaw) && maxResetsRaw >= 0 ? maxResetsRaw : DEFAULT_MAX_CONTEXT_RESETS;
   const reset = contextResetStatus(input || {});
   const boundaryFeature = reset.feature || feature;
+  const markerHandoffStem =
+    reset.marker && reset.marker.handoff
+      ? String(reset.marker.handoff).replace(/^.*[\\/]/, "").replace(/\.md$/i, "").trim()
+      : null;
+  const isBatchHandoff = !!(
+    markerHandoffStem &&
+    boundaryFeature &&
+    markerHandoffStem.toUpperCase().startsWith(boundaryFeature.toUpperCase() + "-")
+  );
 
-  if (feature && isArchived(input.backlogText, feature)) {
+  if (feature && !isBatchHandoff && isArchived(input.backlogText, feature)) {
     return { action: "done", reason: `${feature} is archived on the board (landed)`, feature };
   }
   const outcome = handoffOutcome(input.handoffText);
@@ -302,12 +311,13 @@ function decideRunLoop(input) {
   }
 
   if (phasesRun === 0) {
+    const promptTarget = isBatchHandoff ? markerHandoffStem : feature;
     return feature
       ? {
           action: "resume",
           reason: `starting on ${feature}`,
           feature,
-          prompt: finalizationReady(input.handoffText) ? finalizePrompt(feature) : resumePrompt(feature),
+          prompt: finalizationReady(input.handoffText) ? finalizePrompt(promptTarget) : resumePrompt(promptTarget),
         }
       : {
           action: "resume",
@@ -326,6 +336,7 @@ function decideRunLoop(input) {
     };
   }
   const finalizing = finalizationReady(input.handoffText);
+  const promptTarget = isBatchHandoff ? markerHandoffStem : next;
   const reason = finalizing
     ? `finalizing ${next} in a fresh bounded context (implementation complete)`
     : boundary
@@ -335,7 +346,7 @@ function decideRunLoop(input) {
     action: "resume",
     reason,
     feature: next,
-    prompt: finalizing ? finalizePrompt(next) : resumePrompt(next),
+    prompt: finalizing ? finalizePrompt(promptTarget) : resumePrompt(promptTarget),
     contextReset: boundary,
   };
 }
