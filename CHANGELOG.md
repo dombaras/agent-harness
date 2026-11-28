@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5 — 2026-11-28
+
+- Unified runtime Phase 1 (`agy` hook stability & dialect hygiene): removed `metadata.user_markdown` from `contrib/agy-global/agent-harness-freshness/hooks/freshness.js` notices to eliminate the `agy 1.5.19` `SessionStart` protobuf `utils.scrubMessage` panic; moved `npm view` probes (`--bg-npm-probe`) and stale `main` auto-updates (`--bg-update-main`) off the synchronous hook path into detached background workers with one-shot pending notice delivery so `SessionStart` / `PreInvocation` remain strictly cache-reading (~44–60 ms); added `runtime: "agy" | "opencode"` dialect support to `outline-lib.js` and `context-guard-core.js` and wired `{ runtime: "agy" }` in `agy-guard.js` so Antigravity CLI receives native `read_file(Path, StartLine, EndLine)`, `node scripts/qa/outline.js`, `node scripts/wait-for.js`, and `git -C <worktree>` hints while OpenCode's wording remains byte-identical; and added `npm run test:agy`. (`af45ac9`, F-088)
+
 ## 0.7.4 — 2026-11-28
 
 - Antigravity CLI (`agy`) `statusLine` chaining: `contrib/agy-global/statusline.js` now accepts `--wrap <cmd>` (or `HARNESS_STATUSLINE_WRAP`), forwards the raw stdin JSON payload to any existing custom statusline command with a bounded timeout, recursion guard (`HARNESS_STATUSLINE_DEPTH`), and fail-open behavior, and appends the `harness v...` badge underneath inside harness-managed repos while leaving non-harness repos untouched; `agy-settings-merge.js` (`install-global`) idempotently wraps existing custom `statusLine.command` entries instead of skipping them, preserves wrapped commands across harness upgrades, respects `enabled: false` and `--force`, and `doctor` reports wrapped vs unwrapped custom statuslines. (F-087)
