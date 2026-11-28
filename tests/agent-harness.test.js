@@ -14114,6 +14114,32 @@ test("context-guard: structural tool-block texts + kill switch", () => {
   assert.strictEqual(cg.toolBlockEnabled({}), true, "enabled by default");
   assert.strictEqual(cg.toolBlockEnabled({ AGENT_GUARD_TOOLBLOCK: "0" }), false, "kill switch");
   assert.strictEqual(cg.toolBlockEnabled({ AGENT_GUARD_TOOLBLOCK: "1" }), true);
+
+  // Runtime dialect parity: opencode default is byte-identical; agy emits native tool names.
+  assert.strictEqual(cg.inspectBlockText("cat", { runtime: "opencode" }), cg.inspectBlockText("cat"));
+  assert.strictEqual(cg.pollBlockText("sleep+log", { runtime: "opencode" }), cg.pollBlockText("sleep+log"));
+  assert.strictEqual(
+    cg.mainEditText("edit", "src/a.ts", "F-088", { runtime: "opencode", crossRepo: true }),
+    cg.mainEditText("edit", "src/a.ts", "F-088", { crossRepo: true })
+  );
+  assert.match(cg.inspectBlockText("cat", { runtime: "agy" }), /`read_file`/);
+  assert.doesNotMatch(cg.inspectBlockText("cat", { runtime: "agy" }), /`Read`/);
+  assert.match(cg.pollBlockText("sleep+log", { runtime: "agy" }), /`node scripts\/wait-for\.js`/);
+  assert.doesNotMatch(cg.pollBlockText("sleep+log", { runtime: "agy" }), /the `wait` tool/);
+  assert.match(cg.mainEditText("edit", "src/a.ts", "F-088", { runtime: "agy" }), /git -C <worktree>/);
+
+  const dialState = cg.createSessionState();
+  dialState.inspectPending = true;
+  dialState.readPending = "reread";
+  dialState.waitPending = true;
+  assert.strictEqual(
+    cg.composeGuardText(dialState, cg.parseThresholds(""), { runtime: "opencode" }),
+    cg.composeGuardText(dialState, cg.parseThresholds(""))
+  );
+  const agyComposed = cg.composeGuardText(dialState, cg.parseThresholds(""), { runtime: "agy" });
+  assert.match(agyComposed, /read_file/);
+  assert.match(agyComposed, /node scripts\/wait-for\.js/);
+  assert.doesNotMatch(agyComposed, /`offset`\/`limit`|the `wait` tool/);
 });
 
 test("context-guard: a pure single-path cat/ls is blocked on every occurrence (H-23)", () => {

@@ -455,7 +455,7 @@ function handlePreToolUse(payload, ctx) {
       });
       return {
         decision: "deny",
-        reason: guard.mainEditText("bash", cmd, feature),
+        reason: guard.mainEditText("bash", cmd, feature, { runtime: "agy" }),
       };
     }
 
@@ -490,13 +490,13 @@ function handlePreToolUse(payload, ctx) {
     if (guard && typeof guard.toolBlockEnabled === "function" && guard.toolBlockEnabled(env)) {
       const repeat = typeof guard.repeatInspectBlock === "function" ? guard.repeatInspectBlock(cmd) : null;
       if (repeat) {
-        const msg = guard.inspectBlockText(repeat);
+        const msg = guard.inspectBlockText(repeat, { runtime: "agy" });
         logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: repeat });
         return { decision: "deny", reason: msg };
       }
       const poll = typeof guard.pollCommand === "function" ? guard.pollCommand(cmd) : null;
       if (poll) {
-        const msg = guard.pollBlockText(poll);
+        const msg = guard.pollBlockText(poll, { runtime: "agy" });
         logGuardEvent(ctx, { kind: "poll", sessionID: sid, mode: poll, blocked: true });
         return { decision: "deny", reason: msg };
       }
@@ -535,7 +535,7 @@ function handlePreToolUse(payload, ctx) {
           logGuardEvent(ctx, { kind: "main-edit", sessionID: sid, tool: toolName, target: rel });
           return {
             decision: "deny",
-            reason: guard.mainEditText("edit", rel, feature),
+            reason: guard.mainEditText("edit", rel, feature, { runtime: "agy" }),
           };
         }
       }
@@ -571,7 +571,10 @@ function handlePreToolUse(payload, ctx) {
             env,
           });
           if (decision && decision.block) {
-            const msg = guard.stateDocReadText(decision, f.readFileSync(abs, "utf8"));
+            const msg = guard.stateDocReadText(decision, f.readFileSync(abs, "utf8"), {
+              runtime: "agy",
+              absPath: abs,
+            });
             logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: "read_file", stateDoc: true });
             return { decision: "deny", reason: msg };
           }

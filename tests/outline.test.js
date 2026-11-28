@@ -106,6 +106,38 @@ test("A5: stateDocReadText carries the outline, the exact next call, and the dis
   assert.match(text, /^ {2}L {4}6- {4}9 {4}## Alpha$/m);
   assert.match(text, /Next call: read\(filePath: "\.agents\/x\.md", offset: 6, limit: 4\)\./);
   assert.match(text, /AGENT_GUARD_STATEDOC=0/);
+
+  // Explicit opencode runtime stays byte-identical to default.
+  assert.strictEqual(lib.stateDocReadText(decision, FIXTURE, { runtime: "opencode" }), text);
+
+  // agy runtime emits native read_file(Path, StartLine, EndLine) and outline CLI hints.
+  const agyText = lib.stateDocReadText(decision, FIXTURE, { runtime: "agy" });
+  assert.match(agyText, /`read_file` \(`Path`, `StartLine`, `EndLine`\)/);
+  assert.match(agyText, /node scripts\/qa\/outline\.js \.agents\/x\.md/);
+  assert.match(agyText, /Next call: read_file\(Path: "\.agents\/x\.md", StartLine: 6, EndLine: 9\)\./);
+  assert.doesNotMatch(agyText, /read\(filePath:|offset:/);
+
+  const agyAbsText = lib.stateDocReadText(decision, FIXTURE, {
+    runtime: "agy",
+    absPath: "/repo/.agents/x.md",
+  });
+  assert.match(agyAbsText, /Next call: read_file\(Path: "\/repo\/\.agents\/x\.md", StartLine: 6, EndLine: 9\)\./);
+
+  const agyNoHeadings = lib.stateDocReadText(decision, "plain text without headings\n", { runtime: "agy" });
+  assert.match(agyNoHeadings, /StartLine: 1, EndLine: 80/);
+  assert.doesNotMatch(agyNoHeadings, /offset: 1, limit: 80/);
+
+  assert.strictEqual(
+    lib.stateDocReadDecision({
+      filePath: ".agents/x.md",
+      root: "/repo",
+      bytes: 52020,
+      args: { StartLine: 1, EndLine: 20 },
+      env: {},
+    }).block,
+    false,
+    "StartLine/EndLine ranged reads are allowed"
+  );
 });
 
 test("B1: the outline CLI prints a real outline and exits 2 on a missing file", () => {

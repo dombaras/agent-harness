@@ -272,6 +272,11 @@ function pressureBand(state, thresholds) {
   return bandRank(req) > bandRank(turn) ? req : turn;
 }
 
+function normalizeRuntime(opts) {
+  const r = typeof opts === "string" ? opts : opts?.runtime;
+  return String(r || "").toLowerCase() === "agy" ? "agy" : "opencode";
+}
+
 function bandText(band) {
   return BAND_TEXT[band] || null;
 }
@@ -280,7 +285,9 @@ function bandText(band) {
  * then the funds stop, then the loop-recovery rule. Pure, so the plugin stays a
  * thin IO layer and the composition is unit-testable. Returns [] when there is
  * nothing to say. */
-function guardTexts(state, thresholds) {
+function guardTexts(state, thresholds, opts) {
+  const isAgy = normalizeRuntime(opts) === "agy";
+  const readTexts = isAgy ? AGY_READ_TEXTS : READ_TEXTS;
   const texts = [];
   const band = pressureBand(state, thresholds);
   if (band) {
@@ -291,13 +298,13 @@ function guardTexts(state, thresholds) {
   if (state?.failurePending) texts.push(FAILURE_TEXT);
   if (state?.noStatePending) texts.push(NO_STATE_TEXT);
   if (state?.loopPending) texts.push(LOOP_TEXT);
-  if (state?.inspectPending) texts.push(INSPECT_TEXT);
-  if (state?.readPending && READ_TEXTS[state.readPending]) texts.push(READ_TEXTS[state.readPending]);
+  if (state?.inspectPending) texts.push(isAgy ? AGY_INSPECT_TEXT : INSPECT_TEXT);
+  if (state?.readPending && readTexts[state.readPending]) texts.push(readTexts[state.readPending]);
   if (state?.dumpPending) texts.push(DUMP_TEXT);
   if (state?.editMissPending) texts.push(EDIT_MISS_TEXT);
   if (state?.gateRerunPending) texts.push(GATE_RERUN_TEXT);
   if (state?.todoPending && TODO_TEXTS[state.todoPending]) texts.push(TODO_TEXTS[state.todoPending]);
-  if (state?.waitPending) texts.push(WAIT_TEXT);
+  if (state?.waitPending) texts.push(isAgy ? AGY_WAIT_TEXT : WAIT_TEXT);
   if (state?.personaHintPending) texts.push(personaHintText(state.personaHintPending));
   return texts;
 }
@@ -306,8 +313,8 @@ function guardTexts(state, thresholds) {
  * so the cached prefix stays byte-stable). The provenance banner leads so the
  * synthetic user-role message can never be mistaken for the human. Null when
  * there is nothing to inject. */
-function composeGuardText(state, thresholds) {
-  const texts = guardTexts(state, thresholds);
+function composeGuardText(state, thresholds, opts) {
+  const texts = guardTexts(state, thresholds, opts);
   return texts.length ? [GUARD_PROVENANCE, ...texts].join("\n\n") : null;
 }
 
@@ -1291,6 +1298,7 @@ function mainEditGuardEnabled(markerPath, exists) {
  * When the feature id is known, the exact command is printed — the F-291 recon
  * showed a bare error sends the agent hunting for the right invocation. */
 function mainEditText(kind, target, feature, opts) {
+  const isAgy = normalizeRuntime(opts) === "agy";
   const what = kind === "bash" ? "a command that mutates this checkout" : `an edit to \`${target}\``;
   const noun = kind === "bash" ? "command" : "edit";
   const cmd = feature
@@ -1303,10 +1311,14 @@ function mainEditText(kind, target, feature, opts) {
   // editing the harness `templates/`) cannot be fixed by isolating THIS session —
   // worktree isolation is per-repo. Name the cross-repo route instead of the
   // misleading "isolate here" advice.
+  const cliName = isAgy ? "agy" : "opencode";
+  const worktreeContract = isAgy
+    ? "use `git -C <worktree>` and explicit worktree paths"
+    : "set `workdir` to it";
   const crossRepoNote = opts && opts.crossRepo
-    ? ` This path belongs to a DIFFERENT checkout than this session (a harness-owned file?): worktree isolation cannot cross repos. Fix it from a session rooted in that checkout — for the harness, start opencode in \`~/develop/agent-harness\` and edit \`templates/\` there — then re-deploy with \`agent-harness update <this-project>\`.`
+    ? ` This path belongs to a DIFFERENT checkout than this session (a harness-owned file?): worktree isolation cannot cross repos. Fix it from a session rooted in that checkout — for the harness, start ${cliName} in \`~/develop/agent-harness\` and edit \`templates/\` there — then re-deploy with \`agent-harness update <this-project>\`.`
     : "";
-  return `SESSION GUARD — blocked ${what}: this session is in the shared MAIN checkout, where code + git history are off-limits before isolation (the F-278 shape: work done on main cannot be finalized — \`finalize\` refuses on main and the branch switch is blocked while other sessions share the tree). ${idNote}, then make the change inside that worktree (set \`workdir\` to it). Only board/.agents/docs maintenance is allowed on main.${crossRepoNote} The ${noun} was NOT executed.`;
+  return `SESSION GUARD — blocked ${what}: this session is in the shared MAIN checkout, where code + git history are off-limits before isolation (the F-278 shape: work done on main cannot be finalized — \`finalize\` refuses on main and the branch switch is blocked while other sessions share the tree). ${idNote}, then make the change inside that worktree (${worktreeContract}). Only board/.agents/docs maintenance is allowed on main.${crossRepoNote} The ${noun} was NOT executed.`;
 }
 
 // ------------------------------------------- tool-choice & read-hygiene guard
@@ -1403,13 +1415,19 @@ function dumpCommand(command) {
 const INSPECT_TEXT =
   "TOOL GUARD — read-only shell inspection detected. Use the dedicated tools instead of shell `cat`/`ls`/`grep`/`find`/`sed`: `Read` (targeted with `offset`/`limit`), `Grep`, and `Glob`. They honour the project `.ignore` rules, return bounded output, and keep the transcript small. Reserve the shell for real commands and pipelines.";
 
+const AGY_INSPECT_TEXT =
+  "TOOL GUARD — read-only shell inspection detected. Use the dedicated tools instead of shell `cat`/`ls`/`grep`/`find`/`sed`: `read_file` (targeted with `Path`/`StartLine`/`EndLine`) or `npm run search` / `git grep`. They honour the project `.ignore` rules, return bounded output, and keep the transcript small. Reserve the shell for real commands and pipelines.";
+
 /* Structural escalation of INSPECT_TEXT. The 0.1.104 advisory did not move the
  * measured habit (shell file-inspection stayed ~33% of bash two weeks later), so
  * the FIRST pure inspection of each head in a primary session is BLOCKED once,
  * with the dedicated-tool instruction. The caller may opt out for the machine
  * with `AGENT_GUARD_TOOLBLOCK=0`; a downstream filter (`git log | grep`) is not a
  * pure inspection and never blocks. */
-function inspectBlockText(head) {
+function inspectBlockText(head, opts) {
+  if (normalizeRuntime(opts) === "agy") {
+    return `TOOL BLOCK — \`${head}\` is a read-only shell inspection the dedicated tools already cover; this one is blocked. Retry with \`read_file\` (targeted \`Path\`/\`StartLine\`/\`EndLine\`) or \`npm run search\` / \`git grep\` — they honour the project \`.ignore\`, bound the output, and keep the transcript small. Use the shell only for real commands and pipelines. (Disable this block with \`AGENT_GUARD_TOOLBLOCK=0\`.)`;
+  }
   return `TOOL BLOCK — \`${head}\` is a read-only shell inspection the dedicated tools already cover; this one is blocked. Retry with \`Read\` (targeted \`offset\`/\`limit\`), \`Grep\`, or \`Glob\` — they honour the project \`.ignore\`, bound the output, and keep the transcript small. Use the shell only for real commands and pipelines. (Disable this block with \`AGENT_GUARD_TOOLBLOCK=0\`.)`;
 }
 
@@ -1444,6 +1462,15 @@ const READ_TEXTS = Object.freeze({
     "TOOL GUARD — that path does not exist (a guessed path). If you meant a session checkpoint, do NOT guess a filename: handoffs are `.agents/handoffs/<feature-id>.md` (named for the FEATURE id — never `next.md`/`pending.md`/`auto.md`), and the supported way to load one is the `checkpoint_resume` tool (or `/resume <feature-id>`). Otherwise `Glob` the real path (e.g. `Glob .agents/handoffs/*.md`) or read `.agents/memory/locations.md` (the canonical locations index) before reading again — never re-hunt or guess.",
 });
 
+const AGY_READ_TEXTS = Object.freeze({
+  reread:
+    "TOOL GUARD — you already read this file in this session. Do not re-read it whole; it is already in context. Re-read only a specific changed region with `read_file` (`Path`/`StartLine`/`EndLine`), or use `npm run search` / `git grep` to locate the needed lines.",
+  whole:
+    "TOOL GUARD — a large file was read whole. Search first (`npm run search` / `git grep`), then read a targeted `read_file` (`Path`/`StartLine`/`EndLine`) range — never read a big file blind (`.agents/rulebook.md` §5).",
+  missing:
+    "TOOL GUARD — that path does not exist (a guessed path). If you meant a session checkpoint, do NOT guess a filename: handoffs are `.agents/handoffs/<feature-id>.md` (named for the FEATURE id — never `next.md`/`pending.md`/`auto.md`), and the supported way to load one is `node scripts/checkpoint.js resume --feature <feature-id>`. Otherwise list `.agents/handoffs/` or read `.agents/memory/locations.md` (the canonical locations index) before reading again — never re-hunt or guess.",
+});
+
 const DUMP_TEXT =
   "TOOL GUARD — this command scans the whole tree and dumps unbounded output (`find /`, `ls -R`). Bound it: target specific paths, use `Glob`/`git ls-files`, and keep large output out of context.";
 
@@ -1457,6 +1484,9 @@ const DUMP_TEXT =
  * `sleep` inside a legitimate command pipeline is not a poll. */
 const WAIT_TEXT =
   "TOOL GUARD — hand-rolled polling detected (`sleep N; grep log`, or `gh run watch`). Blocking in a loop wastes wall-clock and re-bills context per poll. Use the bounded waiter instead: the `wait` tool (or `npm run wait -- --job <record.json>` / `--ci [--commit <sha>]` / `--file <log> --grep <re>` / `--health <url>` / `--port <n>`), and `scripts/qa/mobile-e2e/run-detached.sh --wait` for a device matrix. It returns the moment the condition is met and a terminal status on timeout.";
+
+const AGY_WAIT_TEXT =
+  "TOOL GUARD — hand-rolled polling detected (`sleep N; grep log`, or `gh run watch`). Blocking in a loop wastes wall-clock and re-bills context per poll. Use the bounded waiter instead: `node scripts/wait-for.js` (or `npm run wait -- --job <record.json>` / `--ci [--commit <sha>]` / `--file <log> --grep <re>` / `--health <url>` / `--port <n>`), and `scripts/qa/mobile-e2e/run-detached.sh --wait` for a device matrix. It returns the moment the condition is met and a terminal status on timeout.";
 
 /* A `sleep` command that is a poll: a `sleep` segment followed in the SAME
  * command by a log tail/grep or a `gh run watch|view|pr checks`. Pure. */
@@ -1486,7 +1516,10 @@ function notePollCall(state, command) {
 /* Structural twin of notePollCall: block the FIRST poll of each kind in a
  * primary session (once), naming the bounded waiter. Same opt-out as the
  * inspection block. */
-function pollBlockText(kind) {
+function pollBlockText(kind, opts) {
+  if (normalizeRuntime(opts) === "agy") {
+    return `TOOL BLOCK — hand-rolled polling (\`${kind}\`) is blocked; it wastes wall-clock and re-bills context per poll. Use the bounded waiter: \`node scripts/wait-for.js\` (or \`npm run wait -- --job <record.json>\` / \`--ci [--commit <sha>]\` / \`--file <log> --grep <re>\` / \`--health <url>\` / \`--port <n>\`), or \`scripts/qa/mobile-e2e/run-detached.sh --wait\` for a device matrix. (Disable this block with \`AGENT_GUARD_TOOLBLOCK=0\`.)`;
+  }
   return `TOOL BLOCK — hand-rolled polling (\`${kind}\`) is blocked; it wastes wall-clock and re-bills context per poll. Use the bounded waiter: the \`wait\` tool (or \`npm run wait -- --job <record.json>\` / \`--ci [--commit <sha>]\` / \`--file <log> --grep <re>\` / \`--health <url>\` / \`--port <n>\`), or \`scripts/qa/mobile-e2e/run-detached.sh --wait\` for a device matrix. (Disable this block with \`AGENT_GUARD_TOOLBLOCK=0\`.)`;
 }
 
@@ -1837,6 +1870,7 @@ module.exports = {
   requestBand,
   pressureBand,
   bandText,
+  normalizeRuntime,
   guardTexts,
   composeGuardText,
   PERSONA_HINTS,
@@ -1872,9 +1906,12 @@ module.exports = {
   DOGFOOD_MARKER,
   mainEditGuardEnabled,
   INSPECT_TEXT,
+  AGY_INSPECT_TEXT,
   READ_TEXTS,
+  AGY_READ_TEXTS,
   DUMP_TEXT,
   WAIT_TEXT,
+  AGY_WAIT_TEXT,
   EDIT_MISS_TEXT,
   GATE_RERUN_TEXT,
   inspectBlockText,

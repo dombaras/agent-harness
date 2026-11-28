@@ -81,7 +81,11 @@ test("global agy freshness plugin auto-updates stale main, fast-forwards clean w
   assert.strictEqual(mainRes.action, "updated-main");
   assert.strictEqual(updatedTrees.length, 1);
   assert.match(mainRes.output.injectSteps[0].systemMessage.systemMessage, /v0\.6\.5 -> v0\.7\.1/);
-  assert.match(mainRes.output.injectSteps[0].systemMessage.metadata.user_markdown, /v0\.6\.5 → v0\.7\.1/);
+  assert.strictEqual(
+    mainRes.output.injectSteps[0].systemMessage.metadata,
+    undefined,
+    "systemMessage must not emit metadata.user_markdown (agy 1.5.19 proto scrub panic)"
+  );
   const verdict = JSON.parse(
     fs.readFileSync(path.join(mainRepo, ".serve", "harness-freshness.json"), "utf8")
   );
@@ -147,6 +151,146 @@ test("global agy freshness plugin auto-updates stale main, fast-forwards clean w
   assert.strictEqual(divRes.action, "blocked");
   assert.strictEqual(divRes.reason, "branch has its own commits");
   assert.match(divRes.output.injectSteps[0].systemMessage.systemMessage, /HARNESS FRESHNESS/);
+  assert.strictEqual(divRes.output.injectSteps[0].systemMessage.metadata, undefined);
+  assert.strictEqual(ffRes.output.injectSteps[0].systemMessage.metadata, undefined);
+});
+
+test("global agy freshness plugin runs npm probe and main update detached, strips metadata, and delivers pending notice once", () => {
+  const fakeHome = tmpdir("agy-bg-home-");
+  fs.writeFileSync(
+    path.join(fakeHome, "package.json"),
+    JSON.stringify({ name: "opencode-agent-harness", version: "0.7.5" })
+  );
+  const xdgCache = path.join(fakeHome, "cache");
+  const env = {
+    ...process.env,
+    XDG_CACHE_HOME: xdgCache,
+    XDG_STATE_HOME: path.join(fakeHome, "state"),
+  };
+  delete env.AGENT_HARNESS_NO_UPDATE_CHECK;
+
+  const mainRepo = tmpdir("agy-bg-main-");
+  initGitFixture(mainRepo, "main");
+  fs.writeFileSync(path.join(mainRepo, ".harness.json"), JSON.stringify({ version: "0.7.4" }) + "\n");
+  execFileSync("git", ["add", ".harness.json"], { cwd: mainRepo });
+  execFileSync("git", ["commit", "-qm", "v0.7.4"], { cwd: mainRepo });
+
+  // 1. On cache miss and stale main, evaluateTree does NOT invoke npm or update synchronously.
+  const spawned = [];
+  const t0 = Date.now();
+  const res1 = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env: { ...env, AGENT_HARNESS_NPM: "/nonexistent-npm-must-not-run" },
+    eventName: "SessionStart",
+    findAgyPid: () => process.pid,
+    spawnDetached: (cmd, args) => spawned.push({ cmd, args }),
+  });
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed < 500, `SessionStart cache-miss + stale main must be fast, took ${elapsed}ms`);
+  assert.strictEqual(res1.action, "updating-main");
+  assert.strictEqual(res1.detached, true);
+  assert.ok(
+    spawned.some((s) => s.args.includes("--bg-npm-probe")),
+    "cache miss spawns detached --bg-npm-probe"
+  );
+  assert.ok(
+    spawned.some((s) => s.args.includes("--bg-update-main")),
+    "stale main spawns detached --bg-update-main"
+  );
+  const updatingVerdict = JSON.parse(
+    fs.readFileSync(path.join(mainRepo, ".serve", "harness-freshness.json"), "utf8")
+  );
+  assert.strictEqual(updatingVerdict.status, "updating");
+
+  // 2. Fresh npm-latest.json cache is read synchronously with zero spawns.
+  const cacheFile = path.join(xdgCache, "opencode-agent-harness", "npm-latest.json");
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  fs.writeFileSync(cacheFile, JSON.stringify({ checkedAt: new Date().toISOString(), version: "0.7.5" }));
+  const cacheOnlySpawns = [];
+  const cachedProbe = agyFreshness.readCachedNpmLatest(env);
+  assert.strictEqual(cachedProbe.version, "0.7.5");
+  assert.strictEqual(cachedProbe.fresh, true);
+  // While status is "updating" within cooldown, another hook call is non-blocking and avoids duplicate update spawn.
+  const resWhileUpdating = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    eventName: "SessionStart",
+    findAgyPid: () => process.pid,
+    spawnDetached: (cmd, args) => cacheOnlySpawns.push({ cmd, args }),
+  });
+  assert.strictEqual(resWhileUpdating.action, "updating-main");
+  assert.strictEqual(resWhileUpdating.alreadyRunning, true);
+  assert.strictEqual(cacheOnlySpawns.length, 0);
+
+  // 3. Background main update completion persists a pending notice delivered ONCE on the next throttled PreInvocation.
+  const bgSuccess = agyFreshness.applyMainUpdateSync(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    agyPid: process.pid,
+    persistNotice: true,
+    runUpdate: (tree, latest) => {
+      fs.writeFileSync(path.join(tree, ".harness.json"), JSON.stringify({ version: latest }) + "\n");
+      return { status: 0, stdout: "updated", stderr: "" };
+    },
+  });
+  assert.strictEqual(bgSuccess.action, "updated-main");
+  assert.strictEqual(bgSuccess.output.injectSteps[0].systemMessage.metadata, undefined);
+
+  const delivered = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    eventName: "PreInvocation",
+    now: Date.now() + 1000,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(delivered.action, "notice");
+  assert.strictEqual(delivered.status, "restart-needed");
+  assert.match(delivered.output.injectSteps[0].systemMessage.systemMessage, /HARNESS UPDATED/);
+  assert.strictEqual(delivered.output.injectSteps[0].systemMessage.metadata, undefined);
+
+  const afterDelivery = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    eventName: "PreInvocation",
+    now: Date.now() + 2000,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(afterDelivery.action, "throttled", "notice is delivered once and does not repeat");
+
+  // 4. Background update failure persists a blocked notice delivered ONCE on the next PreInvocation.
+  fs.writeFileSync(path.join(mainRepo, ".harness.json"), JSON.stringify({ version: "0.7.4" }) + "\n");
+  const bgFail = agyFreshness.applyMainUpdateSync(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    agyPid: process.pid,
+    persistNotice: true,
+    runUpdate: () => ({ status: 1, stdout: "", stderr: "hand-edited file conflict" }),
+  });
+  assert.strictEqual(bgFail.action, "blocked");
+  assert.strictEqual(bgFail.output.injectSteps[0].systemMessage.metadata, undefined);
+
+  const deliveredFail = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    eventName: "PreInvocation",
+    now: Date.now() + 3000,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(deliveredFail.action, "notice");
+  assert.strictEqual(deliveredFail.status, "blocked");
+  assert.match(deliveredFail.output.injectSteps[0].systemMessage.systemMessage, /hand-edited file conflict/);
+  assert.strictEqual(deliveredFail.output.injectSteps[0].systemMessage.metadata, undefined);
+
+  // 5. Blocked worktree paths emit zero metadata.user_markdown.
+  const wtStaleMain = path.join(tmpdir("agy-bg-wt-"), "f-stale");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "f-stale", wtStaleMain], { cwd: mainRepo });
+  const staleMainRes = agyFreshness.evaluateTree(wtStaleMain, {
+    harnessHome: fakeHome,
+    env: { ...env, AGENT_HARNESS_NO_UPDATE_CHECK: "1" },
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(staleMainRes.action, "blocked");
+  assert.strictEqual(staleMainRes.output.injectSteps[0].systemMessage.metadata, undefined);
 });
 
 // ------------------------------------------------------------------ 2. agy statusLine harness version badge
@@ -375,6 +519,9 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
   );
   assert.strictEqual(bigBlocked.decision, "deny");
   assert.match(bigBlocked.reason, /Section 1|outline/i);
+  assert.match(bigBlocked.reason, /read_file\(Path: "[^"]*big\.md", StartLine: 3, EndLine: 5\)/);
+  assert.match(bigBlocked.reason, /node scripts\/qa\/outline\.js \.agents\/reviews\/big\.md/);
+  assert.doesNotMatch(bigBlocked.reason, /read\(filePath:|offset:/);
 
   const bigRanged = agyGuard.handleEvent(
     {
@@ -399,6 +546,8 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
   );
   assert.strictEqual(catRes.decision, "deny");
   assert.match(catRes.reason, /TOOL BLOCK/);
+  assert.match(catRes.reason, /`read_file`/);
+  assert.doesNotMatch(catRes.reason, /`Read`|`offset`\/`limit`/);
 
   const sleepRes = agyGuard.handleEvent(
     {
@@ -411,6 +560,8 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
   );
   assert.strictEqual(sleepRes.decision, "deny");
   assert.match(sleepRes.reason, /polling/i);
+  assert.match(sleepRes.reason, /`node scripts\/wait-for\.js`/);
+  assert.doesNotMatch(sleepRes.reason, /the `wait` tool/);
 
   const catOptOut = agyGuard.handleEvent(
     {
@@ -507,4 +658,31 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
   const denyJson = JSON.parse(pipedDeny.stdout);
   assert.strictEqual(denyJson.decision, "deny");
   assert.ok(denyJson.reason.trim().length > 0);
+
+  // Main-checkout edit block on agy emits `git -C <worktree>` instead of `set \`workdir\``.
+  const mainRepo = tmpdir("agy-main-dialect-");
+  initGitFixture(mainRepo, "main");
+  fs.writeFileSync(path.join(mainRepo, "README.md"), "# main\n");
+  execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: mainRepo });
+  const mainDeny = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "dial-1",
+      cwd: mainRepo,
+      toolCall: { name: "edit_file", args: { Path: path.join(mainRepo, "src", "index.js") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(mainDeny.decision, "deny");
+  assert.match(mainDeny.reason, /git -C <worktree>/);
+  assert.doesNotMatch(mainDeny.reason, /set `workdir`/);
+
+  // Deployed agy-guard.js matches templates/.agents/plugins/agent-harness/hooks/agy-guard.js byte-for-byte.
+  assert.ok(
+    fs.readFileSync(path.join(ROOT, ".agents", "plugins", "agent-harness", "hooks", "agy-guard.js")).equals(
+      fs.readFileSync(path.join(ROOT, "templates", ".agents", "plugins", "agent-harness", "hooks", "agy-guard.js"))
+    ),
+    "deployed .agents/plugins/agent-harness/hooks/agy-guard.js matches templates/"
+  );
 });

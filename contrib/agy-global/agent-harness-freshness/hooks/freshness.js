@@ -23,7 +23,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFileSync, spawnSync } = require("child_process");
+const { execFileSync, spawn, spawnSync } = require("child_process");
 
 const UPDATE_SCHEMA = "harness-update/1";
 const UPDATE_COMMAND = "npx opencode-agent-harness@latest update";
@@ -170,34 +170,114 @@ function rememberTree(tree, env = process.env) {
   }
 }
 
+const NPM_PROBE_COOLDOWN_MS = 60 * 1000;
+const UPDATING_COOLDOWN_MS = 60 * 1000;
+
+function npmCacheFile(env = process.env) {
+  const root = path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "opencode-agent-harness");
+  return path.join(root, "npm-latest.json");
+}
+
+function npmProbeStampFile(env = process.env) {
+  return path.join(path.dirname(npmCacheFile(env)), "npm-probe-spawned.json");
+}
+
+function readCachedNpmLatest(env = process.env, now = Date.now()) {
+  const ttl = Math.min(recheckMs(env), DEFAULT_RECHECK_MS);
+  const cached = readJson(npmCacheFile(env));
+  if (!cached || typeof cached.version !== "string" || !cached.version.trim()) return null;
+  const at = Date.parse(cached.checkedAt);
+  const fresh = ttl > 0 && Number.isFinite(at) && now - at < ttl;
+  return { version: cached.version.trim(), cached: true, fresh };
+}
+
+function spawnDetachedWorker(args, opts = {}) {
+  const env = opts.env || process.env;
+  if (env.AGENT_HARNESS_FRESHNESS_BG === "1") return false;
+  const workerEnv = { ...env, AGENT_HARNESS_FRESHNESS_BG: "1" };
+  if (typeof opts.spawnDetached === "function") {
+    opts.spawnDetached(process.execPath, [__filename, ...args], { env: workerEnv });
+    return true;
+  }
+  try {
+    const child = spawn(process.execPath, [__filename, ...args], {
+      detached: true,
+      stdio: "ignore",
+      env: workerEnv,
+    });
+    if (child && typeof child.on === "function") child.on("error", () => {});
+    if (child && typeof child.unref === "function") child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function maybeSpawnNpmProbe(tree, opts = {}) {
+  const env = opts.env || process.env;
+  if (env.AGENT_HARNESS_NO_UPDATE_CHECK === "1" || env.AGENT_HARNESS_FRESHNESS_BG === "1") return false;
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  const stampFile = npmProbeStampFile(env);
+  if (!opts.forceSpawnNpmProbe) {
+    const stamp = readJson(stampFile);
+    if (stamp && Number.isFinite(stamp.at) && now - stamp.at < NPM_PROBE_COOLDOWN_MS) {
+      return false;
+    }
+  }
+  try {
+    atomicWrite(stampFile, JSON.stringify({ at: now }) + "\n");
+  } catch {
+    /* best-effort cooldown stamp */
+  }
+  const args = ["--bg-npm-probe"];
+  if (tree) args.push("--tree", tree);
+  return spawnDetachedWorker(args, opts);
+}
+
+/* Synchronous hook path is strictly cache-reading; `syncNpm: true` runs only
+ * inside the detached `--bg-npm-probe` worker so `SessionStart` / `PreInvocation`
+ * never stall on `npm view`. */
 function npmLatest(opts = {}) {
   const env = opts.env || process.env;
   if (env.AGENT_HARNESS_NO_UPDATE_CHECK === "1") return null;
   if (typeof opts.npmLatest === "function") return opts.npmLatest();
-  const ttl = Math.min(recheckMs(env), DEFAULT_RECHECK_MS);
-  try {
-    const root = path.join(env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "opencode-agent-harness");
-    const file = path.join(root, "npm-latest.json");
-    if (ttl > 0) {
-      const cached = readJson(file);
-      const at = Date.parse(cached?.checkedAt);
-      if (typeof cached?.version === "string" && Number.isFinite(at) && Date.now() - at < ttl) {
-        return { version: cached.version, cached: true };
-      }
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  const cached = readCachedNpmLatest(env, now);
+
+  if (opts.syncNpm === true) {
+    try {
+      const out = execFileSync(
+        env.AGENT_HARNESS_NPM || "npm",
+        ["view", "opencode-agent-harness", "version", "--json", "--fetch-timeout=5000", "--fetch-retries=0"],
+        { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }
+      );
+      const parsed = JSON.parse(String(out).trim());
+      const version = typeof parsed === "string" && parsed.trim() ? parsed.trim() : null;
+      if (!version) return null;
+      atomicWrite(npmCacheFile(env), JSON.stringify({ checkedAt: new Date(now).toISOString(), version }) + "\n");
+      return { version, cached: false };
+    } catch {
+      return null;
     }
-    const out = execFileSync(
-      env.AGENT_HARNESS_NPM || "npm",
-      ["view", "opencode-agent-harness", "version", "--json", "--fetch-timeout=5000", "--fetch-retries=0"],
-      { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] }
-    );
-    const parsed = JSON.parse(String(out).trim());
-    const version = typeof parsed === "string" && parsed.trim() ? parsed.trim() : null;
-    if (!version) return null;
-    atomicWrite(file, JSON.stringify({ checkedAt: new Date().toISOString(), version }) + "\n");
-    return { version, cached: false };
-  } catch {
-    return null;
   }
+
+  if (!cached || !cached.fresh) {
+    maybeSpawnNpmProbe(opts.tree || "", opts);
+  }
+  return cached ? { version: cached.version, cached: true } : null;
+}
+
+function runBgNpmProbe(tree, opts = {}) {
+  const env = opts.env || process.env;
+  const harnessHome = opts.harnessHome || defaultHarnessHome();
+  const local = readVersion(path.join(harnessHome, "package.json"));
+  const npmProbe = npmLatest({ ...opts, env, syncNpm: true });
+  const npm = npmProbe?.version || null;
+  const latest = [local, npm].filter(Boolean).sort(cmpVer).pop() || null;
+  if (tree && latest && fs.existsSync(path.join(tree, ".harness.json"))) {
+    publishProbe(tree, latest, npmProbe, local);
+  }
+  return { npmProbe, latest };
 }
 
 function publishProbe(tree, latest, npmProbe, checkout) {
@@ -279,207 +359,84 @@ function shouldThrottle(tree, now, windowMs) {
   return Boolean(stamp && Number.isFinite(stamp.checkedAt) && now - stamp.checkedAt < windowMs);
 }
 
-function injectNotice(text, userMarkdown) {
+function readNotice(tree) {
+  return readJson(path.join(tree, ".serve", NOTICE_FILE));
+}
+
+function writePendingNotice(tree, notice) {
+  try {
+    atomicWrite(
+      path.join(tree, ".serve", NOTICE_FILE),
+      JSON.stringify({ pending: true, ...notice }, null, 2) + "\n"
+    );
+  } catch {
+    /* best-effort */
+  }
+}
+
+/* `agy 1.5.19` panics in `utils.scrubMessage` if `systemMessage.metadata` holds
+ * a string (`metadata.user_markdown`: cannot convert string to message). Keep
+ * `systemMessage` strictly `{ systemMessage: text }`. */
+function injectNotice(text) {
   return {
     injectSteps: [
       {
         systemMessage: {
           systemMessage: text,
-          ...(userMarkdown ? { metadata: { user_markdown: userMarkdown } } : {}),
         },
       },
     ],
   };
 }
 
-function evaluateTree(dir, opts = {}) {
-  const env = opts.env || process.env;
-  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
-  const harnessHome = opts.harnessHome || defaultHarnessHome();
-  const cliPath = path.join(harnessHome, "bin", "agent-harness.js");
-  const dry = opts.dry !== undefined ? Boolean(opts.dry) : env.AGENT_HARNESS_FRESHNESS === "dry";
-  const isPreInvocation = opts.eventName === "PreInvocation";
-
-  const top = git(dir, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok || !top.out) return { action: "skip", reason: "not a git repo" };
-  const tree = top.out;
-  const cfg = path.join(tree, ".harness.json");
-  if (!fs.existsSync(cfg)) return { action: "skip", reason: "no .harness.json" };
-
-  if (isPreInvocation && shouldThrottle(tree, now, recheckMs(env))) {
-    return { action: "throttled", tree };
+function consumePendingNotice(tree, have, agyPid, identity) {
+  const notice = readNotice(tree);
+  if (!notice || notice.pending !== true || typeof notice.text !== "string" || !notice.text) {
+    return null;
   }
-  recordCheckStamp(tree, now);
-
-  const local = readVersion(path.join(harnessHome, "package.json"));
-  const npmProbe = npmLatest({ env, npmLatest: opts.npmLatest });
-  const npm = npmProbe?.version || null;
-  const latest = [local, npm].filter(Boolean).sort(cmpVer).pop() || null;
-  if (!latest) return { action: "skip", reason: "no latest version source", tree };
-
-  const source = npm && cmpVer(npm, local || "0") > 0 ? "npm" : "local";
-  const have = readVersion(cfg);
-  const agyPid = typeof opts.findAgyPid === "function" ? opts.findAgyPid() : findAgyPid(process.ppid);
-  const identity = procIdentity(agyPid);
-
-  rememberTree(tree, env);
-  publishProbe(tree, latest, npmProbe, local);
-
-  if (have && cmpVer(have, latest) >= 0) {
+  if (notice.status === "restart-needed") {
+    const pidMismatch = Boolean(notice.pid && agyPid && notice.pid !== agyPid);
+    const startMismatch = Boolean(notice.pidStart && identity?.start && notice.pidStart !== identity.start);
     clearNotice(tree);
-    writeStatus(tree, { status: "current", have, latest, at: new Date(now).toISOString() }, agyPid, identity);
-    return { action: "current", tree, have, latest };
-  }
-
-  const wl = git(tree, ["worktree", "list", "--porcelain"]);
-  const first = (wl.out || "").split(/\r?\n/).find((l) => l.startsWith("worktree "));
-  const mainTop = first ? first.slice("worktree ".length).trim() : tree;
-  const mainHave = readVersion(path.join(mainTop, ".harness.json"));
-  const isWorktree = path.resolve(mainTop) !== path.resolve(tree);
-  const base = { have, latest, tree, main: mainTop, kind: isWorktree ? "worktree" : "main" };
-
-  if (isWorktree) {
-    if (!mainHave || cmpVer(mainHave, latest) < 0) {
-      writeStatus(tree, { ...base, status: "blocked", reason: "project main checkout stale" }, agyPid, identity);
-      const reason =
-        `This worktree is on harness v${have} (latest v${latest}), but the project's MAIN checkout ` +
-        `(${mainTop}) is stale${mainHave ? ` at v${mainHave}` : ""}.`;
-      const advice = `  node ${cliPath} update --target ${mainTop}\n  # then restart agy so this worktree can fast-forward.`;
-      return {
-        action: "blocked",
-        reason: "project main checkout stale",
-        tree,
-        output: injectNotice(
-          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}\n\nRelay this to the user and wait for instructions.`,
-          `⚠ **harness v${have} → v${latest} blocked** — main checkout is stale.`
-        ),
-      };
-    }
-
-    const ref = git(mainTop, ["rev-parse", "--abbrev-ref", "HEAD"]).out || "main";
-    if (!git(tree, ["merge-base", "--is-ancestor", "HEAD", ref]).ok) {
-      writeStatus(tree, { ...base, status: "blocked", reason: "branch has its own commits" }, agyPid, identity);
-      const branch = git(tree, ["rev-parse", "--abbrev-ref", "HEAD"]).out || "HEAD";
-      const reason = `This worktree's branch (${branch}) has commits of its own, so the harness refresh needs a merge/rebase, not a fast-forward.`;
-      const advice = `  git -C ${tree} rebase ${ref}\n  # then restart agy to load v${latest}.`;
-      return {
-        action: "blocked",
-        reason: "branch has its own commits",
-        tree,
-        output: injectNotice(
-          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}`,
-          `⚠ **harness v${have} → v${latest} blocked** — branch \`${branch}\` has commits; rebase onto \`${ref}\`.`
-        ),
-      };
-    }
-
-    const incoming = new Set(
-      git(tree, ["diff", "--name-only", `HEAD..${ref}`]).out.split(/\r?\n/).filter(Boolean)
-    );
-    const dirty = git(tree, ["status", "--porcelain"])
-      .out.split(/\r?\n/)
-      .filter(Boolean)
-      .map((l) => l.slice(3).trim().replace(/^"(.*)"$/, "$1"));
-    const overlap = dirty.filter((f) => incoming.has(f));
-    if (overlap.length) {
-      writeStatus(tree, { ...base, status: "blocked", reason: "overlapping local changes", overlap }, agyPid, identity);
-      const reason = `Local changes overlap files a harness refresh would touch: ${overlap.join(", ")}.`;
-      const advice = `  commit or stash them, then restart agy to auto-refresh.`;
-      return {
-        action: "blocked",
-        reason: "overlapping local changes",
-        tree,
-        output: injectNotice(
-          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}`,
-          `⚠ **harness v${have} → v${latest} blocked** — overlapping dirty files: ${overlap.join(", ")}.`
-        ),
-      };
-    }
-
-    if (dry) {
-      writeStatus(tree, { ...base, status: "stale-would-ff", ref }, agyPid, identity);
-      return { action: "stale-would-ff", tree, have, latest, ref };
-    }
-
-    const m = git(tree, ["merge", "--ff-only", ref], 30000);
-    if (!m.ok) {
-      const detail = (m.err || m.out || "unknown").split(/\r?\n/)[0];
-      writeStatus(tree, { ...base, status: "blocked", reason: "fast-forward failed", detail }, agyPid, identity);
-      return {
-        action: "blocked",
-        reason: "fast-forward failed",
-        tree,
-        output: injectNotice(
-          `HARNESS FRESHNESS — fast-forward refresh failed: ${detail}\n\nRun: git -C ${tree} merge ${ref}`,
-          `⚠ **harness v${have} → v${latest} blocked** — fast-forward failed.`
-        ),
-      };
-    }
-
-    clearNotice(tree);
-    const deployedNow = readVersion(cfg) || latest;
-    const active = have && have !== deployedNow ? have : null;
-    if (active) {
-      writeStatus(
-        tree,
-        {
-          status: "restart-needed",
-          have: deployedNow,
-          active,
-          latest: deployedNow,
-          wrote: writeTime(cfg),
-          ref,
-          at: new Date(now).toISOString(),
-        },
-        agyPid,
-        identity
-      );
-      publishProbe(tree, deployedNow, npmProbe, local);
-      return {
-        action: "refreshed-worktree",
-        tree,
-        have: deployedNow,
-        active,
-        output: injectNotice(
-          `HARNESS UPDATED — v${active} -> v${deployedNow} in ${tree} (fast-forwarded ${ref}).\n` +
-            "Restart agy when convenient so updated plugins, hooks, and rules load.",
-          `↻ **harness v${active} → v${deployedNow}** applied on disk — restart \`agy\` to activate.`
-        ),
-      };
-    }
-    clearNotice(tree);
-    writeStatus(tree, { ...base, status: "current", have: deployedNow, latest: deployedNow, ref }, agyPid, identity);
-    return { action: "current", tree, have: deployedNow, latest: deployedNow };
-  }
-
-  // Main checkout stale: run the sanctioned `agent-harness update --target <tree>`
-  // which deploys, auto-commits `chore(harness): ...`, and pushes — failing
-  // closed on hand-edited harness files or in-progress merges.
-  const inProgress =
-    fs.existsSync(path.join(tree, ".git", "MERGE_HEAD")) ||
-    fs.existsSync(path.join(tree, ".git", "rebase-merge")) ||
-    fs.existsSync(path.join(tree, ".git", "rebase-apply"));
-  if (inProgress) {
-    writeStatus(tree, { ...base, status: "blocked", reason: "git operation in progress" }, agyPid, identity);
+    if (pidMismatch || startMismatch) return null;
     return {
-      action: "blocked",
-      reason: "git operation in progress",
+      action: "notice",
+      status: "restart-needed",
       tree,
-      output: injectNotice(
-        "HARNESS FRESHNESS — a git merge/rebase is in progress in the main checkout. Finish or abort it, then restart agy.",
-        `⚠ **harness v${have} → v${latest} blocked** — merge/rebase in progress.`
-      ),
+      output: injectNotice(notice.text),
     };
   }
-
-  if (dry) {
-    writeStatus(tree, { ...base, status: "stale-would-update" }, agyPid, identity);
-    return { action: "stale-would-update", tree, have, latest };
+  if (notice.status === "blocked") {
+    clearNotice(tree);
+    if (have && notice.latest && cmpVer(have, notice.latest) >= 0) return null;
+    return {
+      action: "notice",
+      status: "blocked",
+      tree,
+      output: injectNotice(notice.text),
+    };
   }
+  return null;
+}
 
-  writeStatus(tree, { ...base, status: "updating", source }, agyPid, identity);
+function applyMainUpdateSync(tree, params = {}) {
+  const env = params.env || process.env;
+  const now = Number.isFinite(params.now) ? params.now : Date.now();
+  const harnessHome = params.harnessHome || defaultHarnessHome();
+  const cliPath = params.cliPath || path.join(harnessHome, "bin", "agent-harness.js");
+  const cfg = path.join(tree, ".harness.json");
+  const have = params.have !== undefined ? params.have : readVersion(cfg);
+  const local = params.local !== undefined ? params.local : readVersion(path.join(harnessHome, "package.json"));
+  const npmProbe = params.npmProbe !== undefined ? params.npmProbe : readCachedNpmLatest(env, now);
+  const latest = params.latest || [local, npmProbe?.version].filter(Boolean).sort(cmpVer).pop() || null;
+  const source = params.source || (npmProbe?.version && cmpVer(npmProbe.version, local || "0") > 0 ? "npm" : "local");
+  const agyPid = params.agyPid || findAgyPid(process.ppid);
+  const identity = params.identity !== undefined ? params.identity : procIdentity(agyPid);
+  const base = params.base || { have, latest, tree, main: tree, kind: "main" };
+  const persistNotice = Boolean(params.persistNotice);
+
   const runUpdate =
-    opts.runUpdate ||
+    params.runUpdate ||
     ((targetTree) => {
       const bin = fs.existsSync(cliPath)
         ? process.execPath
@@ -514,16 +471,28 @@ function evaluateTree(dir, opts = {}) {
         identity
       );
       publishProbe(tree, deployedNow, npmProbe, local);
+      const text =
+        `HARNESS UPDATED — v${active} -> v${deployedNow} in ${tree} (committed + pushed via \`agent-harness update\`).\n` +
+        "Restart agy so the updated plugins, hooks, and rules take effect.";
+      if (persistNotice) {
+        writePendingNotice(tree, {
+          status: "restart-needed",
+          text,
+          have: deployedNow,
+          active,
+          latest: deployedNow,
+          pid: agyPid,
+          pidBoot: identity?.boot,
+          pidStart: identity?.start,
+          at: new Date(now).toISOString(),
+        });
+      }
       return {
         action: "updated-main",
         tree,
         have: deployedNow,
         active,
-        output: injectNotice(
-          `HARNESS UPDATED — v${active} -> v${deployedNow} in ${tree} (committed + pushed via \`agent-harness update\`).\n` +
-            "Restart agy so the updated plugins, hooks, and rules take effect.",
-          `↻ **harness v${active} → v${deployedNow}** auto-deployed — restart \`agy\` to activate.`
-        ),
+        output: injectNotice(text),
       };
     }
     writeStatus(tree, { ...base, status: "current", have: deployedNow, latest: deployedNow, source }, agyPid, identity);
@@ -539,17 +508,271 @@ function evaluateTree(dir, opts = {}) {
       ? combined.join("\n")
       : [...combined.slice(0, 3), "…", ...combined.slice(-2)].join("\n");
   writeStatus(tree, { ...base, status: "blocked", reason: "update failed", source, detail }, agyPid, identity);
+  const text =
+    `HARNESS FRESHNESS — auto-update failed (exit ${res?.status ?? 1}):\n${detail}\n\n` +
+    `Fix upstream in templates/, or run:\n  ${shown} --accept-harness`;
+  if (persistNotice) {
+    writePendingNotice(tree, {
+      status: "blocked",
+      text,
+      have,
+      latest,
+      pid: agyPid,
+      pidBoot: identity?.boot,
+      pidStart: identity?.start,
+      at: new Date(now).toISOString(),
+    });
+  }
   return {
     action: "blocked",
     reason: "update failed",
     tree,
     detail,
-    output: injectNotice(
-      `HARNESS FRESHNESS — auto-update failed (exit ${res?.status ?? 1}):\n${detail}\n\n` +
-        `Fix upstream in templates/, or run:\n  ${shown} --accept-harness`,
-      `⚠ **harness v${have} → v${latest} update failed** — run \`agent-harness doctor\` for details.`
-    ),
+    output: injectNotice(text),
   };
+}
+
+function evaluateTree(dir, opts = {}) {
+  const env = opts.env || process.env;
+  const now = Number.isFinite(opts.now) ? opts.now : Date.now();
+  const harnessHome = opts.harnessHome || defaultHarnessHome();
+  const cliPath = path.join(harnessHome, "bin", "agent-harness.js");
+  const dry = opts.dry !== undefined ? Boolean(opts.dry) : env.AGENT_HARNESS_FRESHNESS === "dry";
+  const isPreInvocation = opts.eventName === "PreInvocation";
+
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok || !top.out) return { action: "skip", reason: "not a git repo" };
+  const tree = top.out;
+  const cfg = path.join(tree, ".harness.json");
+  if (!fs.existsSync(cfg)) return { action: "skip", reason: "no .harness.json" };
+
+  const have = readVersion(cfg);
+  const agyPid = typeof opts.findAgyPid === "function" ? opts.findAgyPid() : findAgyPid(process.ppid);
+  const identity = procIdentity(agyPid);
+
+  const pending = consumePendingNotice(tree, have, agyPid, identity);
+  if (pending) return pending;
+
+  if (isPreInvocation && shouldThrottle(tree, now, recheckMs(env))) {
+    return { action: "throttled", tree };
+  }
+  recordCheckStamp(tree, now);
+
+  const local = readVersion(path.join(harnessHome, "package.json"));
+  const npmProbe = npmLatest({
+    env,
+    npmLatest: opts.npmLatest,
+    tree,
+    now,
+    spawnDetached: opts.spawnDetached,
+    forceSpawnNpmProbe: opts.forceSpawnNpmProbe,
+    syncNpm: opts.syncNpm,
+  });
+  const npm = npmProbe?.version || null;
+  const latest = [local, npm].filter(Boolean).sort(cmpVer).pop() || null;
+  if (!latest) return { action: "skip", reason: "no latest version source", tree };
+
+  const source = npm && cmpVer(npm, local || "0") > 0 ? "npm" : "local";
+
+  rememberTree(tree, env);
+  publishProbe(tree, latest, npmProbe, local);
+
+  if (have && cmpVer(have, latest) >= 0) {
+    clearNotice(tree);
+    writeStatus(tree, { status: "current", have, latest, at: new Date(now).toISOString() }, agyPid, identity);
+    return { action: "current", tree, have, latest };
+  }
+
+  const wl = git(tree, ["worktree", "list", "--porcelain"]);
+  const first = (wl.out || "").split(/\r?\n/).find((l) => l.startsWith("worktree "));
+  const mainTop = first ? first.slice("worktree ".length).trim() : tree;
+  const mainHave = readVersion(path.join(mainTop, ".harness.json"));
+  const isWorktree = path.resolve(mainTop) !== path.resolve(tree);
+  const base = { have, latest, tree, main: mainTop, kind: isWorktree ? "worktree" : "main" };
+
+  if (isWorktree) {
+    if (!mainHave || cmpVer(mainHave, latest) < 0) {
+      writeStatus(tree, { ...base, status: "blocked", reason: "project main checkout stale" }, agyPid, identity);
+      const reason =
+        `This worktree is on harness v${have} (latest v${latest}), but the project's MAIN checkout ` +
+        `(${mainTop}) is stale${mainHave ? ` at v${mainHave}` : ""}.`;
+      const advice = `  node ${cliPath} update --target ${mainTop}\n  # then restart agy so this worktree can fast-forward.`;
+      return {
+        action: "blocked",
+        reason: "project main checkout stale",
+        tree,
+        output: injectNotice(
+          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}\n\nRelay this to the user and wait for instructions.`
+        ),
+      };
+    }
+
+    const ref = git(mainTop, ["rev-parse", "--abbrev-ref", "HEAD"]).out || "main";
+    if (!git(tree, ["merge-base", "--is-ancestor", "HEAD", ref]).ok) {
+      writeStatus(tree, { ...base, status: "blocked", reason: "branch has its own commits" }, agyPid, identity);
+      const branch = git(tree, ["rev-parse", "--abbrev-ref", "HEAD"]).out || "HEAD";
+      const reason = `This worktree's branch (${branch}) has commits of its own, so the harness refresh needs a merge/rebase, not a fast-forward.`;
+      const advice = `  git -C ${tree} rebase ${ref}\n  # then restart agy to load v${latest}.`;
+      return {
+        action: "blocked",
+        reason: "branch has its own commits",
+        tree,
+        output: injectNotice(
+          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}`
+        ),
+      };
+    }
+
+    const incoming = new Set(
+      git(tree, ["diff", "--name-only", `HEAD..${ref}`]).out.split(/\r?\n/).filter(Boolean)
+    );
+    const dirty = git(tree, ["status", "--porcelain"])
+      .out.split(/\r?\n/)
+      .filter(Boolean)
+      .map((l) => l.slice(3).trim().replace(/^"(.*)"$/, "$1"));
+    const overlap = dirty.filter((f) => incoming.has(f));
+    if (overlap.length) {
+      writeStatus(tree, { ...base, status: "blocked", reason: "overlapping local changes", overlap }, agyPid, identity);
+      const reason = `Local changes overlap files a harness refresh would touch: ${overlap.join(", ")}.`;
+      const advice = `  commit or stash them, then restart agy to auto-refresh.`;
+      return {
+        action: "blocked",
+        reason: "overlapping local changes",
+        tree,
+        output: injectNotice(
+          `HARNESS FRESHNESS — do NOT begin work yet.\n\n${reason}\n\nNext steps:\n${advice}`
+        ),
+      };
+    }
+
+    if (dry) {
+      writeStatus(tree, { ...base, status: "stale-would-ff", ref }, agyPid, identity);
+      return { action: "stale-would-ff", tree, have, latest, ref };
+    }
+
+    const m = git(tree, ["merge", "--ff-only", ref], 30000);
+    if (!m.ok) {
+      const detail = (m.err || m.out || "unknown").split(/\r?\n/)[0];
+      writeStatus(tree, { ...base, status: "blocked", reason: "fast-forward failed", detail }, agyPid, identity);
+      return {
+        action: "blocked",
+        reason: "fast-forward failed",
+        tree,
+        output: injectNotice(
+          `HARNESS FRESHNESS — fast-forward refresh failed: ${detail}\n\nRun: git -C ${tree} merge ${ref}`
+        ),
+      };
+    }
+
+    clearNotice(tree);
+    const deployedNow = readVersion(cfg) || latest;
+    const active = have && have !== deployedNow ? have : null;
+    if (active) {
+      writeStatus(
+        tree,
+        {
+          status: "restart-needed",
+          have: deployedNow,
+          active,
+          latest: deployedNow,
+          wrote: writeTime(cfg),
+          ref,
+          at: new Date(now).toISOString(),
+        },
+        agyPid,
+        identity
+      );
+      publishProbe(tree, deployedNow, npmProbe, local);
+      return {
+        action: "refreshed-worktree",
+        tree,
+        have: deployedNow,
+        active,
+        output: injectNotice(
+          `HARNESS UPDATED — v${active} -> v${deployedNow} in ${tree} (fast-forwarded ${ref}).\n` +
+            "Restart agy when convenient so updated plugins, hooks, and rules load."
+        ),
+      };
+    }
+    clearNotice(tree);
+    writeStatus(tree, { ...base, status: "current", have: deployedNow, latest: deployedNow, ref }, agyPid, identity);
+    return { action: "current", tree, have: deployedNow, latest: deployedNow };
+  }
+
+  // Main checkout stale: run the sanctioned `agent-harness update --target <tree>`
+  // which deploys, auto-commits `chore(harness): ...`, and pushes — failing
+  // closed on hand-edited harness files or in-progress merges.
+  const inProgress =
+    fs.existsSync(path.join(tree, ".git", "MERGE_HEAD")) ||
+    fs.existsSync(path.join(tree, ".git", "rebase-merge")) ||
+    fs.existsSync(path.join(tree, ".git", "rebase-apply"));
+  if (inProgress) {
+    writeStatus(tree, { ...base, status: "blocked", reason: "git operation in progress" }, agyPid, identity);
+    return {
+      action: "blocked",
+      reason: "git operation in progress",
+      tree,
+      output: injectNotice(
+        "HARNESS FRESHNESS — a git merge/rebase is in progress in the main checkout. Finish or abort it, then restart agy."
+      ),
+    };
+  }
+
+  if (dry) {
+    writeStatus(tree, { ...base, status: "stale-would-update" }, agyPid, identity);
+    return { action: "stale-would-update", tree, have, latest };
+  }
+
+  if (typeof opts.runUpdate === "function" || opts.syncUpdate === true) {
+    writeStatus(tree, { ...base, status: "updating", source }, agyPid, identity);
+    return applyMainUpdateSync(tree, {
+      have,
+      latest,
+      source,
+      cliPath,
+      harnessHome,
+      env,
+      now,
+      agyPid,
+      identity,
+      npmProbe,
+      local,
+      base,
+      runUpdate: opts.runUpdate,
+      persistNotice: Boolean(opts.persistNotice),
+    });
+  }
+
+  const existing = readJson(path.join(tree, ".serve", "harness-freshness.json"));
+  if (
+    existing &&
+    existing.status === "updating" &&
+    Number.isFinite(existing.startedAt) &&
+    now - existing.startedAt < UPDATING_COOLDOWN_MS
+  ) {
+    return { action: "updating-main", tree, have, latest, alreadyRunning: true };
+  }
+
+  writeStatus(tree, { ...base, status: "updating", source, at: new Date(now).toISOString() }, agyPid, identity);
+  spawnDetachedWorker(
+    [
+      "--bg-update-main",
+      "--tree",
+      tree,
+      "--latest",
+      latest,
+      "--have",
+      have || "",
+      "--source",
+      source,
+      "--agy-pid",
+      String(agyPid),
+      "--harness-home",
+      harnessHome,
+    ],
+    opts
+  );
+  return { action: "updating-main", tree, have, latest, detached: true };
 }
 
 function handleEvent(payload, opts = {}) {
@@ -562,7 +785,46 @@ function handleEvent(payload, opts = {}) {
   return res && res.output ? res.output : {};
 }
 
+function flagVal(argv, name) {
+  const i = argv.indexOf(name);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : "";
+}
+
 function main() {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--bg-npm-probe")) {
+    const tree = flagVal(argv, "--tree");
+    try {
+      runBgNpmProbe(tree);
+    } catch {
+      /* background probe is best-effort */
+    }
+    return;
+  }
+  if (argv.includes("--bg-update-main")) {
+    const tree = flagVal(argv, "--tree");
+    if (!tree) return;
+    const latest = flagVal(argv, "--latest") || undefined;
+    const have = flagVal(argv, "--have") || null;
+    const source = flagVal(argv, "--source") || undefined;
+    const rawPid = Number(flagVal(argv, "--agy-pid"));
+    const agyPid = Number.isInteger(rawPid) && rawPid > 0 ? rawPid : undefined;
+    const harnessHome = flagVal(argv, "--harness-home") || undefined;
+    try {
+      applyMainUpdateSync(tree, {
+        have,
+        latest,
+        source,
+        agyPid,
+        harnessHome,
+        persistNotice: true,
+      });
+    } catch {
+      /* background update failure is best-effort */
+    }
+    return;
+  }
+
   let raw = "";
   try {
     raw = fs.readFileSync(0, "utf8");
@@ -594,4 +856,9 @@ module.exports = {
   clearNotice,
   cmpVer,
   defaultHarnessHome,
+  injectNotice,
+  consumePendingNotice,
+  readCachedNpmLatest,
+  runBgNpmProbe,
+  applyMainUpdateSync,
 };

@@ -153,7 +153,9 @@ function stateDocReadDecision(input) {
   const rel = isStateDocPath(o.filePath, o.root);
   const bytes = Number(o.bytes) || 0;
   const limitBytes = Number(o.limitBytes) || limitBytesFromEnv(env);
-  const ranged = o.args && (o.args.offset != null || o.args.limit != null);
+  const ranged =
+    o.args &&
+    (o.args.offset != null || o.args.limit != null || o.args.StartLine != null || o.args.EndLine != null);
   const disabled = String(env.AGENT_GUARD_STATEDOC || "") === "0";
   if (!rel || ranged || disabled || bytes < limitBytes) {
     return { block: false, reason: null, relPath: rel || "", bytes, limitBytes };
@@ -162,26 +164,51 @@ function stateDocReadDecision(input) {
 }
 
 /* The abort text: bounded (first `max` headings), names the exact ranged call to
- * make next, and points at the `outline` tool for the full list. */
+ * make next, and points at the `outline` tool for the full list. When
+ * `opts.runtime === "agy"`, emit native `read_file(Path, StartLine, EndLine)`
+ * and `node scripts/qa/outline.js` hints without altering OpenCode's text. */
 function stateDocReadText(decision, text, opts) {
   const o = opts || {};
   const d = decision || {};
   const rel = d.relPath || String(o.filePath || "");
+  const isAgy = String(o.runtime || "").toLowerCase() === "agy";
   const max = Math.max(1, Number(o.max) || DEFAULT_MAX_HEADINGS);
   const headings = parseHeadings(text);
   const visible = headings.slice(0, max);
   const hidden = headings.length - visible.length;
   const first = visible.find((h) => h.level > 1 && h.endLine >= h.line) || visible[0];
   const lines = [
-    `TOOL GUARD — \`${rel}\` is a large state doc (${Number(d.bytes || 0).toLocaleString("en-US")} B > ` +
-      `${Number(d.limitBytes || 0).toLocaleString("en-US")} B). Do not read it whole: ` +
-      "open one section with `read` offset/limit (or run the `outline` tool first).",
+    isAgy
+      ? `TOOL GUARD — \`${rel}\` is a large state doc (${Number(d.bytes || 0).toLocaleString("en-US")} B > ` +
+        `${Number(d.limitBytes || 0).toLocaleString("en-US")} B). Do not read it whole: ` +
+        `open one section with \`read_file\` (\`Path\`, \`StartLine\`, \`EndLine\`) (or run \`node scripts/qa/outline.js ${rel}\` first).`
+      : `TOOL GUARD — \`${rel}\` is a large state doc (${Number(d.bytes || 0).toLocaleString("en-US")} B > ` +
+        `${Number(d.limitBytes || 0).toLocaleString("en-US")} B). Do not read it whole: ` +
+        "open one section with `read` offset/limit (or run the `outline` tool first).",
   ];
   if (visible.length) lines.push("", "Outline (L<start>-<end>):", ...visible.map(formatHeading));
-  if (hidden > 0) lines.push(`  … ${hidden} more heading(s); run \`outline\` for the full list`);
-  if (!headings.length) lines.push("", "The file has no markdown headings — read a bounded range (e.g. offset: 1, limit: 80).");
-  else if (first) {
-    lines.push("", `Next call: read(filePath: "${rel}", offset: ${first.line}, limit: ${Math.max(1, first.endLine - first.line + 1)}).`);
+  if (hidden > 0) {
+    lines.push(
+      isAgy
+        ? `  … ${hidden} more heading(s); run \`node scripts/qa/outline.js ${rel}\` for the full list`
+        : `  … ${hidden} more heading(s); run \`outline\` for the full list`
+    );
+  }
+  if (!headings.length) {
+    lines.push(
+      "",
+      isAgy
+        ? "The file has no markdown headings — read a bounded range (e.g. StartLine: 1, EndLine: 80)."
+        : "The file has no markdown headings — read a bounded range (e.g. offset: 1, limit: 80)."
+    );
+  } else if (first) {
+    if (isAgy) {
+      const targetPath = o.absPath ? String(o.absPath) : rel;
+      const endLine = Math.max(first.line, first.endLine);
+      lines.push("", `Next call: read_file(Path: "${targetPath}", StartLine: ${first.line}, EndLine: ${endLine}).`);
+    } else {
+      lines.push("", `Next call: read(filePath: "${rel}", offset: ${first.line}, limit: ${Math.max(1, first.endLine - first.line + 1)}).`);
+    }
   }
   lines.push("(Disable this block with AGENT_GUARD_STATEDOC=0.)");
   return lines.join("\n");

@@ -1,6 +1,6 @@
 {
   "name": "opencode-agent-harness",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "Reusable multi-agent harness for OpenCode: personas, skills, operating rules, model routing, and QA gates. Deploy into any project with `npx opencode-agent-harness init`.",
   "bin": {
     "agent-harness": "bin/agent-harness.js"
@@ -77,6 +77,7 @@
     "wsl-tune": "bash scripts/wsl-tune.sh",
     "gpu": "bash scripts/wsl-gpu.sh",
     "test:orchestrator": "node tests/run.js tests/orchestrator-lib.test.js tests/orchestrator-store.test.js tests/orchestrator-cli.test.js",
+    "test:agy": "node tests/run.js tests/agy-coexistence.test.js tests/agy-parity.test.js",
     "orchestrator": "node scripts/orchestrator.js"
   },
   "keywords": [
