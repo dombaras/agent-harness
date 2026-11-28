@@ -48,26 +48,47 @@ const MANAGED_ALLOW = Object.freeze([
   "command(regex:git (status|diff|log|rev-parse|branch|worktree list))",
 ]);
 
+/* Directory paths only: `agy` 1.5.x rejects globs at sandbox init
+ * (`sandbox configuration error: deny ~/.ssh/*: globs not supported`) while a
+ * plain directory rule already matches recursively. Keep this list glob-free. */
 const MANAGED_DENY = Object.freeze([
   "command(sudo)",
   "command(regex:rm -rf (/|~))",
+  "read_file(~/.ssh)",
+  "read_file(~/.aws)",
+  "read_file(~/.gnupg)",
+  "read_file(~/.config/gh)",
+  "read_file(~/.docker)",
+  "read_file(~/.kube)",
+  "read_file(~/.netrc)",
+  "read_file(~/.git-credentials)",
+  "read_file(~/.config/opencode/auth.json)",
+  "read_file(~/.local/share/opencode/auth.json)",
+  "read_file(~/.gemini/antigravity-cli/antigravity-oauth-token)",
+  "write_file(/etc)",
+  "write_file(/proc)",
+  "write_file(~/.config/opencode)",
+  "write_file(~/.local/share/opencode)",
+  "write_file(~/.config/agent-harness)",
+]);
+
+/* Exact strings written by 0.7.0/0.7.1. A re-run of `install-global` removes
+ * only these managed entries, so an existing settings.json self-heals without
+ * touching a user's own rules. */
+const LEGACY_MANAGED_DENY = Object.freeze([
   "read_file(~/.ssh/*)",
   "read_file(~/.aws/*)",
   "read_file(~/.gnupg/*)",
   "read_file(~/.config/gh/*)",
   "read_file(~/.docker/*)",
   "read_file(~/.kube/*)",
-  "read_file(~/.netrc)",
-  "read_file(~/.git-credentials)",
-  "read_file(~/.config/opencode/auth.json)",
-  "read_file(~/.local/share/opencode/auth.json)",
-  "read_file(~/.gemini/antigravity-cli/antigravity-oauth-token)",
   "write_file(/etc/*)",
   "write_file(/proc/*)",
   "write_file(~/.config/opencode/*)",
   "write_file(~/.local/share/opencode/*)",
   "write_file(~/.config/agent-harness/*)",
 ]);
+const LEGACY_MANAGED_DENY_SET = new Set(LEGACY_MANAGED_DENY);
 
 function defaultSettingsPath() {
   if (process.env.HARNESS_AGY_SETTINGS) {
@@ -145,7 +166,9 @@ function mergeAgySettings(existing, opts = {}) {
       ? merged.permissions
       : {};
   const allow = Array.isArray(perms.allow) ? perms.allow.slice() : [];
-  const deny = Array.isArray(perms.deny) ? perms.deny.slice() : [];
+  const rawDeny = Array.isArray(perms.deny) ? perms.deny.slice() : [];
+  const migratedDeny = rawDeny.filter((rule) => LEGACY_MANAGED_DENY_SET.has(rule));
+  const deny = rawDeny.filter((rule) => !LEGACY_MANAGED_DENY_SET.has(rule));
 
   const allowSet = new Set(allow);
   const addedAllow = [];
@@ -178,12 +201,14 @@ function mergeAgySettings(existing, opts = {}) {
     statusLineChanged ||
     addedAllow.length > 0 ||
     addedDeny.length > 0 ||
+    migratedDeny.length > 0 ||
     !base.permissions;
   return {
     merged,
     changed,
     addedAllow,
     addedDeny,
+    migratedDeny,
     modelChanged,
     statusLineChanged,
     model: merged.model,
@@ -199,7 +224,9 @@ function auditAgySettings(existing) {
       ? doc.permissions
       : {};
   const allowSet = new Set(Array.isArray(perms.allow) ? perms.allow : []);
-  const denySet = new Set(Array.isArray(perms.deny) ? perms.deny : []);
+  const denyRules = Array.isArray(perms.deny) ? perms.deny : [];
+  const denySet = new Set(denyRules);
+  const legacyDeny = denyRules.filter((r) => LEGACY_MANAGED_DENY_SET.has(r));
 
   const missingAllow = MANAGED_ALLOW.filter((r) => !allowSet.has(r));
   const missingDeny = MANAGED_DENY.filter((r) => !denySet.has(r));
@@ -208,7 +235,7 @@ function auditAgySettings(existing) {
     doc.statusLine && typeof doc.statusLine === "object" && typeof doc.statusLine.command === "string"
       ? doc.statusLine.command.trim() || null
       : null;
-  const ok = missingDeny.length === 0 && Boolean(model);
+  const ok = missingDeny.length === 0 && legacyDeny.length === 0 && Boolean(model);
 
   return {
     ok,
@@ -217,6 +244,7 @@ function auditAgySettings(existing) {
     statusLine,
     missingDeny,
     missingAllow,
+    legacyDeny,
   };
 }
 
@@ -225,6 +253,7 @@ module.exports = {
   AGY_MODEL_ALIASES,
   MANAGED_ALLOW,
   MANAGED_DENY,
+  LEGACY_MANAGED_DENY,
   resolveAgyModel,
   defaultStatusLineConfig,
   mergeAgySettings,

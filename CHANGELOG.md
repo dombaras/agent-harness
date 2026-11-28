@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 — 2026-11-28
+
+- Antigravity CLI (`agy`) 0.7.0/0.7.1 regressions fixed: managed deny rules are plain recursive directories (no `/*` globs, which `agy` rejects at sandbox init) and `install-global` migrates the legacy managed glob entries out of an existing settings file without touching user rules; `PreToolUse` now returns the required `{"decision":"allow"}` instead of `{}` so normal `read_file`/`run_command` calls are no longer denied with an empty reason, while real blocks still carry a clear reason; and the global `agy` freshness plugin clears `.serve/harness-freshness-notice.json` once an update succeeds or the tree evaluates as current. (F-085)
+
 ## 0.7.1 — 2026-11-28
 
 - Antigravity CLI (`agy`) full behavioral parity with OpenCode: `agent-harness install-global` now symlinks a machine-global `agy` freshness plugin (`contrib/agy-global/agent-harness-freshness/` -> `~/.gemini/config/plugins/agent-harness-freshness`) that automatically deploys, commits, and pushes harness updates on stale `main` checkouts, safely fast-forwards clean linked worktrees, writes `.serve/harness-{update,freshness}.json`, and injects restart/blocked notices on `SessionStart` and throttled `PreInvocation`; configures a non-destructive `statusLine` harness version badge (`contrib/agy-global/statusline.js`, `stack_with_default: true`, matching OpenCode's `harness vX ↑Y ↻restart ⚠blocked` footer); closes `agy-guard.js` parity gaps (branch-switch guard, WSL2 machine capacity guard, oversized `.agents/**` state-doc pre-read guard, shell hygiene blocks + `.agents/guard-events.jsonl` logging, `SessionStart` lease prune / board sync / update probe, and `Stop` deterministic fallback checkpoints); adds `doctor` audits for both; and adds `--agent agy [--model <id|alias>]` to `agent-harness run`. (F-084)

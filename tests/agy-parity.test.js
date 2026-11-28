@@ -61,6 +61,11 @@ test("global agy freshness plugin auto-updates stale main, fast-forwards clean w
   execFileSync("git", ["commit", "-qm", "v0.6.5"], { cwd: mainRepo });
 
   const updatedTrees = [];
+  fs.mkdirSync(path.join(mainRepo, ".serve"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mainRepo, ".serve", "harness-freshness-notice.json"),
+    JSON.stringify({ text: "stale notice" }) + "\n"
+  );
   const mainRes = agyFreshness.evaluateTree(mainRepo, {
     harnessHome: fakeHome,
     env,
@@ -83,6 +88,26 @@ test("global agy freshness plugin auto-updates stale main, fast-forwards clean w
   assert.strictEqual(verdict.status, "restart-needed");
   assert.strictEqual(verdict.active, "0.6.5");
   assert.strictEqual(verdict.have, "0.7.1");
+  assert.ok(
+    !fs.existsSync(path.join(mainRepo, ".serve", "harness-freshness-notice.json")),
+    "successful auto-update clears the stale notice"
+  );
+
+  // A current verdict clears a notice left by an earlier turn.
+  fs.writeFileSync(
+    path.join(mainRepo, ".serve", "harness-freshness-notice.json"),
+    JSON.stringify({ text: "stale notice" }) + "\n"
+  );
+  const currentRes = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(currentRes.action, "current");
+  assert.ok(
+    !fs.existsSync(path.join(mainRepo, ".serve", "harness-freshness-notice.json")),
+    "current verdict clears the stale notice"
+  );
 
   // 2. PreInvocation is throttled within the recheck window.
   const throttled = agyFreshness.evaluateTree(mainRepo, {
@@ -294,7 +319,7 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
     },
     { findAgyPid: () => process.pid }
   );
-  assert.deepStrictEqual(bigRanged, {}, "ranged read_file is allowed");
+  assert.deepStrictEqual(bigRanged, { decision: "allow" }, "ranged read_file is allowed");
 
   // Shell hygiene blocks bare `cat` and `sleep 5; grep ...` unless AGENT_GUARD_TOOLBLOCK=0.
   const catRes = agyGuard.handleEvent(
@@ -330,7 +355,11 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
     },
     { findAgyPid: () => process.pid, env: { AGENT_GUARD_TOOLBLOCK: "0" } }
   );
-  assert.deepStrictEqual(catOptOut, {}, "AGENT_GUARD_TOOLBLOCK=0 disables hygiene block");
+  assert.deepStrictEqual(
+    catOptOut,
+    { decision: "allow" },
+    "AGENT_GUARD_TOOLBLOCK=0 disables hygiene block"
+  );
 
   // Stop writes a deterministic fallback checkpoint for branch feature F-099 + guard-events.jsonl recorded.
   agyGuard.handleEvent(
@@ -353,4 +382,63 @@ test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygi
   assert.match(eventsText, /"kind":"branch-switch"/);
   assert.match(eventsText, /"kind":"capacity"/);
   assert.match(eventsText, /"kind":"auto-checkpoint"/);
+
+  // Real agy PreToolUse stdin/stdout shapes: allowed read_file/run_command and a
+  // denied command with a non-empty reason.
+  const hookScript = path.join(
+    ROOT,
+    "templates",
+    ".agents",
+    "plugins",
+    "agent-harness",
+    "hooks",
+    "agy-guard.js"
+  );
+  const pipedRead = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-par",
+      cwd: repo,
+      workspacePaths: [repo],
+      stepIdx: 2,
+      toolCall: {
+        name: "read_file",
+        args: { Path: path.join(repo, "README.md"), StartLine: 1, EndLine: 5 },
+      },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedRead.status, 0, pipedRead.stderr);
+  assert.deepStrictEqual(JSON.parse(pipedRead.stdout), { decision: "allow" });
+
+  const pipedRun = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-par",
+      cwd: repo,
+      workspacePaths: [repo],
+      stepIdx: 4,
+      toolCall: {
+        name: "run_command",
+        args: { CommandLine: "git status", Cwd: repo, WaitMsBeforeAsync: 5000 },
+      },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedRun.status, 0, pipedRun.stderr);
+  assert.deepStrictEqual(JSON.parse(pipedRun.stdout), { decision: "allow" });
+
+  const pipedDeny = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-par",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "sudo id" } },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedDeny.status, 0, pipedDeny.stderr);
+  const denyJson = JSON.parse(pipedDeny.stdout);
+  assert.strictEqual(denyJson.decision, "deny");
+  assert.ok(denyJson.reason.trim().length > 0);
 });

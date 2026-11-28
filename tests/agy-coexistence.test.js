@@ -66,6 +66,12 @@ test("lease-lib explicit meta.pid records real birthToken, dead PID reports dead
 
 test("agy-settings-merge sets default model, resolves aliases, preserves user settings, stays idempotent, and passes audit", () => {
   assert.strictEqual(agySettings.DEFAULT_AGY_MODEL, "gemini-pro-orchestrator-neon");
+  // agy 1.5.x rejects globs at sandbox init; managed denies must be plain paths.
+  assert.ok(
+    agySettings.MANAGED_DENY.every((rule) => !rule.includes("*")),
+    "MANAGED_DENY must contain zero globs"
+  );
+  assert.ok(agySettings.LEGACY_MANAGED_DENY.every((rule) => rule.includes("*")));
   assert.strictEqual(agySettings.resolveAgyModel(""), "gemini-pro-orchestrator-neon");
   assert.strictEqual(agySettings.resolveAgyModel("default"), "gemini-pro-orchestrator-neon");
   assert.strictEqual(agySettings.resolveAgyModel("orchestrator"), "gemini-pro-orchestrator-neon");
@@ -125,6 +131,37 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   const overridden = agySettings.mergeAgySettings(custom, { model: "architect" });
   assert.strictEqual(overridden.model, "gemini-pro-orchestrator");
   assert.strictEqual(overridden.modelChanged, true);
+
+  // 0.7.0/0.7.1 wrote glob-shaped managed denies. Re-running install-global
+  // strips exactly those managed strings and leaves user rules untouched.
+  const legacy = {
+    model: "gemini-pro-orchestrator-neon",
+    permissions: {
+      allow: agySettings.MANAGED_ALLOW.slice(),
+      deny: [
+        ...agySettings.LEGACY_MANAGED_DENY,
+        "read_file(/srv/user-secrets/*)",
+        "command(custom-block)",
+      ],
+    },
+  };
+  const legacyAudit = agySettings.auditAgySettings(legacy);
+  assert.strictEqual(legacyAudit.ok, false);
+  assert.strictEqual(legacyAudit.legacyDeny.length, agySettings.LEGACY_MANAGED_DENY.length);
+
+  const healed = agySettings.mergeAgySettings(legacy);
+  assert.strictEqual(healed.changed, true);
+  assert.strictEqual(healed.migratedDeny.length, agySettings.LEGACY_MANAGED_DENY.length);
+  assert.ok(healed.merged.permissions.deny.includes("read_file(/srv/user-secrets/*)"));
+  assert.ok(healed.merged.permissions.deny.includes("command(custom-block)"));
+  for (const rule of agySettings.LEGACY_MANAGED_DENY) {
+    assert.ok(!healed.merged.permissions.deny.includes(rule), `migrated legacy ${rule}`);
+  }
+  for (const rule of agySettings.MANAGED_DENY) {
+    assert.ok(healed.merged.permissions.deny.includes(rule), `added ${rule}`);
+  }
+  assert.strictEqual(agySettings.auditAgySettings(healed.merged).ok, true);
+  assert.strictEqual(agySettings.mergeAgySettings(healed.merged).changed, false);
 });
 
 // ------------------------------------------------------------------ 3. agy-guard.js hook contract
@@ -274,7 +311,8 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
   assert.strictEqual(mainCmdRes.decision, "deny");
   assert.match(mainCmdRes.reason, /MAIN checkout/);
 
-  // Allowed calls defer with {} (never return decision: "allow").
+  // Allowed calls must return the explicit allow `agy`'s protojson contract
+  // requires; an empty object is treated as deny with an empty reason.
   const safeCmdRes = agyGuard.handleEvent(
     {
       hookEventName: "PreToolUse",
@@ -284,7 +322,7 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
     },
     { findAgyPid: () => process.pid }
   );
-  assert.deepStrictEqual(safeCmdRes, {});
+  assert.deepStrictEqual(safeCmdRes, { decision: "allow" });
 
   const safeDocRes = agyGuard.handleEvent(
     {
@@ -295,7 +333,18 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
     },
     { findAgyPid: () => process.pid }
   );
-  assert.deepStrictEqual(safeDocRes, {});
+  assert.deepStrictEqual(safeDocRes, { decision: "allow" });
+
+  const safeReadRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "read_file", args: { Path: path.join(repo, "README.md") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.deepStrictEqual(safeReadRes, { decision: "allow" });
 
   // Linked feature worktree: SessionStart injects checkpoint AND PreToolUse allows code edits.
   fs.writeFileSync(path.join(repo, "README.md"), "# base\n");
@@ -339,7 +388,7 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
     },
     { findAgyPid: () => process.pid }
   );
-  assert.deepStrictEqual(wtEdit, {}, "feature worktree code edit defers cleanly");
+  assert.deepStrictEqual(wtEdit, { decision: "allow" }, "feature worktree code edit allows cleanly");
 
   // Stop runs detached serve.js reap --quiet on idle stop and warns if live serve owned by session.
   const spawned = [];
@@ -391,6 +440,7 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
   assert.strictEqual(pipedDeny.status, 0, pipedDeny.stderr);
   const parsedDeny = JSON.parse(pipedDeny.stdout);
   assert.strictEqual(parsedDeny.decision, "deny");
+  assert.ok(parsedDeny.reason.trim().length > 0, "deny carries a non-empty reason");
 
   const pipedAllow = spawnSync(process.execPath, [hookScript], {
     input: JSON.stringify({
@@ -402,7 +452,24 @@ test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdi
     encoding: "utf8",
   });
   assert.strictEqual(pipedAllow.status, 0, pipedAllow.stderr);
-  assert.deepStrictEqual(JSON.parse(pipedAllow.stdout), {});
+  assert.deepStrictEqual(JSON.parse(pipedAllow.stdout), { decision: "allow" });
+
+  // Real agy PreToolUse shape for read_file: camelCase args + common fields.
+  const pipedRead = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-1",
+      cwd: repo,
+      workspacePaths: [repo],
+      transcriptPath: path.join(repo, "transcript.jsonl"),
+      modelName: "gemini-4-neon-high",
+      stepIdx: 3,
+      toolCall: { name: "read_file", args: { Path: path.join(repo, "README.md"), StartLine: 1, EndLine: 5 } },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedRead.status, 0, pipedRead.stderr);
+  assert.deepStrictEqual(JSON.parse(pipedRead.stdout), { decision: "allow" });
 });
 
 // ------------------------------------------------------------------ 4. backlog worktree --open --agent --model

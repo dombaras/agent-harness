@@ -41,6 +41,14 @@ const PROTECTED_WRITE_PATTERNS = [
 const DEFAULT_BRANCHES = new Set(["main", "master"]);
 const GUARD_LOG_REL = path.join(".agents", "guard-events.jsonl");
 
+/* `agy` parses hook stdout as protojson and requires `decision` on
+ * `PreToolUse`; an empty object leaves it unset and the CLI fails closed with
+ * an empty reason ("tool call denied by pre-tool hook:"). Every allowed path
+ * must return an explicit allow. */
+function allowDecision() {
+  return { decision: "allow" };
+}
+
 function expandHome(p, homeDir) {
   const s = String(p || "").trim();
   if (!s) return "";
@@ -494,7 +502,7 @@ function handlePreToolUse(payload, ctx) {
       }
     }
 
-    return {};
+    return allowDecision();
   }
 
   if (toolName === "edit_file" || toolName === "write_file") {
@@ -532,7 +540,7 @@ function handlePreToolUse(payload, ctx) {
         }
       }
     }
-    return {};
+    return allowDecision();
   }
 
   if (toolName === "read_file") {
@@ -572,10 +580,10 @@ function handlePreToolUse(payload, ctx) {
         /* missing/unreadable file is read_file's own error */
       }
     }
-    return {};
+    return allowDecision();
   }
 
-  return {};
+  return allowDecision();
 }
 
 function handleStop(payload, ctx) {
@@ -728,11 +736,16 @@ function main() {
       payload = {};
     }
   }
-  let out = {};
+  const eventName = String((payload && payload.hookEventName) || "");
+  let out;
   try {
     out = handleEvent(payload) || {};
-  } catch {
-    out = {};
+  } catch (err) {
+    const detail = err && err.message ? err.message : String(err);
+    process.stderr.write(`agy-guard: ${eventName || "hook"} handler failed: ${detail}\n`);
+    // A guard crash must not brick every tool call: `agy` fails closed on an
+    // unset PreToolUse decision, so emit the explicit allow and surface the error.
+    out = eventName === "PreToolUse" ? allowDecision() : {};
   }
   process.stdout.write(JSON.stringify(out) + "\n");
 }

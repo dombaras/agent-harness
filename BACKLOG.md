@@ -49,7 +49,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-085 | ? | agy 0.7.2 regression fix — terminal sandbox deny globs, PreToolUse allow contract, freshness notice cleanup | .agents/handoffs/F-085.md (worktree: ../.worktrees/agent-harness/f-085; branch: f-085) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -169,6 +168,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-078 | ? | F-076 Phases 2–5 — bounded T0/T1 repair with audit + breaker, deployed-repo observe/drift repair + opt-in fleet telemetry, eval-backed improvement proposals, fleet governance. Phase 1 (watch: detect, dedupe, route, one board row) shipped as F-077. | shipped |
 | F-083 | ? | v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1): lease-lib explicit PID, agy-settings-merge default model + permissions, native .agents/skills.json + .agents/plugins/agent-harness plugin/hooks/rules, backlog worktree --agent agy --model, install-global/doctor/dogfood integration, and agy-coexistence test suite. | shipped v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1) |
 | F-084 | ? | v0.7.1 Antigravity CLI full behavioral parity with OpenCode: global agy freshness auto-updater, persistent statusLine harness version badge, agy-guard parity (branch-switch, capacity, state-doc pre-read, fallback checkpoint on Stop, session-start sync/prune/update probe, shell hygiene + guard-events.jsonl), and agent-harness run --agent agy. | shipped v0.7.1 Antigravity CLI full behavioral parity with OpenCode |
+| F-085 | ? | agy 0.7.2 regression fix — terminal sandbox deny globs, PreToolUse allow contract, freshness notice cleanup | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

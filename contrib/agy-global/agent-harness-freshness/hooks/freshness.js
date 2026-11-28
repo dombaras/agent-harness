@@ -29,6 +29,7 @@ const UPDATE_SCHEMA = "harness-update/1";
 const UPDATE_COMMAND = "npx opencode-agent-harness@latest update";
 const DEFAULT_RECHECK_MS = 15 * 60 * 1000;
 const CHECK_STAMP_FILE = "harness-freshness-agy-check.json";
+const NOTICE_FILE = "harness-freshness-notice.json";
 
 function defaultHarnessHome() {
   if (process.env.AGENT_HARNESS_HOME) return path.resolve(process.env.AGENT_HARNESS_HOME);
@@ -250,6 +251,17 @@ function writeStatus(tree, status, pid, identity) {
   }
 }
 
+/* A notice is only meaningful while the verdict it explains is unresolved.
+ * Once the update lands (or the tree evaluates as current) the persisted
+ * notice is stale and must be removed, mirroring the OpenCode plugin. */
+function clearNotice(tree) {
+  try {
+    fs.rmSync(path.join(tree, ".serve", NOTICE_FILE), { force: true });
+  } catch {
+    /* best-effort observability */
+  }
+}
+
 function recordCheckStamp(tree, now) {
   try {
     atomicWrite(
@@ -314,6 +326,7 @@ function evaluateTree(dir, opts = {}) {
   publishProbe(tree, latest, npmProbe, local);
 
   if (have && cmpVer(have, latest) >= 0) {
+    clearNotice(tree);
     writeStatus(tree, { status: "current", have, latest, at: new Date(now).toISOString() }, agyPid, identity);
     return { action: "current", tree, have, latest };
   }
@@ -403,6 +416,7 @@ function evaluateTree(dir, opts = {}) {
       };
     }
 
+    clearNotice(tree);
     const deployedNow = readVersion(cfg) || latest;
     const active = have && have !== deployedNow ? have : null;
     if (active) {
@@ -433,6 +447,7 @@ function evaluateTree(dir, opts = {}) {
         ),
       };
     }
+    clearNotice(tree);
     writeStatus(tree, { ...base, status: "current", have: deployedNow, latest: deployedNow, ref }, agyPid, identity);
     return { action: "current", tree, have: deployedNow, latest: deployedNow };
   }
@@ -480,6 +495,7 @@ function evaluateTree(dir, opts = {}) {
     : `npx --yes opencode-agent-harness@${latest} update --target ${tree}`;
   const res = runUpdate(tree, latest);
   if (res && res.status === 0) {
+    clearNotice(tree);
     const deployedNow = readVersion(cfg) || latest;
     const active = have && have !== deployedNow ? have : null;
     if (active) {
@@ -575,6 +591,7 @@ if (require.main === module) main();
 module.exports = {
   handleEvent,
   evaluateTree,
+  clearNotice,
   cmpVer,
   defaultHarnessHome,
 };
