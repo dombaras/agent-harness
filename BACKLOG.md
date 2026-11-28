@@ -49,7 +49,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-083 | ? | v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1): lease-lib explicit PID, agy-settings-merge default model + permissions, native .agents/skills.json + .agents/plugins/agent-harness plugin/hooks/rules, backlog worktree --agent agy --model, install-global/doctor/dogfood integration, and agy-coexistence test suite. | .agents/handoffs/F-083.md (worktree: ../.worktrees/agent-harness/f-083; branch: f-083) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -167,6 +166,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-076 | ? | Harness self-healing loop: a resident monitor across deployed repos + this repo that tracks harness KPIs/SLOs, detects regressions and harness drift, and runs a bounded diagnose→plan→fix→test→land→verify loop with error budgets, risk tiers, canary/rollback, and a continuous eval-driven improvement cycle. | Phase 0 (observe) shipped: heal status/kpi/report/run/pause/resume, KPI ledger + HHI, kill switch, pure T0–T3 decision core, 9 tests green. Phases 1–5 tracked as F-077. |
 | F-077 | ? | F-076 Phases 1–5 — self-healing loop: resident detect & route (watch), bounded T0/T1 repair with audit + breaker, deployed-repo observe/drift repair + opt-in fleet telemetry, eval-backed improvement proposals, fleet governance. Phase 0 (observe: status/kpi/report/run/pause/resume) shipped. | shipped (phase 1) |
 | F-078 | ? | F-076 Phases 2–5 — bounded T0/T1 repair with audit + breaker, deployed-repo observe/drift repair + opt-in fleet telemetry, eval-backed improvement proposals, fleet governance. Phase 1 (watch: detect, dedupe, route, one board row) shipped as F-077. | shipped |
+| F-083 | ? | v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1): lease-lib explicit PID, agy-settings-merge default model + permissions, native .agents/skills.json + .agents/plugins/agent-harness plugin/hooks/rules, backlog worktree --agent agy --model, install-global/doctor/dogfood integration, and agy-coexistence test suite. | shipped v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1) |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
