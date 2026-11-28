@@ -1,0 +1,646 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync, spawnSync } = require("child_process");
+
+const ROOT = path.resolve(__dirname, "..");
+const h = require(path.join(ROOT, "bin", "agent-harness.js"));
+const leaseLib = require(path.join(ROOT, "templates", "scripts", "qa", "lease-lib.js"));
+const agySettings = require(path.join(ROOT, "templates", "scripts", "qa", "agy-settings-merge.js"));
+const agyGuard = require(
+  path.join(ROOT, "templates", ".agents", "plugins", "agent-harness", "hooks", "agy-guard.js")
+);
+const backlog = require(path.join(ROOT, "templates", "scripts", "backlog.js"));
+
+const createdDirs = [];
+function tmpdir(prefix = "agy-coex-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+}
+
+test.after(() => {
+  for (const dir of createdDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
+});
+
+// ------------------------------------------------------------------ 1. lease-lib explicit PID
+
+test("lease-lib explicit meta.pid records real birthToken, dead PID reports dead, and touchLease forwards meta.pid", () => {
+  const root = tmpdir("agy-lease-");
+  const rec = leaseLib.writeLease(root, "agy_test", { pid: process.pid, runtime: "agy" });
+  assert.strictEqual(rec.pid, process.pid);
+  assert.strictEqual(rec.runtime, "agy");
+  const expectedTok = leaseLib.birthToken(process.pid);
+  assert.strictEqual(rec.bootId, expectedTok.bootId);
+  assert.strictEqual(rec.procStart, expectedTok.procStart);
+  assert.deepStrictEqual(leaseLib.leaseStatus(rec), { live: true, reason: "live" });
+
+  // Spawn a trivial child that exits immediately so we have a guaranteed dead PID.
+  const child = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  assert.ok(Number.isInteger(child.pid) && child.pid > 0, "got real dead pid");
+  const deadRec = leaseLib.writeLease(root, "agy_dead", { pid: child.pid, runtime: "agy" });
+  assert.strictEqual(deadRec.pid, child.pid);
+  assert.deepStrictEqual(leaseLib.leaseStatus(deadRec), { live: false, reason: "dead" });
+
+  // touchLease re-creates a missing lease forwarding meta.pid + meta.runtime.
+  leaseLib.touchLease(root, "agy_recreated", { pid: process.pid, runtime: "agy" });
+  const recreated = JSON.parse(
+    fs.readFileSync(path.join(leaseLib.leaseDir(root), "agy_recreated.json"), "utf8")
+  );
+  assert.strictEqual(recreated.pid, process.pid);
+  assert.strictEqual(recreated.runtime, "agy");
+  assert.strictEqual(recreated.procStart, expectedTok.procStart);
+  assert.strictEqual(leaseLib.leaseStatus(recreated).live, true);
+});
+
+// ------------------------------------------------------------------ 2. agy-settings-merge
+
+test("agy-settings-merge sets default model, resolves aliases, preserves user settings, stays idempotent, and passes audit", () => {
+  assert.strictEqual(agySettings.DEFAULT_AGY_MODEL, "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.resolveAgyModel(""), "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.resolveAgyModel("default"), "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.resolveAgyModel("orchestrator"), "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.resolveAgyModel("fast"), "gemini-4-hydrogen-high");
+  assert.strictEqual(agySettings.resolveAgyModel("coder"), "gemini-4-hydrogen-high");
+  assert.strictEqual(agySettings.resolveAgyModel("neon"), "gemini-4-neon-high");
+  assert.strictEqual(agySettings.resolveAgyModel("architect"), "gemini-pro-orchestrator");
+  assert.strictEqual(agySettings.resolveAgyModel("pro"), "gemini-pro-orchestrator");
+  assert.strictEqual(agySettings.resolveAgyModel("carbon"), "gemini-4-carbon-high");
+  assert.strictEqual(agySettings.resolveAgyModel("xhigh"), "gemini-4-neon-xhigh");
+  assert.strictEqual(agySettings.resolveAgyModel("flash"), "gemini-3.8-flash-high");
+  assert.strictEqual(agySettings.resolveAgyModel("claude-opus-5-5-high"), "claude-opus-5-5-high");
+
+  // Empty settings fail audit before merge.
+  const beforeAudit = agySettings.auditAgySettings({});
+  assert.strictEqual(beforeAudit.ok, false);
+  assert.strictEqual(beforeAudit.model, null);
+  assert.strictEqual(beforeAudit.missingDeny.length, agySettings.MANAGED_DENY.length);
+
+  // Merge preserves trustedWorkspaces + custom rules, sets default model when unset.
+  const existing = {
+    trustedWorkspaces: ["/home/dev/project"],
+    permissions: {
+      allow: ["command(custom-tool)"],
+      ask: ["command(*)"],
+      deny: ["read_file(.secret)"],
+    },
+  };
+  const first = agySettings.mergeAgySettings(existing);
+  assert.strictEqual(first.changed, true);
+  assert.strictEqual(first.model, "gemini-pro-orchestrator-neon");
+  assert.deepStrictEqual(first.merged.trustedWorkspaces, ["/home/dev/project"]);
+  assert.deepStrictEqual(first.merged.permissions.ask, ["command(*)"]);
+  assert.ok(first.merged.permissions.allow.includes("command(custom-tool)"));
+  assert.ok(first.merged.permissions.deny.includes("read_file(.secret)"));
+  assert.strictEqual(first.addedAllow.length, agySettings.MANAGED_ALLOW.length);
+  assert.strictEqual(first.addedDeny.length, agySettings.MANAGED_DENY.length);
+
+  // Audit passes after merge.
+  const afterAudit = agySettings.auditAgySettings(first.merged);
+  assert.strictEqual(afterAudit.ok, true);
+  assert.strictEqual(afterAudit.fullyManaged, true);
+  assert.strictEqual(afterAudit.model, "gemini-pro-orchestrator-neon");
+
+  // Second merge is a strict no-op (idempotent).
+  const second = agySettings.mergeAgySettings(first.merged);
+  assert.strictEqual(second.changed, false);
+  assert.strictEqual(second.addedAllow.length, 0);
+  assert.strictEqual(second.addedDeny.length, 0);
+
+  // Existing user model is preserved unless explicit opts.model is passed.
+  const custom = { model: "claude-sonnet-5-5-high", permissions: first.merged.permissions };
+  const kept = agySettings.mergeAgySettings(custom);
+  assert.strictEqual(kept.model, "claude-sonnet-5-5-high");
+  assert.strictEqual(kept.modelChanged, false);
+
+  const overridden = agySettings.mergeAgySettings(custom, { model: "architect" });
+  assert.strictEqual(overridden.model, "gemini-pro-orchestrator");
+  assert.strictEqual(overridden.modelChanged, true);
+});
+
+// ------------------------------------------------------------------ 3. agy-guard.js hook contract
+
+function initGitFixture(dir, branch = "main") {
+  execFileSync("git", ["init", "-q", "-b", branch], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+}
+
+test("agy-guard handles SessionStart, PreToolUse deny/defer, Stop reap, and stdin/stdout hook spawn", () => {
+  const repo = tmpdir("agy-guard-main-");
+  initGitFixture(repo, "main");
+  fs.mkdirSync(path.join(repo, "scripts", "qa"), { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "lease-lib.js"),
+    path.join(repo, "scripts", "qa", "lease-lib.js")
+  );
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "context-guard-core.js"),
+    path.join(repo, "scripts", "qa", "context-guard-core.js")
+  );
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "outline-lib.js"),
+    path.join(repo, "scripts", "qa", "outline-lib.js")
+  );
+  fs.writeFileSync(
+    path.join(repo, "scripts", "orient.js"),
+    'process.stdout.write("ORIENT BRIEF: main @ main\\n");\n',
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(repo, "scripts", "checkpoint.js"),
+    'process.stdout.write("CKPT: feature F-083 resumed\\n");\n',
+    "utf8"
+  );
+  fs.writeFileSync(path.join(repo, "scripts", "serve.js"), "// stub serve\n", "utf8");
+  fs.writeFileSync(
+    path.join(repo, ".harness.json"),
+    JSON.stringify({ version: "0.7.0", files: { "scripts/orient.js": "abc" } }),
+    "utf8"
+  );
+
+  // SessionStart writes lease + injects orient brief.
+  const startRes = agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "conv-123", cwd: repo },
+    { findAgyPid: () => process.pid }
+  );
+  const leasePath = path.join(repo, ".serve", "sessions", "agy_conv-123.json");
+  assert.ok(fs.existsSync(leasePath), "SessionStart wrote agy_<id>.json lease");
+  const leaseRec = JSON.parse(fs.readFileSync(leasePath, "utf8"));
+  assert.strictEqual(leaseRec.pid, process.pid);
+  assert.strictEqual(leaseRec.runtime, "agy");
+  assert.match(startRes.injectSteps[0].systemMessage.systemMessage, /ORIENT BRIEF: main @ main/);
+
+  // PreToolUse denies pkill -f, sudo, credential reads/writes, main code edits, and harness-owned edits.
+  const pkillRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "pkill -f next-server" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(pkillRes.decision, "deny");
+  assert.match(pkillRes.reason, /pkill -f/);
+
+  const sudoRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "sudo rm -rf /tmp/x" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(sudoRes.decision, "deny");
+  assert.match(sudoRes.reason, /sudo/);
+
+  const credCmdRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "cat ~/.ssh/id_rsa" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(credCmdRes.decision, "deny");
+
+  const credReadRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "read_file", args: { Path: "~/.gemini/antigravity-cli/antigravity-oauth-token" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(credReadRes.decision, "deny");
+
+  const credWriteRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "write_file", args: { Path: "/etc/hosts" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(credWriteRes.decision, "deny");
+
+  const harnessOwnedRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "edit_file", args: { Path: path.join(repo, "scripts", "orient.js") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(harnessOwnedRes.decision, "deny");
+  assert.match(harnessOwnedRes.reason, /harness-owned/);
+
+  const mainCodeRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "edit_file", args: { Path: path.join(repo, "src", "app.ts") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(mainCodeRes.decision, "deny");
+  assert.match(mainCodeRes.reason, /MAIN checkout/);
+
+  const mainCmdRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "git commit -m 'wip'" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(mainCmdRes.decision, "deny");
+  assert.match(mainCmdRes.reason, /MAIN checkout/);
+
+  // Allowed calls defer with {} (never return decision: "allow").
+  const safeCmdRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "git status" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.deepStrictEqual(safeCmdRes, {});
+
+  const safeDocRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "conv-123",
+      cwd: repo,
+      toolCall: { name: "edit_file", args: { Path: path.join(repo, "README.md") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.deepStrictEqual(safeDocRes, {});
+
+  // Linked feature worktree: SessionStart injects checkpoint AND PreToolUse allows code edits.
+  fs.writeFileSync(path.join(repo, "README.md"), "# base\n");
+  execFileSync("git", ["add", "README.md"], { cwd: repo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: repo });
+  const wt = path.join(tmpdir("agy-wt-parent-"), "f-083");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "f-083", wt], { cwd: repo });
+  fs.mkdirSync(path.join(wt, "scripts", "qa"), { recursive: true });
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "lease-lib.js"),
+    path.join(wt, "scripts", "qa", "lease-lib.js")
+  );
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "context-guard-core.js"),
+    path.join(wt, "scripts", "qa", "context-guard-core.js")
+  );
+  fs.copyFileSync(
+    path.join(ROOT, "templates", "scripts", "qa", "outline-lib.js"),
+    path.join(wt, "scripts", "qa", "outline-lib.js")
+  );
+  fs.writeFileSync(path.join(wt, "scripts", "orient.js"), 'process.stdout.write("ORIENT WT\\n");\n');
+  fs.writeFileSync(
+    path.join(wt, "scripts", "checkpoint.js"),
+    'process.stdout.write("CKPT F-083 RESUMED\\n");\n'
+  );
+
+  const wtStart = agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "wt-1", cwd: wt },
+    { findAgyPid: () => process.pid }
+  );
+  const wtMsg = wtStart.injectSteps[0].systemMessage.systemMessage;
+  assert.match(wtMsg, /ORIENT WT/);
+  assert.match(wtMsg, /CKPT F-083 RESUMED/);
+
+  const wtEdit = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "wt-1",
+      cwd: wt,
+      toolCall: { name: "edit_file", args: { Path: path.join(wt, "src", "app.ts") } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.deepStrictEqual(wtEdit, {}, "feature worktree code edit defers cleanly");
+
+  // Stop runs detached serve.js reap --quiet on idle stop and warns if live serve owned by session.
+  const spawned = [];
+  const warnings = [];
+  fs.mkdirSync(path.join(repo, ".serve"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, ".serve", "dev.pid"),
+    JSON.stringify({ name: "dev", pid: process.pid, sessionID: "agy_conv-123" })
+  );
+  const stopRes = agyGuard.handleEvent(
+    { hookEventName: "Stop", conversationId: "conv-123", cwd: repo, fullyIdle: true },
+    {
+      spawnDetached: (cmd, args) => spawned.push({ cmd, args }),
+      warn: (msg) => warnings.push(msg),
+    }
+  );
+  assert.deepStrictEqual(stopRes, {});
+  assert.strictEqual(spawned.length, 1);
+  assert.deepStrictEqual(spawned[0].args.slice(-2), ["reap", "--quiet"]);
+  assert.strictEqual(warnings.length, 1);
+  assert.match(warnings[0], /agy_conv-123.*dev/);
+
+  // Non-idle Stop is a no-op.
+  const nonIdle = agyGuard.handleEvent(
+    { hookEventName: "Stop", conversationId: "conv-123", cwd: repo, fullyIdle: false },
+    { spawnDetached: () => assert.fail("must not reap on non-idle stop") }
+  );
+  assert.deepStrictEqual(nonIdle, {});
+
+  // Real piped stdin/stdout spawn test of the hook script.
+  const hookScript = path.join(
+    ROOT,
+    "templates",
+    ".agents",
+    "plugins",
+    "agent-harness",
+    "hooks",
+    "agy-guard.js"
+  );
+  const pipedDeny = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "pkill -f dev-server" } },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedDeny.status, 0, pipedDeny.stderr);
+  const parsedDeny = JSON.parse(pipedDeny.stdout);
+  assert.strictEqual(parsedDeny.decision, "deny");
+
+  const pipedAllow = spawnSync(process.execPath, [hookScript], {
+    input: JSON.stringify({
+      hookEventName: "PreToolUse",
+      conversationId: "pipe-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "git status" } },
+    }),
+    encoding: "utf8",
+  });
+  assert.strictEqual(pipedAllow.status, 0, pipedAllow.stderr);
+  assert.deepStrictEqual(JSON.parse(pipedAllow.stdout), {});
+});
+
+// ------------------------------------------------------------------ 4. backlog worktree --open --agent --model
+
+test("backlog worktree --open resolves --agent and --model aliases and rejects invalid agents", () => {
+  assert.strictEqual(backlog.resolveOpenCommand({}, {}), "opencode");
+  assert.strictEqual(backlog.resolveOpenCommand({ agent: "agy" }, {}), "agy");
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "agy", model: "fast" }, {}),
+    "agy --model gemini-4-hydrogen-high"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "agy", model: "architect" }, {}),
+    "agy --model gemini-pro-orchestrator"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "agy", model: "claude-opus-5-5-high" }, {}),
+    "agy --model claude-opus-5-5-high"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "opencode", model: "opencode-go/deepseek-v4.1-flash" }, {}),
+    "opencode -m opencode-go/deepseek-v4.1-flash"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({}, { HARNESS_AGENT: "agy", HARNESS_AGY_MODEL: "neon" }),
+    "agy --model gemini-4-neon-high"
+  );
+
+  // Precedence: --open-cmd > --agent > HARNESS_OPEN_CMD > HARNESS_AGENT > opencode
+  assert.strictEqual(
+    backlog.resolveOpenCommand(
+      { openCmd: "custom-cli", agent: "agy", model: "fast" },
+      { HARNESS_OPEN_CMD: "env-cmd", HARNESS_AGENT: "opencode" }
+    ),
+    "custom-cli"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand(
+      { agent: "agy", model: "fast" },
+      { HARNESS_OPEN_CMD: "env-cmd" }
+    ),
+    "agy --model gemini-4-hydrogen-high"
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({}, { HARNESS_OPEN_CMD: "env-cmd", HARNESS_AGENT: "agy" }),
+    "env-cmd"
+  );
+
+  // Reject invalid --agent.
+  assert.throws(
+    () => backlog.resolveOpenCommand({ agent: "invalid-cli" }, {}),
+    /invalid --agent/i
+  );
+});
+
+// ------------------------------------------------------------------ 5. deploy, CLI commands, and OpenCode parity
+
+test("deploy ships .agents/skills.json and .agents/plugins/agent-harness with checksums and OpenCode parity", async () => {
+  const target = tmpdir("agy-deploy-");
+  initGitFixture(target, "main");
+  fs.writeFileSync(
+    path.join(target, "package.json"),
+    JSON.stringify({ name: "fixture-app", version: "1.0.0", scripts: {} }, null, 2) + "\n"
+  );
+
+  await h.deploy(target, {
+    name: "FixtureApp",
+    domain: "test domain",
+    dryRun: false,
+    update: false,
+  });
+
+  const expectedFiles = [
+    ".agents/skills.json",
+    ".agents/plugins/agent-harness/plugin.json",
+    ".agents/plugins/agent-harness/hooks.json",
+    ".agents/plugins/agent-harness/hooks/agy-guard.js",
+    ".agents/plugins/agent-harness/rules/AGENTS.md",
+    "scripts/qa/agy-settings-merge.js",
+  ];
+  const cfg = JSON.parse(fs.readFileSync(path.join(target, ".harness.json"), "utf8"));
+  for (const rel of expectedFiles) {
+    assert.ok(fs.existsSync(path.join(target, rel)), `deployed ${rel}`);
+    assert.ok(cfg.files[rel], `checksum recorded in .harness.json for ${rel}`);
+  }
+
+  // Validate JSON structure of skills.json, plugin.json, hooks.json.
+  const skillsCfg = JSON.parse(fs.readFileSync(path.join(target, ".agents", "skills.json"), "utf8"));
+  assert.deepStrictEqual(skillsCfg, { entries: [{ path: ".opencode/skills" }] });
+  const pluginCfg = JSON.parse(
+    fs.readFileSync(path.join(target, ".agents", "plugins", "agent-harness", "plugin.json"), "utf8")
+  );
+  assert.strictEqual(pluginCfg.name, "agent-harness");
+  const hooksCfg = JSON.parse(
+    fs.readFileSync(path.join(target, ".agents", "plugins", "agent-harness", "hooks.json"), "utf8")
+  );
+  assert.ok(Array.isArray(hooksCfg["agent-harness"].SessionStart));
+  assert.ok(Array.isArray(hooksCfg["agent-harness"].PreToolUse));
+  assert.ok(Array.isArray(hooksCfg["agent-harness"].Stop));
+
+  // OpenCode parity gates stay 100% green on the deployed tree.
+  for (const gate of [
+    "scripts/qa/check-dispatch-config.js",
+    "scripts/qa/check-opencode-compat.js",
+    "scripts/qa/check-prefix-stability.js",
+  ]) {
+    const r = spawnSync(process.execPath, [path.join(target, gate)], {
+      cwd: target,
+      encoding: "utf8",
+    });
+    assert.strictEqual(r.status, 0, `${gate} failed:\n${r.stdout}\n${r.stderr}`);
+  }
+});
+
+test("install-global, doctor, and dogfood integrate Antigravity CLI coexistence cleanly", () => {
+  const work = tmpdir("agy-cli-");
+  const ocDir = path.join(work, "oc-plugins");
+  const settingsFile = path.join(work, "agy", "settings.json");
+  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
+  fs.writeFileSync(
+    settingsFile,
+    JSON.stringify({ trustedWorkspaces: ["/tmp/demo"] }, null, 2) + "\n"
+  );
+
+  const captureInstall = (flags) => {
+    const out = [];
+    const origLog = console.log;
+    const prevCode = process.exitCode;
+    console.log = (...a) => out.push(a.join(" "));
+    process.exitCode = 0;
+    try {
+      h.installGlobal(flags);
+    } finally {
+      console.log = origLog;
+    }
+    const code = process.exitCode;
+    process.exitCode = prevCode;
+    return { code, out: out.join("\n") };
+  };
+
+  // Dry-run does not modify settings.json.
+  const dry = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile, "--dry-run": true });
+  assert.strictEqual(dry.code, 0, dry.out);
+  assert.match(dry.out, /would update/);
+  assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")).model, undefined);
+
+  // Real run writes merged settings + .bak backup.
+  const run1 = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile });
+  assert.strictEqual(run1.code, 0, run1.out);
+  assert.ok(fs.existsSync(settingsFile + ".bak"), "settings.json.bak created");
+  const merged = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+  assert.strictEqual(merged.model, "gemini-pro-orchestrator-neon");
+  assert.deepStrictEqual(merged.trustedWorkspaces, ["/tmp/demo"]);
+  assert.strictEqual(agySettings.auditAgySettings(merged).ok, true);
+
+  // Idempotent second run.
+  const run2 = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile });
+  assert.strictEqual(run2.code, 0, run2.out);
+  assert.match(run2.out, /\[current\] settings\.json/);
+
+  // Explicit --agy-model override resolves alias.
+  const run3 = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": settingsFile,
+    "--agy-model": "fast",
+  });
+  assert.strictEqual(run3.code, 0, run3.out);
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(settingsFile, "utf8")).model,
+    "gemini-4-hydrogen-high"
+  );
+
+  // --no-agy skips agy settings cleanly.
+  const noAgy = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": settingsFile,
+    "--agy-model": "carbon",
+    "--no-agy": true,
+  });
+  assert.strictEqual(noAgy.code, 0, noAgy.out);
+  assert.match(noAgy.out, /--no-agy/);
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(settingsFile, "utf8")).model,
+    "gemini-4-hydrogen-high"
+  );
+
+  // dogfood links .agents/skills.json and .agents/plugins/agent-harness and removes cleanly.
+  const dogDir = tmpdir("agy-dogfood-");
+  const origLog = console.log;
+  console.log = () => {};
+  try {
+    h.dogfood(dogDir, {});
+  } finally {
+    console.log = origLog;
+  }
+  const skillsLink = path.join(dogDir, ".agents", "skills.json");
+  const pluginLink = path.join(dogDir, ".agents", "plugins", "agent-harness");
+  assert.ok(fs.lstatSync(skillsLink).isSymbolicLink(), ".agents/skills.json symlinked");
+  assert.ok(fs.lstatSync(pluginLink).isSymbolicLink(), ".agents/plugins/agent-harness symlinked");
+
+  console.log = () => {};
+  try {
+    h.dogfood(dogDir, { "--remove": true });
+  } finally {
+    console.log = origLog;
+  }
+  assert.ok(!fs.existsSync(skillsLink), ".agents/skills.json removed");
+  assert.ok(!fs.existsSync(pluginLink), ".agents/plugins/agent-harness removed");
+
+  // doctor reports agy cleanly both when absent and when present on PATH.
+  const docRepo = tmpdir("agy-doctor-");
+  initGitFixture(docRepo, "main");
+  const cli = path.join(ROOT, "bin", "agent-harness.js");
+
+  const absentRes = spawnSync(process.execPath, [cli, "doctor", "--target", docRepo], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: path.dirname(process.execPath) + ":/usr/bin:/bin" },
+  });
+  assert.match(absentRes.stdout, /\[ok  \] agy: not on PATH \(optional/);
+
+  const fakeBin = tmpdir("agy-fakebin-");
+  const fakeAgy = path.join(fakeBin, "agy");
+  fs.writeFileSync(fakeAgy, "#!/bin/sh\necho 'agy 1.5.19'\n", { mode: 0o755 });
+  fs.mkdirSync(path.join(docRepo, ".agents", "plugins", "agent-harness"), { recursive: true });
+  fs.writeFileSync(path.join(docRepo, ".agents", "skills.json"), '{"entries":[]}\n');
+  fs.writeFileSync(
+    path.join(docRepo, ".agents", "plugins", "agent-harness", "hooks.json"),
+    "{}\n"
+  );
+  const presentRes = spawnSync(process.execPath, [cli, "doctor", "--target", docRepo], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+      HARNESS_AGY_SETTINGS: settingsFile,
+    },
+  });
+  assert.match(presentRes.stdout, /\[ok  \] agy: agy 1\.5\.19/);
+  assert.match(presentRes.stdout, /\[ok  \] agy plugin: .*deployed/);
+  assert.match(presentRes.stdout, /\[ok  \] agy settings: model=gemini-4-hydrogen-high/);
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 — 2026-11-28
+
+- Antigravity CLI (`agy`) coexistence (Phase 0 + Phase 1): `opencode` and `agy` now run side by side and hand off mid-feature across any harness-managed repository. `agent-harness install-global` merges safe harness allow/deny permissions and the default Gemini AI Pro orchestrator model (`gemini-pro-orchestrator-neon`, preserving any existing user choice unless `--agy-model` is passed; `--no-agy` opts out) into `~/.gemini/antigravity-cli/settings.json`; `init`/`update` deploys `.agents/skills.json` and the native `.agents/plugins/agent-harness/` plugin (lifecycle hooks reusing `lease-lib.js` and `context-guard-core.js` plus plugin-scoped `rules/AGENTS.md` with zero bytes billed to OpenCode); `lease-lib.js` accepts an explicit ancestor `meta.pid` for live `agy_<id>` leases; `backlog worktree --open` supports `--agent opencode|agy` and `--model <id|alias>`; and `doctor`/`dogfood` verify and link the Antigravity surfaces. (F-083)
+
 ## 0.6.4 — 2026-11-27
 
 - Deployed `docs/gates.md` and the shipped template now agree: the `test:feedback` gate reference (policy/fixtures/ledger contract) is in `templates/docs/gates.md`, so a deployed project documents the gate it ships. (F-075)

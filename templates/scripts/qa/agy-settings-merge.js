@@ -1,0 +1,189 @@
+#!/usr/bin/env node
+"use strict";
+/*
+ * agy-settings-merge — pure, zero-dependency merger & auditor for Antigravity
+ * CLI's global settings (`~/.gemini/antigravity-cli/settings.json`).
+ *
+ * Non-destructive by design:
+ *   - Never clobbers `trustedWorkspaces`, `permissions.ask`, or custom user
+ *     allow/deny rules.
+ *   - Sets `"model": "gemini-pro-orchestrator-neon"` ONLY when `"model"` is
+ *     currently unset/empty, unless an explicit `opts.model` override is passed.
+ *   - Unions managed harness CLI allows and credential/system denies mirroring
+ *     `templates/opencode.json` so both CLIs enforce the same safety floor.
+ */
+const os = require("os");
+const path = require("path");
+
+const DEFAULT_AGY_MODEL = "gemini-pro-orchestrator-neon";
+
+const AGY_MODEL_ALIASES = Object.freeze({
+  default: "gemini-pro-orchestrator-neon",
+  orchestrator: "gemini-pro-orchestrator-neon",
+  fast: "gemini-4-hydrogen-high",
+  coder: "gemini-4-hydrogen-high",
+  neon: "gemini-4-neon-high",
+  architect: "gemini-pro-orchestrator",
+  pro: "gemini-pro-orchestrator",
+  carbon: "gemini-4-carbon-high",
+  xhigh: "gemini-4-neon-xhigh",
+  flash: "gemini-3.8-flash-high",
+});
+
+const MANAGED_ALLOW = Object.freeze([
+  "command(node scripts/orient.js)",
+  "command(node scripts/backlog.js)",
+  "command(node scripts/checkpoint.js)",
+  "command(node scripts/serve.js)",
+  "command(node scripts/wait-for.js)",
+  "command(node scripts/finalize.js)",
+  "command(node scripts/ship.js)",
+  "command(node scripts/qa/run-gates.js)",
+  "command(node scripts/qa/where.js)",
+  "command(node scripts/qa/diff.js)",
+  "command(node scripts/qa/outline.js)",
+  "command(node scripts/qa/dispatch-tier.js)",
+  "command(node scripts/qa/feature-scaffold.js)",
+  "command(regex:npm run (test:|gates|orient|where|diff|backlog|checkpoint|serve|wait|finalize|ship|lint|report))",
+  "command(regex:git (status|diff|log|rev-parse|branch|worktree list))",
+]);
+
+const MANAGED_DENY = Object.freeze([
+  "command(sudo)",
+  "command(regex:rm -rf (/|~))",
+  "read_file(~/.ssh/*)",
+  "read_file(~/.aws/*)",
+  "read_file(~/.gnupg/*)",
+  "read_file(~/.config/gh/*)",
+  "read_file(~/.docker/*)",
+  "read_file(~/.kube/*)",
+  "read_file(~/.netrc)",
+  "read_file(~/.git-credentials)",
+  "read_file(~/.config/opencode/auth.json)",
+  "read_file(~/.local/share/opencode/auth.json)",
+  "read_file(~/.gemini/antigravity-cli/antigravity-oauth-token)",
+  "write_file(/etc/*)",
+  "write_file(/proc/*)",
+  "write_file(~/.config/opencode/*)",
+  "write_file(~/.local/share/opencode/*)",
+  "write_file(~/.config/agent-harness/*)",
+]);
+
+function defaultSettingsPath() {
+  if (process.env.HARNESS_AGY_SETTINGS) {
+    return path.resolve(process.env.HARNESS_AGY_SETTINGS);
+  }
+  return path.join(os.homedir(), ".gemini", "antigravity-cli", "settings.json");
+}
+
+function resolveAgyModel(input) {
+  const raw = String(input == null ? "" : input).trim();
+  if (!raw) return DEFAULT_AGY_MODEL;
+  const key = raw.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(AGY_MODEL_ALIASES, key)) {
+    return AGY_MODEL_ALIASES[key];
+  }
+  return raw;
+}
+
+function cloneObject(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return {};
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function mergeAgySettings(existing, opts = {}) {
+  const base = cloneObject(existing);
+  const merged = cloneObject(base);
+  const previousModel =
+    typeof base.model === "string" && base.model.trim() ? base.model.trim() : null;
+
+  let modelChanged = false;
+  if (opts && typeof opts.model === "string" && opts.model.trim()) {
+    const resolved = resolveAgyModel(opts.model);
+    if (merged.model !== resolved) {
+      merged.model = resolved;
+      modelChanged = true;
+    }
+  } else if (!previousModel) {
+    merged.model = DEFAULT_AGY_MODEL;
+    modelChanged = true;
+  }
+
+  const perms =
+    merged.permissions && typeof merged.permissions === "object" && !Array.isArray(merged.permissions)
+      ? merged.permissions
+      : {};
+  const allow = Array.isArray(perms.allow) ? perms.allow.slice() : [];
+  const deny = Array.isArray(perms.deny) ? perms.deny.slice() : [];
+
+  const allowSet = new Set(allow);
+  const addedAllow = [];
+  for (const rule of MANAGED_ALLOW) {
+    if (!allowSet.has(rule)) {
+      allow.push(rule);
+      allowSet.add(rule);
+      addedAllow.push(rule);
+    }
+  }
+
+  const denySet = new Set(deny);
+  const addedDeny = [];
+  for (const rule of MANAGED_DENY) {
+    if (!denySet.has(rule)) {
+      deny.push(rule);
+      denySet.add(rule);
+      addedDeny.push(rule);
+    }
+  }
+
+  merged.permissions = {
+    ...perms,
+    allow,
+    deny,
+  };
+
+  const changed = modelChanged || addedAllow.length > 0 || addedDeny.length > 0 || !base.permissions;
+  return {
+    merged,
+    changed,
+    addedAllow,
+    addedDeny,
+    modelChanged,
+    model: merged.model,
+    previousModel,
+  };
+}
+
+function auditAgySettings(existing) {
+  const doc = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+  const perms =
+    doc.permissions && typeof doc.permissions === "object" && !Array.isArray(doc.permissions)
+      ? doc.permissions
+      : {};
+  const allowSet = new Set(Array.isArray(perms.allow) ? perms.allow : []);
+  const denySet = new Set(Array.isArray(perms.deny) ? perms.deny : []);
+
+  const missingAllow = MANAGED_ALLOW.filter((r) => !allowSet.has(r));
+  const missingDeny = MANAGED_DENY.filter((r) => !denySet.has(r));
+  const model = typeof doc.model === "string" && doc.model.trim() ? doc.model.trim() : null;
+  const ok = missingDeny.length === 0 && Boolean(model);
+
+  return {
+    ok,
+    fullyManaged: ok && missingAllow.length === 0,
+    model,
+    missingDeny,
+    missingAllow,
+  };
+}
+
+module.exports = {
+  DEFAULT_AGY_MODEL,
+  AGY_MODEL_ALIASES,
+  MANAGED_ALLOW,
+  MANAGED_DENY,
+  resolveAgyModel,
+  mergeAgySettings,
+  auditAgySettings,
+  defaultSettingsPath,
+};

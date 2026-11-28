@@ -39,6 +39,7 @@ const { spawnSync } = require("child_process");
 
 const PKG = require("../package.json");
 const TEMPLATES_DIR = path.resolve(__dirname, "..", "templates");
+const agySettings = require(path.join(TEMPLATES_DIR, "scripts", "qa", "agy-settings-merge.js"));
 /* Repo-only global-plugin sources (NOT under templates/, so `init`/`update` never
  * deploy them into a project). `install-global` links these into the user's
  * opencode global plugin dir. */
@@ -1836,9 +1837,10 @@ function printUsage() {
       `\n` +
       `  agent-harness list\n` +
       `  agent-harness doctor [--target <dir>]   # readiness of the ship/deploy cycle\n` +
-      `  agent-harness install-global [--dry-run] [--force] [--dir <dir>]\n` +
+      `  agent-harness install-global [--dry-run] [--force] [--dir <dir>] [--no-agy] [--agy-model <id|alias>] [--agy-settings <path>]\n` +
       `                     # link contrib/global-plugins/* into ~/.config/opencode/plugins/\n` +
-      `                     # (machine-level, version-independent harness checks; restart opencode)\n` +
+      `                     # and merge safe defaults/permissions into ~/.gemini/antigravity-cli/settings.json\n` +
+      `                     # when \`agy\` is on PATH (--no-agy opts out; --agy-model sets/overrides default model)\n` +
       `  agent-harness install-nightly [--target <dir>] [--time HH:MM] [--force] [--dry-run]\n` +
       `                     # install the off-hours E2E cycle as a systemd --user timer\n` +
       `                     # (scripts/setup-nightly.sh; Persistent=true, linger enabled)\n` +
@@ -2240,6 +2242,60 @@ function doctor(target) {
   } else {
     const v = checkOpencodeVersion(opencode.out);
     add(v.level, v.label, v.detail);
+  }
+
+  // Optional Antigravity CLI (`agy`) coexistence readiness.
+  const agy = whichBin("agy", ["--version"]);
+  if (!agy.ok) {
+    add("ok", "agy", "not on PATH (optional — OpenCode-only host)");
+  } else {
+    const agyVer = String(agy.out || "").split(/\r?\n/).find((l) => l.trim()) || "installed";
+    add("ok", "agy", agyVer.trim());
+
+    const agyPluginHooks = path.join(target, ".agents", "plugins", "agent-harness", "hooks.json");
+    const agySkillsJson = path.join(target, ".agents", "skills.json");
+    const missingDeploy = [];
+    if (!fs.existsSync(agyPluginHooks)) missingDeploy.push(".agents/plugins/agent-harness/hooks.json");
+    if (!fs.existsSync(agySkillsJson)) missingDeploy.push(".agents/skills.json");
+    add(
+      missingDeploy.length === 0 ? "ok" : "warn",
+      "agy plugin",
+      missingDeploy.length === 0
+        ? ".agents/plugins/agent-harness/hooks.json + .agents/skills.json deployed"
+        : `missing ${missingDeploy.join(", ")} — run: agent-harness update`
+    );
+
+    const settingsFile = agySettings.defaultSettingsPath();
+    if (!fs.existsSync(settingsFile)) {
+      add("warn", "agy settings", `${settingsFile} missing — run: agent-harness install-global`);
+    } else {
+      let parsed = null;
+      let parseErr = null;
+      try {
+        parsed = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+      } catch (e) {
+        parseErr = e && e.message ? e.message : "invalid JSON";
+      }
+      if (parseErr) {
+        add("warn", "agy settings", `${settingsFile} unreadable (${parseErr}) — run: agent-harness install-global`);
+      } else {
+        const audit = agySettings.auditAgySettings(parsed);
+        if (audit.ok) {
+          add(
+            "ok",
+            "agy settings",
+            `model=${audit.model}; managed denies present${
+              audit.missingAllow.length ? ` (${audit.missingAllow.length} optional allow missing)` : ""
+            }`
+          );
+        } else {
+          const issues = [];
+          if (!audit.model) issues.push("no default model");
+          if (audit.missingDeny.length) issues.push(`${audit.missingDeny.length} managed deny rule(s) missing`);
+          add("warn", "agy settings", `${issues.join("; ")} — run: agent-harness install-global`);
+        }
+      }
+    }
   }
 
   // deploy != activate: a live opencode started before the last harness write
@@ -3310,11 +3366,13 @@ function parseArgs(argv) {
     "--opencode",
     "--dir",
     "--time",
+    "--agy-model",
+    "--agy-settings",
   ]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valueFlags.has(a)) flags[a] = argv[++i];
-    else if (a === "--dry-run" || a === "--yes" || a === "-y" || a === "--force" || a === "--feedback") flags[a] = true;
+    else if (a === "--dry-run" || a === "--yes" || a === "-y" || a === "--force" || a === "--feedback" || a === "--no-agy") flags[a] = true;
     else if (a === "--remove") flags[a] = true;
     else if (a === "--no-commit" || a === "--no-push" || a === "--allow-branch" || a === "--accept-harness" || a === "--commit" || a === "--push" || a === "--allow-dirty-templates")
       flags[a] = true;
@@ -3341,6 +3399,40 @@ function parseArgs(argv) {
 function opencodeGlobalPluginsDir() {
   const xdg = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   return path.join(xdg, "opencode", "plugins");
+}
+
+function syncAgyGlobalSettings(opts = {}) {
+  const dryRun = !!opts.dryRun;
+  const file = opts.settingsPath ? path.resolve(opts.settingsPath) : agySettings.defaultSettingsPath();
+  const existed = fs.existsSync(file);
+  let existing = {};
+  if (existed) {
+    try {
+      const raw = fs.readFileSync(file, "utf8");
+      existing = raw.trim() ? JSON.parse(raw) : {};
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e);
+      console.error(`  [error]   agy settings ${file} is not valid JSON: ${msg}`);
+      return { ok: false, file, error: msg };
+    }
+  }
+  const res = agySettings.mergeAgySettings(existing, { model: opts.model });
+  console.log(`\ninstall-global (agy) → ${file}${dryRun ? "  (dry-run)" : ""}`);
+  if (!res.changed) {
+    console.log(`  [current] settings.json (model: ${res.model})`);
+    return { ok: true, file, ...res };
+  }
+  const summary = `+${res.addedAllow.length} allow, +${res.addedDeny.length} deny, model: ${res.model}`;
+  if (dryRun) {
+    console.log(`  [would ${existed ? "update" : "create"}] ${file} (${summary})`);
+    return { ok: true, file, ...res };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const backup = `${file}.bak`;
+  if (existed) fs.copyFileSync(file, backup);
+  fs.writeFileSync(file, JSON.stringify(res.merged, null, 2) + "\n", "utf8");
+  console.log(`  [${existed ? "updated" : "created"}] ${file} (${summary}${existed ? `; backup: ${backup}` : ""})`);
+  return { ok: true, file, ...res };
 }
 
 function installGlobal(flags) {
@@ -3418,6 +3510,28 @@ function installGlobal(flags) {
   if (!dryRun && counts.linked + counts.updated > 0) {
     console.log("  Restart opencode to load the plugin(s).");
   }
+
+  // Sync Antigravity CLI global settings when `agy` is installed (or an
+  // explicit `--agy-settings` target is passed). When `--dir` is used alone to
+  // isolate OpenCode plugin tests without `--agy-settings` or
+  // `HARNESS_AGY_SETTINGS`, leave the host's `~/.gemini/antigravity-cli/` untouched.
+  const explicitAgyTarget = flags["--agy-settings"] || process.env.HARNESS_AGY_SETTINGS || "";
+  if (flags["--no-agy"]) {
+    console.log("\n  [skip]    agy global settings (--no-agy)");
+  } else if (explicitAgyTarget || !flags["--dir"]) {
+    const agyInstalled = explicitAgyTarget ? true : whichBin("agy", ["--version"]).ok;
+    if (!agyInstalled) {
+      console.log("\n  [skip]    agy not on PATH");
+    } else {
+      const r = syncAgyGlobalSettings({
+        dryRun,
+        settingsPath: explicitAgyTarget || undefined,
+        model: flags["--agy-model"],
+      });
+      if (!r.ok) process.exitCode = 1;
+    }
+  }
+
   if (counts.skipped > 0) process.exitCode = 1;
 }
 
@@ -3506,6 +3620,10 @@ function dogfood(target, flags) {
   const ocDir = path.join(root, ".opencode");
   for (const name of subs) link(path.join(ocDir, name), path.join("..", "templates", ".opencode", name));
   link(path.join(root, "scripts"), path.join("templates", "scripts"));
+  const agySkillsLink = path.join(root, ".agents", "skills.json");
+  const agyPluginLink = path.join(root, ".agents", "plugins", "agent-harness");
+  link(agySkillsLink, path.join("..", "templates", ".agents", "skills.json"));
+  link(agyPluginLink, path.join("..", "..", "templates", ".agents", "plugins", "agent-harness"));
 
   const marker = path.join(root, ".harness-dogfood");
   const ocJson = path.join(root, "opencode.json");
@@ -3514,6 +3632,8 @@ function dogfood(target, flags) {
       if (!dryRun) fs.rmSync(marker, { force: true });
       console.log("  [removed] .harness-dogfood");
     }
+    const agyPluginsDir = path.join(root, ".agents", "plugins");
+    if (!dryRun && lstat(agyPluginsDir) && fs.readdirSync(agyPluginsDir).length === 0) fs.rmdirSync(agyPluginsDir);
     if (!dryRun && lstat(ocDir) && fs.readdirSync(ocDir).length === 0) fs.rmdirSync(ocDir);
     console.log("\ndogfood removed. Restart opencode to drop the guard/tools.");
     return;
@@ -3687,6 +3807,7 @@ module.exports = {
   explainSection,
   explainList,
   installGlobal,
+  syncAgyGlobalSettings,
   dogfood,
   opencodeGlobalPluginsDir,
   GLOBAL_PLUGINS_SRC,

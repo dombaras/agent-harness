@@ -248,6 +248,22 @@ failed phase that did not land. The decision core
 (`scripts/qa/run-loop.js`) is pure and unit-tested; `--dry-run` prints the phase
 plan.
 
+## Dual-CLI coexistence (`opencode` + Antigravity `agy`)
+
+Since `v0.7.0`, harness-managed repositories support **OpenCode CLI** and **Antigravity CLI (`agy` + Gemini AI Pro)** side by side, sharing the same worktrees, `.serve/sessions/` leases, `serve.js` ownership, checkpoints, and board:
+
+- **Global setup (`agent-harness install-global`)**: when `agy` is on `PATH`, `install-global` non-destructively merges managed harness allow rules, credential/system denies (mirroring `opencode.json`), and a default `"model": "gemini-pro-orchestrator-neon"` (only when unset) into `~/.gemini/antigravity-cli/settings.json` with a `.bak` backup. Use `--agy-model <id|alias>` to override, `--no-agy` to opt out, and `agent-harness doctor` to audit readiness.
+- **Native plugin & skill bridge**: `init`/`update` deploys `.agents/skills.json` (surfacing `.opencode/skills/*` alongside `.agents/skills/*` without altering `test:dispatch` parity) and `.agents/plugins/agent-harness/` (`plugin.json`, `hooks.json`, `hooks/agy-guard.js`, and plugin-scoped `rules/AGENTS.md` — 0 bytes billed to OpenCode).
+- **Per-worktree launch & model aliases**: launch an isolated worktree directly into `agy` with `node scripts/backlog.js worktree <id> --open --agent agy [--model <id|alias>]` (or `HARNESS_AGENT=agy` / `HARNESS_AGY_MODEL`):
+  - `default` / `orchestrator` → `gemini-pro-orchestrator-neon`
+  - `fast` / `coder` → `gemini-4-hydrogen-high`
+  - `neon` → `gemini-4-neon-high`
+  - `architect` / `pro` → `gemini-pro-orchestrator`
+  - `carbon` → `gemini-4-carbon-high`
+  - `xhigh` → `gemini-4-neon-xhigh`
+  - `flash` → `gemini-3.8-flash-high`
+  - Any raw model ID (e.g. `claude-opus-5-5-high`) is passed verbatim.
+
 ## Model routing & enforcement
 
 - Concrete models are set in `.opencode/agents/<name>.md` (`model:
