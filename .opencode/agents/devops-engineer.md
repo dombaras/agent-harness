@@ -1,7 +1,7 @@
 ---
 description: "Use when deployment, CI/CD, cron, env/secrets or release tooling changes — returns the pipeline/config change. Skip for app logic. Writes: `.github/workflows/**`, `Dockerfile*`, deploy scripts."
 mode: subagent
-steps: 40
+steps: 60
 model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: edit

@@ -49,7 +49,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-086 | ? | Optimize Antigravity CLI and OpenCode Go model routing policy from telemetry audit: migrate deprecated gemini-pro-orchestrator-neon slug to Orchestrator (Neon), remove Nov 30 EOL gemini-3.8-flash alias, add Claude pool aliases, upgrade content tier + qa-runner to opencode-go/gpt-6-luna, cap runaway general subagent, raise saturated engineer/planner step caps, and refresh models.allowlist.txt. | .agents/handoffs/F-086.md (worktree: ../.worktrees/agent-harness/f-086; branch: f-086) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -170,6 +169,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-083 | ? | v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1): lease-lib explicit PID, agy-settings-merge default model + permissions, native .agents/skills.json + .agents/plugins/agent-harness plugin/hooks/rules, backlog worktree --agent agy --model, install-global/doctor/dogfood integration, and agy-coexistence test suite. | shipped v0.7.0 Antigravity CLI coexistence (Phase 0 + Phase 1) |
 | F-084 | ? | v0.7.1 Antigravity CLI full behavioral parity with OpenCode: global agy freshness auto-updater, persistent statusLine harness version badge, agy-guard parity (branch-switch, capacity, state-doc pre-read, fallback checkpoint on Stop, session-start sync/prune/update probe, shell hygiene + guard-events.jsonl), and agent-harness run --agent agy. | shipped v0.7.1 Antigravity CLI full behavioral parity with OpenCode |
 | F-085 | ? | agy 0.7.2 regression fix — terminal sandbox deny globs, PreToolUse allow contract, freshness notice cleanup | shipped |
+| F-086 | ? | Optimize Antigravity CLI and OpenCode Go model routing policy from telemetry audit: migrate deprecated gemini-pro-orchestrator-neon slug to Orchestrator (Neon), remove Nov 30 EOL gemini-3.8-flash alias, add Claude pool aliases, upgrade content tier + qa-runner to opencode-go/gpt-6-luna, cap runaway general subagent, raise saturated engineer/planner step caps, and refresh models.allowlist.txt. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

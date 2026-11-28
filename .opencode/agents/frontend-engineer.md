@@ -1,7 +1,7 @@
 ---
 description: "Use when editing web React/Next/Tailwind/shadcn code or a web build error — returns the patched app code. Skip for Expo/RN. Writes: `app/**`, `components/**`, `pages/**`."
 mode: subagent
-steps: 50
+steps: 60
 model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: edit

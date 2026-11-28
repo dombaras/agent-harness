@@ -65,24 +65,26 @@ test("lease-lib explicit meta.pid records real birthToken, dead PID reports dead
 // ------------------------------------------------------------------ 2. agy-settings-merge
 
 test("agy-settings-merge sets default model, resolves aliases, preserves user settings, stays idempotent, and passes audit", () => {
-  assert.strictEqual(agySettings.DEFAULT_AGY_MODEL, "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.DEFAULT_AGY_MODEL, "Orchestrator (Neon)");
   // agy 1.5.x rejects globs at sandbox init; managed denies must be plain paths.
   assert.ok(
     agySettings.MANAGED_DENY.every((rule) => !rule.includes("*")),
     "MANAGED_DENY must contain zero globs"
   );
   assert.ok(agySettings.LEGACY_MANAGED_DENY.every((rule) => rule.includes("*")));
-  assert.strictEqual(agySettings.resolveAgyModel(""), "gemini-pro-orchestrator-neon");
-  assert.strictEqual(agySettings.resolveAgyModel("default"), "gemini-pro-orchestrator-neon");
-  assert.strictEqual(agySettings.resolveAgyModel("orchestrator"), "gemini-pro-orchestrator-neon");
+  assert.strictEqual(agySettings.resolveAgyModel(""), "Orchestrator (Neon)");
+  assert.strictEqual(agySettings.resolveAgyModel("default"), "Orchestrator (Neon)");
+  assert.strictEqual(agySettings.resolveAgyModel("orchestrator"), "Orchestrator (Neon)");
   assert.strictEqual(agySettings.resolveAgyModel("fast"), "gemini-4-hydrogen-high");
   assert.strictEqual(agySettings.resolveAgyModel("coder"), "gemini-4-hydrogen-high");
   assert.strictEqual(agySettings.resolveAgyModel("neon"), "gemini-4-neon-high");
-  assert.strictEqual(agySettings.resolveAgyModel("architect"), "gemini-pro-orchestrator");
-  assert.strictEqual(agySettings.resolveAgyModel("pro"), "gemini-pro-orchestrator");
+  assert.strictEqual(agySettings.resolveAgyModel("architect"), "Orchestrator (Carbon)");
+  assert.strictEqual(agySettings.resolveAgyModel("pro"), "Orchestrator (Carbon)");
   assert.strictEqual(agySettings.resolveAgyModel("carbon"), "gemini-4-carbon-high");
   assert.strictEqual(agySettings.resolveAgyModel("xhigh"), "gemini-4-neon-xhigh");
-  assert.strictEqual(agySettings.resolveAgyModel("flash"), "gemini-3.8-flash-high");
+  assert.strictEqual(agySettings.resolveAgyModel("flash"), "gemini-4-hydrogen-medium");
+  assert.strictEqual(agySettings.resolveAgyModel("sonnet"), "claude-sonnet-5-5-high");
+  assert.strictEqual(agySettings.resolveAgyModel("opus"), "claude-opus-5-5-high");
   assert.strictEqual(agySettings.resolveAgyModel("claude-opus-5-5-high"), "claude-opus-5-5-high");
 
   // Empty settings fail audit before merge.
@@ -102,7 +104,7 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   };
   const first = agySettings.mergeAgySettings(existing);
   assert.strictEqual(first.changed, true);
-  assert.strictEqual(first.model, "gemini-pro-orchestrator-neon");
+  assert.strictEqual(first.model, "Orchestrator (Neon)");
   assert.deepStrictEqual(first.merged.trustedWorkspaces, ["/home/dev/project"]);
   assert.deepStrictEqual(first.merged.permissions.ask, ["command(*)"]);
   assert.ok(first.merged.permissions.allow.includes("command(custom-tool)"));
@@ -114,7 +116,7 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   const afterAudit = agySettings.auditAgySettings(first.merged);
   assert.strictEqual(afterAudit.ok, true);
   assert.strictEqual(afterAudit.fullyManaged, true);
-  assert.strictEqual(afterAudit.model, "gemini-pro-orchestrator-neon");
+  assert.strictEqual(afterAudit.model, "Orchestrator (Neon)");
 
   // Second merge is a strict no-op (idempotent).
   const second = agySettings.mergeAgySettings(first.merged);
@@ -129,11 +131,13 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   assert.strictEqual(kept.modelChanged, false);
 
   const overridden = agySettings.mergeAgySettings(custom, { model: "architect" });
-  assert.strictEqual(overridden.model, "gemini-pro-orchestrator");
+  assert.strictEqual(overridden.model, "Orchestrator (Carbon)");
   assert.strictEqual(overridden.modelChanged, true);
 
-  // 0.7.0/0.7.1 wrote glob-shaped managed denies. Re-running install-global
-  // strips exactly those managed strings and leaves user rules untouched.
+  // 0.7.0/0.7.1 wrote glob-shaped managed denies and 0.7.0-0.7.2 wrote the
+  // legacy `gemini-pro-orchestrator-neon` slug. Re-running install-global
+  // strips those managed strings and migrates the retired slug without
+  // touching user rules or custom user models.
   const legacy = {
     model: "gemini-pro-orchestrator-neon",
     permissions: {
@@ -148,9 +152,18 @@ test("agy-settings-merge sets default model, resolves aliases, preserves user se
   const legacyAudit = agySettings.auditAgySettings(legacy);
   assert.strictEqual(legacyAudit.ok, false);
   assert.strictEqual(legacyAudit.legacyDeny.length, agySettings.LEGACY_MANAGED_DENY.length);
+  assert.deepStrictEqual(legacyAudit.legacyModel, {
+    from: "gemini-pro-orchestrator-neon",
+    to: "Orchestrator (Neon)",
+  });
 
   const healed = agySettings.mergeAgySettings(legacy);
   assert.strictEqual(healed.changed, true);
+  assert.strictEqual(healed.model, "Orchestrator (Neon)");
+  assert.deepStrictEqual(healed.migratedModel, {
+    from: "gemini-pro-orchestrator-neon",
+    to: "Orchestrator (Neon)",
+  });
   assert.strictEqual(healed.migratedDeny.length, agySettings.LEGACY_MANAGED_DENY.length);
   assert.ok(healed.merged.permissions.deny.includes("read_file(/srv/user-secrets/*)"));
   assert.ok(healed.merged.permissions.deny.includes("command(custom-block)"));
@@ -483,7 +496,15 @@ test("backlog worktree --open resolves --agent and --model aliases and rejects i
   );
   assert.strictEqual(
     backlog.resolveOpenCommand({ agent: "agy", model: "architect" }, {}),
-    "agy --model gemini-pro-orchestrator"
+    'agy --model "Orchestrator (Carbon)"'
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "agy", model: "default" }, {}),
+    'agy --model "Orchestrator (Neon)"'
+  );
+  assert.strictEqual(
+    backlog.resolveOpenCommand({ agent: "agy", model: "sonnet" }, {}),
+    "agy --model claude-sonnet-5-5-high"
   );
   assert.strictEqual(
     backlog.resolveOpenCommand({ agent: "agy", model: "claude-opus-5-5-high" }, {}),
@@ -635,7 +656,7 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   const installedPlugin = path.join(agyPluginsDir, "agent-harness-freshness");
   assert.ok(fs.existsSync(path.join(installedPlugin, "plugin.json")), "global agy freshness plugin installed");
   const merged = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-  assert.strictEqual(merged.model, "gemini-pro-orchestrator-neon");
+  assert.strictEqual(merged.model, "Orchestrator (Neon)");
   assert.deepStrictEqual(merged.trustedWorkspaces, ["/tmp/demo"]);
   assert.strictEqual(merged.statusLine.stack_with_default, true);
   assert.match(merged.statusLine.command, /statusline\.js/);

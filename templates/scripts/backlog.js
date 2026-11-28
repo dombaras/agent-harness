@@ -1489,7 +1489,8 @@ function resolveOpenCommand(opts = {}, env = process.env) {
     const rawModel = o.model != null && String(o.model).trim() ? String(o.model).trim() : String(e.HARNESS_AGY_MODEL || "").trim();
     if (!rawModel) return "agy";
     const resolved = agySettings ? agySettings.resolveAgyModel(rawModel) : rawModel;
-    return `agy --model ${resolved}`;
+    const formatted = /[\s()'"$&;|<>]/.test(resolved) ? `"${resolved.replace(/"/g, '\\"')}"` : resolved;
+    return `agy --model ${formatted}`;
   }
 
   const rawModel = o.model != null && String(o.model).trim() ? String(o.model).trim() : "";

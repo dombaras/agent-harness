@@ -7,27 +7,40 @@
  * Non-destructive by design:
  *   - Never clobbers `trustedWorkspaces`, `permissions.ask`, or custom user
  *     allow/deny rules.
- *   - Sets `"model": "gemini-pro-orchestrator-neon"` ONLY when `"model"` is
- *     currently unset/empty, unless an explicit `opts.model` override is passed.
+ *   - Sets `"model": "Orchestrator (Neon)"` ONLY when `"model"` is
+ *     currently unset/empty (or matches a retired managed slug in
+ *     `LEGACY_MANAGED_MODELS`), unless an explicit `opts.model` override is passed.
  *   - Unions managed harness CLI allows and credential/system denies mirroring
  *     `templates/opencode.json` so both CLIs enforce the same safety floor.
  */
 const os = require("os");
 const path = require("path");
 
-const DEFAULT_AGY_MODEL = "gemini-pro-orchestrator-neon";
+const DEFAULT_AGY_MODEL = "Orchestrator (Neon)";
 
 const AGY_MODEL_ALIASES = Object.freeze({
-  default: "gemini-pro-orchestrator-neon",
-  orchestrator: "gemini-pro-orchestrator-neon",
+  default: "Orchestrator (Neon)",
+  orchestrator: "Orchestrator (Neon)",
   fast: "gemini-4-hydrogen-high",
   coder: "gemini-4-hydrogen-high",
   neon: "gemini-4-neon-high",
-  architect: "gemini-pro-orchestrator",
-  pro: "gemini-pro-orchestrator",
+  architect: "Orchestrator (Carbon)",
+  pro: "Orchestrator (Carbon)",
   carbon: "gemini-4-carbon-high",
   xhigh: "gemini-4-neon-xhigh",
-  flash: "gemini-3.8-flash-high",
+  flash: "gemini-4-hydrogen-medium",
+  sonnet: "claude-sonnet-5-5-high",
+  opus: "claude-opus-5-5-high",
+});
+
+/* Legacy managed slugs written by 0.7.0-0.7.2 that agy 1.5.14+ treats as
+ * unavailable aliases (silently falling back to single-agent Neon High) or
+ * retired models (gemini-3.8-flash EOL 2026-11-30). Re-running install-global
+ * self-heals only these exact strings while preserving any custom user choice. */
+const LEGACY_MANAGED_MODELS = Object.freeze({
+  "gemini-pro-orchestrator-neon": "Orchestrator (Neon)",
+  "gemini-pro-orchestrator": "Orchestrator (Carbon)",
+  "gemini-3.8-flash-high": "gemini-4-hydrogen-medium",
 });
 
 const MANAGED_ALLOW = Object.freeze([
@@ -129,6 +142,7 @@ function mergeAgySettings(existing, opts = {}) {
     typeof base.model === "string" && base.model.trim() ? base.model.trim() : null;
 
   let modelChanged = false;
+  let migratedModel = null;
   if (opts && typeof opts.model === "string" && opts.model.trim()) {
     const resolved = resolveAgyModel(opts.model);
     if (merged.model !== resolved) {
@@ -138,6 +152,11 @@ function mergeAgySettings(existing, opts = {}) {
   } else if (!previousModel) {
     merged.model = DEFAULT_AGY_MODEL;
     modelChanged = true;
+  } else if (Object.prototype.hasOwnProperty.call(LEGACY_MANAGED_MODELS, previousModel)) {
+    const replacement = LEGACY_MANAGED_MODELS[previousModel];
+    merged.model = replacement;
+    modelChanged = true;
+    migratedModel = { from: previousModel, to: replacement };
   }
 
   let statusLineChanged = false;
@@ -209,6 +228,7 @@ function mergeAgySettings(existing, opts = {}) {
     addedAllow,
     addedDeny,
     migratedDeny,
+    migratedModel,
     modelChanged,
     statusLineChanged,
     model: merged.model,
@@ -231,16 +251,21 @@ function auditAgySettings(existing) {
   const missingAllow = MANAGED_ALLOW.filter((r) => !allowSet.has(r));
   const missingDeny = MANAGED_DENY.filter((r) => !denySet.has(r));
   const model = typeof doc.model === "string" && doc.model.trim() ? doc.model.trim() : null;
+  const legacyModel =
+    model && Object.prototype.hasOwnProperty.call(LEGACY_MANAGED_MODELS, model)
+      ? { from: model, to: LEGACY_MANAGED_MODELS[model] }
+      : null;
   const statusLine =
     doc.statusLine && typeof doc.statusLine === "object" && typeof doc.statusLine.command === "string"
       ? doc.statusLine.command.trim() || null
       : null;
-  const ok = missingDeny.length === 0 && legacyDeny.length === 0 && Boolean(model);
+  const ok = missingDeny.length === 0 && legacyDeny.length === 0 && Boolean(model) && !legacyModel;
 
   return {
     ok,
     fullyManaged: ok && missingAllow.length === 0,
     model,
+    legacyModel,
     statusLine,
     missingDeny,
     missingAllow,
@@ -251,6 +276,7 @@ function auditAgySettings(existing) {
 module.exports = {
   DEFAULT_AGY_MODEL,
   AGY_MODEL_ALIASES,
+  LEGACY_MANAGED_MODELS,
   MANAGED_ALLOW,
   MANAGED_DENY,
   LEGACY_MANAGED_DENY,

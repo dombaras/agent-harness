@@ -21,6 +21,8 @@ target_lc="$(printf '%s' "$TARGET" | tr '[:upper:]' '[:lower:]')"
 case "$target_lc" in
   go|go-flash|go-deepseek) target_model="opencode-go/deepseek-v4.1-flash" ;;
   go-pro)                  target_model="opencode-go/deepseek-v4-pro" ;;
+  go-luna|luna)            target_model="opencode-go/gpt-6-luna" ;;
+  go-kimi)                 target_model="opencode-go/kimi-k3.1-pro" ;;
   deepseek|flash|deepseek-flash|direct) target_model="deepseek/deepseek-flash" ;;
   deepseek-pro|deepseek-v4-pro|pro) target_model="deepseek/deepseek-v4-pro" ;;
   nvidia|kimi|kimi-k3)     target_model="nvidia/moonshotai/kimi-k3" ;;
@@ -38,6 +40,8 @@ esac
 reasoning_models="
 opencode-go/deepseek-v4.1-flash
 opencode-go/deepseek-v4-pro
+opencode-go/gpt-6-luna
+opencode-go/kimi-k3.1-pro
 deepseek/deepseek-flash
 deepseek/deepseek-v4-pro
 nvidia/moonshotai/kimi-k3

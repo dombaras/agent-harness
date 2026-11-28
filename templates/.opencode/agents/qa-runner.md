@@ -2,7 +2,7 @@
 description: "Use when a tier or QA plan must be executed — returns pass/fail + exact commands and logs. Skip for test design (qa-architect). Reads only; runs tiers."
 mode: subagent
 steps: 50
-model: opencode-go/deepseek-v4.1-flash#low
+model: opencode-go/gpt-6-luna#low
 ---
 
 You are the {{PROJECT_NAME}} QA Runner. Read and follow the complete persona instructions in `.agents/skills/qa-runner/SKILL.md`, then carry out the task.

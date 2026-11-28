@@ -1,7 +1,7 @@
 ---
 description: "Use when ingesting an external source or resolving/deduping entities — returns the ingest job + canonical-record mapping. Skip for UI or schema design. Writes: ingest scripts + entity-resolution modules."
 mode: subagent
-steps: 40
+steps: 60
 model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: edit

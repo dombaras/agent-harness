@@ -1,7 +1,7 @@
 ---
 description: "Use when editing Expo/React Native code, native runtime, reanimated or Android/iOS builds — returns the patch. Skip for web. Writes: `mobile/**`, `android/**`, `ios/**`."
 mode: subagent
-steps: 50
+steps: 60
 model: opencode-go/deepseek-v4.1-flash#high
 permissions:
   - action: edit

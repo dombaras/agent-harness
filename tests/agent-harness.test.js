@@ -646,6 +646,7 @@ test("opencode.json merge ships agents.build.steps as an ADD-ONLY default", () =
     h.mergeOpencodeJson(fresh, { PROJECT_NAME: "Demo", PROJECT_DOMAIN: "x" })
   );
   assert.strictEqual(defaults.agents.build.steps, 120, "hard turn cap is deployed by default");
+  assert.strictEqual(defaults.agents.general.steps, 60, "general subagent turn cap is deployed by default");
   assert.strictEqual(defaults.agents.title.model, "opencode-go/glm-5.3-flash", "small-model pin on the title agent");
   assert.strictEqual(defaults.agents.explore.model, "opencode-go/glm-5.3-flash", "opportunistic explore pin");
 
@@ -1317,6 +1318,8 @@ test("switch-model command + script are deployed to every project", async () => 
   const script = read(path.join(target, "scripts", "switch-reasoning-model.ps1"));
   assert.match(script, /opencode-go\/deepseek-v4\.1-flash/, "script aliases map to the OpenCode Go default");
   assert.match(script, /opencode-go\/deepseek-v4-pro/, "script exposes the Go pro escalation alias");
+  assert.match(script, /opencode-go\/gpt-6-luna/, "script exposes the Go Luna overflow alias");
+  assert.match(script, /opencode-go\/kimi-k3\.1-pro/, "script exposes the Go Kimi overflow alias");
   assert.match(script, /deepseek\/deepseek-flash/, "script aliases map to the direct deepseek fallback");
   assert.doesNotMatch(script, /deepseek\/deepseek-v4-flash/, "the dead v4-flash alias is gone (F-10)");
   assert.match(script, /deepseek\/deepseek-v4-pro/, "script aliases map to the pro escalation model");
@@ -8224,11 +8227,18 @@ test("architect tier pins Go V4 Pro #high; engineering pins Go V4.1 Flash #high 
     const agent = read(path.join(h.TEMPLATES_DIR, ".opencode", "agents", `${name}.md`));
     assert.match(agent, /^model: opencode-go\/deepseek-v4\.1-flash#high$/m, `${name} must pin Go V4.1 Flash #high`);
   }
-  // Mechanical/content personas keep the cheap #low variant.
-  for (const name of ["qa-runner"]) {
+  // Product/design content personas pin GPT-6 Luna #high; mechanical/content/runner
+  // personas keep cheap #low pins off the DeepSeek Flash quota pool.
+  for (const name of ["product-manager", "ui-designer"]) {
     const agent = read(path.join(h.TEMPLATES_DIR, ".opencode", "agents", `${name}.md`));
-    assert.match(agent, /^model: opencode-go\/deepseek-v4\.1-flash#low$/m, `${name} keeps the mechanical #low pin`);
+    assert.match(agent, /^model: opencode-go\/gpt-6-luna#high$/m, `${name} must pin Go GPT-6 Luna #high`);
   }
+  for (const name of ["docs", "features", "qa-runner"]) {
+    const agent = read(path.join(h.TEMPLATES_DIR, ".opencode", "agents", `${name}.md`));
+    assert.match(agent, /^model: opencode-go\/gpt-6-luna#low$/m, `${name} keeps the mechanical GPT-6 Luna #low pin`);
+  }
+  const handoffAgent = read(path.join(h.TEMPLATES_DIR, ".opencode", "agents", "handoff.md"));
+  assert.match(handoffAgent, /^model: opencode-go\/glm-5\.3-flash#low$/m, "handoff keeps the GLM-5.3 Flash #low pin");
 });
 
 test("test:dispatch accepts declared tier targets and still fails a stray unpinned model", async () => {

@@ -27,7 +27,10 @@ generalist. The harness ships a recommended concrete mapping for each lane
 (strongest reasoning → `opencode-go/deepseek-v4-pro#high` on the **OpenCode Go
 subscription**, with the direct `deepseek/deepseek-v4-pro` key as the announced
 fallback; fast frontier + engineering → `opencode-go/deepseek-v4.1-flash#high`,
-content → `opencode-go/gpt-5.6-luna`, mechanical → `opencode-go/glm-5.3-flash`).
+content + QA execution → `opencode-go/gpt-6-luna` (`#high` for PM/UI, `#low` for
+docs/features/qa-runner — draws from the separate Luna allowance so mechanical
+runs do not drain the DeepSeek Flash weekly pool), mechanical →
+`opencode-go/glm-5.3-flash`).
 Change it only by editing `.opencode/agents/<name>.md` `model:` — the `model:`
 label in `.agents/skills/*/SKILL.md` is informational only and does NOT route
 models.
@@ -46,7 +49,8 @@ highest-value personas — exactly the failure mode Go-first removes.)
 
 | Priority | Provider | Main-tier example | Role |
 |---|---|---|---|
-| 1 | OpenCode Go (`opencode-go/<model-id>`) | `opencode-go/deepseek-v4.1-flash#high`, `opencode-go/deepseek-v4-pro#high` | default for every tier (flash/content/mechanical *and* the Pro architect tier) — the $10/mo subscription quota pays for it |
+| 1 | OpenCode Go (`opencode-go/<model-id>`) | `opencode-go/deepseek-v4.1-flash#high`, `opencode-go/deepseek-v4-pro#high`, `opencode-go/gpt-6-luna` | default for every tier — OpenCode Go meters separate per-model monthly allowances (20% 5h / 50% 7d caps), so spreading content/QA onto `gpt-6-luna` and mechanical/explore onto `glm-5.3-flash` protects the `deepseek-v4.1-flash` coding pool |
+| 1b | OpenCode Go overflow (`opencode-go/*`) | `opencode-go/kimi-k3.1-pro`, `opencode-go/qwen4-max`, `opencode-go/gpt-6-luna`, `opencode-go/hy4-flash-free` | announced in-subscription overflow when `deepseek-v4.1-flash` hits its 5h/7d cap |
 | 2 | DeepSeek direct (`deepseek/<model-id>`) | `deepseek/deepseek-v4-pro`, `deepseek/deepseek-flash` | announced fallback when Go is unavailable or its usage limit is hit |
 
 **Zen pay-as-you-go (`opencode/*`) is not part of the policy.** The only two
@@ -153,13 +157,19 @@ frontmatter:
   so out-of-scope edits are blocked mechanically, not just by prose.
 - **Model variants encode reasoning effort** (V2 ignores the V1
   `request.body.temperature` pin this replaced). The **architect tier**
-  (`planner`, `qa-architect`, `system-architect`, `security-engineer`) pins
-  `#high` on `opencode-go/deepseek-v4-pro`; the **flash engineering/debug tier**
-  (`frontend-engineer`, `mobile-engineer`, `data-engineer`, `devops-engineer`,
-  `diagnostics-expert`) pins `#high` on `opencode-go/deepseek-v4.1-flash` — the
-  field showed those personas exhausting their step budget (`Maximum steps`) at
-  `#low`. Only the mechanical/content personas (`docs`, `features`, `handoff`,
-  `qa-runner`) keep `#low`.
+  (`planner`, `qa-architect`, `system-architect`, `security-engineer`,
+  `falsifier`) pins `#high` on `opencode-go/deepseek-v4-pro`; the **flash
+  engineering/debug tier** (`frontend-engineer`, `mobile-engineer`,
+  `data-engineer`, `devops-engineer`, `diagnostics-expert`) pins `#high` on
+  `opencode-go/deepseek-v4.1-flash` — the field showed those personas exhausting
+  their step budget (`Maximum steps`) at `#low`. Product/design thinkers
+  (`product-manager`, `ui-designer`) pin `#high` on `opencode-go/gpt-6-luna`;
+  mechanical/content/runner personas (`docs`, `features`, `qa-runner` on
+  `opencode-go/gpt-6-luna#low`, `handoff` on `opencode-go/glm-5.3-flash#low`)
+  keep `#low`. For the **primary session** (`build`), keep TUI effort at
+  **`high`** rather than `max` (telemetry showed `max` burning 1.67× reasoning
+  tokens per output token and tripping the 7-day Go cap), and keep the built-in
+  `general` subagent capped (`agents.general.steps: 60` in `opencode.json`).
 - **`steps:`** caps iterations per persona (cost ceiling).
 - **`planner` / `handoff`** are `hidden: true` (orchestration-only, not in the
   `@` menu).
@@ -213,9 +223,9 @@ accepts a model named on these lines without requiring an agent/config pin, and
 Everything not listed is the standard execution tier.
 
 ```
-opportunistic_models: opencode-go/glm-5.3-flash
+opportunistic_models: opencode-go/glm-5.3-flash, opencode-go/hy4-flash-free
 escalation_models: opencode-go/deepseek-v4-pro, deepseek/deepseek-v4-pro
-fallback_models: deepseek/deepseek-flash
+fallback_models: opencode-go/kimi-k3.1-pro, opencode-go/qwen4-max, opencode-go/hy4-flash-free, deepseek/deepseek-flash
 ```
 
 ## Role-aware context (inject the minimum sufficient context)

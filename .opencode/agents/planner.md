@@ -1,7 +1,7 @@
 ---
 description: "Use when work needs decomposition or ordered/parallel batches — returns `plan.md` with value-first steps + owned files. Skip for a single-file T0/T1 fix. Writes: `.agents/features/*/plan.md`."
 mode: subagent
-steps: 25
+steps: 35
 hidden: true
 model: opencode-go/deepseek-v4-pro#high
 permissions:

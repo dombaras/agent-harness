@@ -2,7 +2,7 @@
 description: "Use when designing tokens, theming or shared UI components — returns tokens + component specs. Skip for app screens or native code. Writes: `components/ui/**`, `app/globals.css`."
 mode: subagent
 steps: 40
-model: opencode-go/gpt-5.6-luna
+model: opencode-go/gpt-6-luna#high
 permissions:
   - action: edit
     resource: "*"

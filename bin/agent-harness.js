@@ -2313,7 +2313,11 @@ function doctor(target) {
         } else {
           const issues = [];
           if (!audit.model) issues.push("no default model");
+          if (audit.legacyModel)
+            issues.push(`deprecated model "${audit.legacyModel.from}" -> "${audit.legacyModel.to}"`);
           if (audit.missingDeny.length) issues.push(`${audit.missingDeny.length} managed deny rule(s) missing`);
+          if (audit.legacyDeny && audit.legacyDeny.length)
+            issues.push(`${audit.legacyDeny.length} legacy glob deny rule(s)`);
           add("warn", "agy settings", `${issues.join("; ")} — run: agent-harness install-global`);
         }
       }
@@ -3197,7 +3201,11 @@ function resolveRunInvocation(flags = {}, env = process.env) {
     const rawModel = flags["--model"] || env.HARNESS_AGY_MODEL || "";
     const resolvedModel = rawModel ? agySettings.resolveAgyModel(rawModel) : null;
     const argsFor = (prompt) => ["-p", prompt, ...(resolvedModel ? ["--model", resolvedModel] : [])];
-    const label = `${bin || "agy"} -p${resolvedModel ? ` --model ${resolvedModel}` : ""} <prompt>`;
+    const formattedModel =
+      resolvedModel && /[\s()'"$&;|<>]/.test(resolvedModel)
+        ? `"${resolvedModel.replace(/"/g, '\\"')}"`
+        : resolvedModel;
+    const label = `${bin || "agy"} -p${formattedModel ? ` --model ${formattedModel}` : ""} <prompt>`;
     return { agent, bin, model: resolvedModel, argsFor, label };
   }
   const { resolveOpencode } = require(path.join(TEMPLATES_DIR, "scripts", "qa", "provider-stats.js"));
@@ -3551,8 +3559,8 @@ function syncAgyGlobalSettings(opts = {}) {
     return { ok: true, file, ...res };
   }
   const summary = `+${res.addedAllow.length} allow, +${res.addedDeny.length} deny, model: ${res.model}${
-    res.statusLineChanged ? ", statusLine: harness badge" : ""
-  }`;
+    res.migratedModel ? ` (migrated from ${res.migratedModel.from})` : ""
+  }${res.statusLineChanged ? ", statusLine: harness badge" : ""}`;
   if (dryRun) {
     console.log(`  [would ${existed ? "update" : "create"}] ${file} (${summary})`);
     return { ok: true, file, ...res };

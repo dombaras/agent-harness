@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3 — 2026-11-28
+
+- Model routing policy optimized across Antigravity CLI (`agy`) and OpenCode Go from telemetry audit: migrated the retired `gemini-pro-orchestrator-neon` default slug to `"Orchestrator (Neon)"` (eliminating the startup fallback to single-agent Neon High), replaced the Nov 30 EOL `gemini-3.8-flash-high` `flash` alias with `gemini-4-hydrogen-medium`, added `sonnet`/`opus` Claude-pool overflow aliases, added automatic legacy-model migration + `doctor` audit in `agy-settings-merge.js`, and shell-quoted spaced model labels in `backlog worktree --open --agent agy`; upgraded OpenCode Go content personas (`product-manager`, `ui-designer`, `docs`, `features`) and `qa-runner` onto `opencode-go/gpt-6-luna` (offloading mechanical QA runs from the DeepSeek Flash quota pool), added an add-only `agents.general.steps: 60` cap in `opencode.json`, raised saturated engineering/planner step caps (`planner` 35, `system-architect` 50, engineers 60), refreshed `models.allowlist.txt` to live `opencode-go/*` IDs, and added `go-luna`/`go-kimi` overflow aliases to `/switch-model`. (F-086)
+
 ## 0.7.2 — 2026-11-28
 
 - Antigravity CLI (`agy`) 0.7.0/0.7.1 regressions fixed: managed deny rules are plain recursive directories (no `/*` globs, which `agy` rejects at sandbox init) and `install-global` migrates the legacy managed glob entries out of an existing settings file without touching user rules; `PreToolUse` now returns the required `{"decision":"allow"}` instead of `{}` so normal `read_file`/`run_command` calls are no longer denied with an empty reason, while real blocks still carry a clear reason; and the global `agy` freshness plugin clears `.serve/harness-freshness-notice.json` once an update succeeds or the tree evaluates as current. (F-085)

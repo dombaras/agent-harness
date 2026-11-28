@@ -3,7 +3,7 @@ description: "Use when a found item must be captured or a feature doc tree scaff
 mode: subagent
 steps: 15
 hidden: true
-model: opencode-go/gpt-5.6-luna#low
+model: opencode-go/gpt-6-luna#low
 permissions:
   - action: shell
     resource: "*"

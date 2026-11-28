@@ -14,6 +14,9 @@
     "build": {
       "steps": 120
     },
+    "general": {
+      "steps": 60
+    },
     "explore": {
       "model": "opencode-go/glm-5.3-flash",
       "steps": 40

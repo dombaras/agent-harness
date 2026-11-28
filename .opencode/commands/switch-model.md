@@ -7,12 +7,14 @@ Change the reasoning-tier model to `$ARGUMENTS`.
 Valid values:
 - `go` / `go-flash` (default) -> `opencode-go/deepseek-v4.1-flash` (OpenCode Go subscription, V4.1 Flash)
 - `go-pro` -> `opencode-go/deepseek-v4-pro` (OpenCode Go subscription, escalation)
+- `go-luna` / `luna` -> `opencode-go/gpt-6-luna` (OpenCode Go subscription, separate Luna allowance)
+- `go-kimi` -> `opencode-go/kimi-k3.1-pro` (OpenCode Go subscription, overflow coding pool)
 - `deepseek` / `flash` / `direct` -> `deepseek/deepseek-flash` (direct API key, V4.1 Flash — fallback when Go is unavailable)
 - `deepseek-pro` / `pro` -> `deepseek/deepseek-v4-pro` (direct API key, escalation)
 - `nvidia` / `kimi` / `kimi-k3` -> `nvidia/moonshotai/kimi-k3` (NVIDIA NIM)
 - `nemotron` / `nemotron-ultra` -> `nvidia/nemotron-3-ultra-550b-a55b:free` (NVIDIA NIM, free)
 - `openrouter` / `or` / `minimax-m3` / `m3` -> `openrouter/minimax/minimax-m3` (OpenRouter)
-- any other explicit model id (e.g. `opencode-go/gpt-5.6-luna`)
+- any other explicit model id (e.g. `opencode-go/gpt-6-luna`)
 
 Run the platform-appropriate script from the project root:
 

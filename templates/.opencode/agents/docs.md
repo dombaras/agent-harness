@@ -2,7 +2,7 @@
 description: "Use when README/CHANGELOG/docs/ADRs change — returns the edited docs; cheap and parallel-safe. Skip for code comments. Writes: `README.md`, `CHANGELOG.md`, `docs/**`, `CONTRIBUTING.md`."
 mode: subagent
 steps: 20
-model: opencode-go/gpt-5.6-luna#low
+model: opencode-go/gpt-6-luna#low
 permissions:
   - action: edit
     resource: "*"

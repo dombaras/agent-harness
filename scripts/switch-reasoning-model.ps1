@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)][string]$Target
 )
 
@@ -11,6 +11,9 @@ $aliases = @{
   "go-flash"          = "opencode-go/deepseek-v4.1-flash"
   "go-deepseek"       = "opencode-go/deepseek-v4.1-flash"
   "go-pro"            = "opencode-go/deepseek-v4-pro"
+  "go-luna"           = "opencode-go/gpt-6-luna"
+  "luna"              = "opencode-go/gpt-6-luna"
+  "go-kimi"           = "opencode-go/kimi-k3.1-pro"
   "deepseek"          = "deepseek/deepseek-flash"
   "flash"             = "deepseek/deepseek-flash"
   "deepseek-flash"    = "deepseek/deepseek-flash"

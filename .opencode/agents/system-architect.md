@@ -1,7 +1,7 @@
 ---
 description: "Use when the Prisma schema, tenancy, privacy tiers or sync protocol change — returns schema + migration + `scope.md`. Skip for UI-only work. Writes: `prisma/**`, `.agents/features/*/scope.md`."
 mode: subagent
-steps: 40
+steps: 50
 model: opencode-go/deepseek-v4-pro#high
 permissions:
   - action: edit
