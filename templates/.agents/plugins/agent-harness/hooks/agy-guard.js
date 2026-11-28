@@ -4,10 +4,11 @@
  * agy-guard — Antigravity CLI (`agy`) lifecycle hook for `agent-harness`.
  *
  * Bridges Antigravity's native hook events (`SessionStart`, `PreToolUse`,
- * `Stop`) onto the target repository's own harness primitives (`lease-lib.js`
- * and `context-guard-core.js`), so both `opencode` and `agy` share one session
- * lease table, one main-checkout guard, and one safety floor without
- * duplicating rules.
+ * `Stop`) onto the target repository's own harness primitives (`lease-lib.js`,
+ * `context-guard-core.js`, `capacity-lib.js`, `checkpoint-fallback.js`), so
+ * both `opencode` and `agy` enforce the same leases, branch-switch guard,
+ * main-checkout guard, WSL2 capacity envelope, oversized state-doc guard,
+ * shell hygiene blocks, guard-events telemetry, and fallback checkpoints.
  */
 const fs = require("fs");
 const os = require("os");
@@ -38,6 +39,7 @@ const PROTECTED_WRITE_PATTERNS = [
 ];
 
 const DEFAULT_BRANCHES = new Set(["main", "master"]);
+const GUARD_LOG_REL = path.join(".agents", "guard-events.jsonl");
 
 function expandHome(p, homeDir) {
   const s = String(p || "").trim();
@@ -114,7 +116,11 @@ function loadHarnessModule(repoRoot, relParts, fallbackParts) {
   }
   for (const p of candidates) {
     if (fs.existsSync(p)) {
-      return require(p);
+      try {
+        return require(p);
+      } catch {
+        /* try next candidate */
+      }
     }
   }
   return null;
@@ -193,6 +199,45 @@ function isOnMainCheckout(repoRoot, guard, fsMod, runSync) {
   return !branch || DEFAULT_BRANCHES.has(branch);
 }
 
+function logGuardEvent(ctx, event) {
+  if (!ctx.guard || typeof ctx.guard.formatGuardEvent !== "function") return;
+  try {
+    const file = path.join(ctx.repoRoot, GUARD_LOG_REL);
+    const f = ctx.fsMod || fs;
+    f.mkdirSync(path.dirname(file), { recursive: true });
+    f.appendFileSync(
+      file,
+      ctx.guard.formatGuardEvent({ ...event, root: ctx.repoRoot, runtime: "agy" }),
+      "utf8"
+    );
+  } catch {
+    /* telemetry is best-effort */
+  }
+}
+
+function launchDetached(ctx, relScript, args) {
+  const f = ctx.fsMod || fs;
+  const scriptPath = path.join(ctx.repoRoot, relScript);
+  if (!f.existsSync(scriptPath)) return false;
+  try {
+    const launcher =
+      ctx.spawnDetached ||
+      ((cmd, argv, opts) => {
+        const child = spawn(cmd, argv, {
+          ...opts,
+          detached: true,
+          stdio: "ignore",
+        });
+        if (child && typeof child.on === "function") child.on("error", () => {});
+        if (child && typeof child.unref === "function") child.unref();
+      });
+    launcher(process.execPath, [scriptPath, ...args], { cwd: ctx.repoRoot });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function runNodeScript(repoRoot, relScript, args, runSync, timeout) {
   const scriptPath = path.join(repoRoot, relScript);
   if (!fs.existsSync(scriptPath)) return "";
@@ -206,6 +251,41 @@ function runNodeScript(repoRoot, relScript, args, runSync, timeout) {
     return r && r.status === 0 ? String(r.stdout || "").trim() : "";
   } catch {
     return "";
+  }
+}
+
+function inferActiveFeature(ctx) {
+  const { repoRoot, guard, fsMod, runSync } = ctx;
+  const branch = currentBranch(repoRoot, runSync);
+  if (guard && typeof guard.featureFromBranch === "function") {
+    const fromBranch = guard.featureFromBranch(branch);
+    if (fromBranch) return fromBranch;
+  }
+  try {
+    const f = fsMod || fs;
+    const backlogPath = path.join(repoRoot, "BACKLOG.md");
+    if (!f.existsSync(backlogPath)) return null;
+    const text = f.readFileSync(backlogPath, "utf8");
+    const section = (text.split(/^##\s*In progress\s*$/m)[1] || "").split(/^##\s/m)[0];
+    const ids = [...section.matchAll(/^\|\s*([Ff]-\d+)\s*\|/gm)].map((m) => m[1].toUpperCase());
+    return ids.length === 1 ? ids[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeHeartbeat(ctx, activity) {
+  if (!ctx.fallback || typeof ctx.fallback.writeHeartbeat !== "function") return;
+  try {
+    ctx.fallback.writeHeartbeat({
+      root: ctx.repoRoot,
+      sessionID: ctx.sid,
+      feature: inferActiveFeature(ctx),
+      pid: ctx.agyPid,
+      activity,
+    });
+  } catch {
+    /* best-effort */
   }
 }
 
@@ -241,15 +321,29 @@ function handleSessionStart(payload, ctx) {
   const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, runSync } = ctx;
   if (leaseLib) {
     try {
+      leaseLib.pruneLeases(repoRoot);
+    } catch {
+      /* best-effort */
+    }
+    try {
       leaseLib.writeLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
     } catch {
       /* best-effort */
     }
   }
 
+  // Mirror OpenCode's session-start housekeeping: detached board sync and
+  // update-probe refresh so BACKLOG.md and `.serve/harness-update.json` stay fresh.
+  launchDetached(ctx, "scripts/backlog.js", ["sync"]);
+  launchDetached(ctx, "scripts/harness-update.js", ["refresh", "--root", repoRoot, "--force"]);
+  writeHeartbeat(ctx, "session start");
+
   const sections = [];
   const orientOut = runNodeScript(repoRoot, "scripts/orient.js", ["--brief"], runSync, 8000);
-  if (orientOut) sections.push(orientOut);
+  if (orientOut) {
+    sections.push(orientOut);
+    logGuardEvent(ctx, { kind: "orient", sessionID: sid, bytes: orientOut.length });
+  }
 
   if (checkoutKind(repoRoot, fsMod) === "linked" && guard) {
     const branch = currentBranch(repoRoot, runSync);
@@ -279,7 +373,7 @@ function handleSessionStart(payload, ctx) {
 }
 
 function handlePreToolUse(payload, ctx) {
-  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, runSync, homeDir } = ctx;
+  const { repoRoot, sid, agyPid, leaseLib, guard, capacity, fsMod, runSync, homeDir, env } = ctx;
   if (leaseLib) {
     try {
       leaseLib.touchLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
@@ -291,13 +385,44 @@ function handlePreToolUse(payload, ctx) {
   const toolCall = payload && payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : {};
   const toolName = String(toolCall.name || "").toLowerCase();
   const args = toolCall.args && typeof toolCall.args === "object" ? toolCall.args : {};
+  writeHeartbeat(ctx, `tool:${toolName || "unknown"}`);
 
   if (toolName === "run_command") {
     const cmd = String(args.CommandLine || args.command || "");
+
+    // 1. Branch-switch guard when another live session shares this checkout.
+    if (guard && leaseLib && typeof guard.branchSwitch === "function") {
+      let sw = null;
+      try {
+        sw = guard.branchSwitch(cmd);
+      } catch {
+        sw = null;
+      }
+      if (sw) {
+        let others = [];
+        try {
+          others = leaseLib.liveLeases(repoRoot).filter((r) => r.sessionID !== sid);
+        } catch {
+          others = [];
+        }
+        if (others.length > 0) {
+          const ids = others.map((r) => r.sessionID);
+          logGuardEvent(ctx, { kind: "branch-switch", sessionID: sid, ref: sw.ref, others: ids });
+          return { decision: "deny", reason: guard.branchSwitchText(sw.ref, ids) };
+        }
+      }
+    }
+
+    // 2. `pkill -f` self-kill guard.
     if (guard) {
       const selfPat = guard.shellSelfKill(cmd);
-      if (selfPat) return { decision: "deny", reason: guard.SELFKILL_TEXT(selfPat) };
+      if (selfPat) {
+        logGuardEvent(ctx, { kind: "self-kill", sessionID: sid, pattern: selfPat });
+        return { decision: "deny", reason: guard.SELFKILL_TEXT(selfPat) };
+      }
     }
+
+    // 3. `sudo` and credential-path shell access.
     if (isSudoCommand(cmd)) {
       return {
         decision: "deny",
@@ -310,12 +435,65 @@ function handlePreToolUse(payload, ctx) {
         reason: "HARNESS GUARD — shell access to credential paths is blocked by policy.",
       };
     }
+
+    // 4. Main-checkout code mutation guard.
     if (guard && isOnMainCheckout(repoRoot, guard, fsMod, runSync) && guard.isCodeMutationCommand(cmd)) {
+      const feature = inferActiveFeature(ctx);
+      logGuardEvent(ctx, {
+        kind: "main-edit",
+        sessionID: sid,
+        tool: "run_command",
+        commandHash: typeof guard.shortHash === "function" ? guard.shortHash(cmd) : null,
+      });
       return {
         decision: "deny",
-        reason: guard.mainEditText("bash", cmd),
+        reason: guard.mainEditText("bash", cmd, feature),
       };
     }
+
+    // 5. Machine capacity guard (WSL2 heavy-tier / RAM envelope).
+    if (capacity && env.AGENT_CAPACITY_DISABLE !== "1") {
+      try {
+        const label = capacity.classifyHeavy(cmd);
+        if (label) {
+          const sample = capacity.sample(repoRoot);
+          const longLived = capacity.isLongLivedHeavy(cmd);
+          const ev = capacity.evaluate(sample, {
+            pendingHeavy: longLived ? 1 : 0,
+            pendingLive: longLived ? 1 : 0,
+          });
+          if (!ev.ok && !/--force\b/.test(cmd)) {
+            logGuardEvent(ctx, {
+              kind: "capacity",
+              sessionID: sid,
+              label,
+              reasons: ev.reasons,
+              blocked: true,
+            });
+            return { decision: "deny", reason: capacity.heavyBlockText(label, ev, sample) };
+          }
+        }
+      } catch {
+        /* capacity sampling is best-effort */
+      }
+    }
+
+    // 6. Shell hygiene blocks (bare `cat`/`ls` and hand-rolled `sleep`/poll loops).
+    if (guard && typeof guard.toolBlockEnabled === "function" && guard.toolBlockEnabled(env)) {
+      const repeat = typeof guard.repeatInspectBlock === "function" ? guard.repeatInspectBlock(cmd) : null;
+      if (repeat) {
+        const msg = guard.inspectBlockText(repeat);
+        logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: repeat });
+        return { decision: "deny", reason: msg };
+      }
+      const poll = typeof guard.pollCommand === "function" ? guard.pollCommand(cmd) : null;
+      if (poll) {
+        const msg = guard.pollBlockText(poll);
+        logGuardEvent(ctx, { kind: "poll", sessionID: sid, mode: poll, blocked: true });
+        return { decision: "deny", reason: msg };
+      }
+    }
+
     return {};
   }
 
@@ -345,9 +523,11 @@ function handlePreToolUse(payload, ctx) {
           guard.isCodePath(rel) &&
           !guard.isAllowedWriteTarget(rel)
         ) {
+          const feature = inferActiveFeature(ctx);
+          logGuardEvent(ctx, { kind: "main-edit", sessionID: sid, tool: toolName, target: rel });
           return {
             decision: "deny",
-            reason: guard.mainEditText("edit", rel),
+            reason: guard.mainEditText("edit", rel, feature),
           };
         }
       }
@@ -363,6 +543,35 @@ function handlePreToolUse(payload, ctx) {
         reason: `HARNESS GUARD — reading credential path \`${rawTarget}\` is blocked by policy.`,
       };
     }
+    // Oversized `.agents/**` state-doc pre-read guard (F-059).
+    if (rawTarget && guard && typeof guard.stateDocPath === "function") {
+      try {
+        const f = fsMod || fs;
+        const rel = guard.stateDocPath(rawTarget, repoRoot);
+        if (rel) {
+          const abs = path.resolve(repoRoot, rel);
+          const bytes = f.statSync(abs).size;
+          const rangeArgs = {
+            offset: args.StartLine != null ? args.StartLine : args.offset,
+            limit: args.EndLine != null ? args.EndLine : args.limit,
+          };
+          const decision = guard.stateDocReadDecision({
+            filePath: rel,
+            root: repoRoot,
+            args: rangeArgs,
+            bytes,
+            env,
+          });
+          if (decision && decision.block) {
+            const msg = guard.stateDocReadText(decision, f.readFileSync(abs, "utf8"));
+            logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: "read_file", stateDoc: true });
+            return { decision: "deny", reason: msg };
+          }
+        }
+      } catch {
+        /* missing/unreadable file is read_file's own error */
+      }
+    }
     return {};
   }
 
@@ -370,34 +579,65 @@ function handlePreToolUse(payload, ctx) {
 }
 
 function handleStop(payload, ctx) {
-  const { repoRoot, sid, fsMod, spawnDetached, warn } = ctx;
+  const { repoRoot, sid, fsMod, fallback, featureResolver, warn } = ctx;
   if (payload && (payload.fullyIdle === false || payload.continuationActive === true)) {
     return {};
   }
-  const serveScript = path.join(repoRoot, "scripts", "serve.js");
-  if ((fsMod || fs).existsSync(serveScript)) {
-    try {
-      const launcher =
-        spawnDetached ||
-        ((cmd, argv, opts) => {
-          const child = spawn(cmd, argv, {
-            ...opts,
-            detached: true,
-            stdio: "ignore",
-          });
-          if (child && typeof child.unref === "function") child.unref();
-        });
-      launcher(process.execPath, [serveScript, "reap", "--quiet"], { cwd: repoRoot });
-    } catch {
-      /* best-effort */
-    }
-  }
+
+  // 1. Reap orphaned serves (never kills live-owned serves).
+  launchDetached(ctx, "scripts/serve.js", ["reap", "--quiet"]);
   const liveOwned = ownedRunningServes(repoRoot, sid, fsMod);
   if (liveOwned.length) {
     const notice = `agy-guard: session ${sid} still owns running serve(s): ${liveOwned.join(", ")} — stop them with \`node scripts/serve.js stop-all\` when finished.`;
     if (typeof warn === "function") warn(notice);
     else process.stderr.write(notice + "\n");
   }
+
+  // 2. Deterministic fallback checkpoint (F-067): never leave a stopped feature
+  // without a resumable checkpoint, and clear the heartbeat on observed stop.
+  if (fallback && typeof fallback.writeFallbackCheckpoint === "function") {
+    const feature = inferActiveFeature(ctx);
+    if (feature) {
+      let handoffPath;
+      try {
+        if (featureResolver && typeof featureResolver.resolveFeature === "function") {
+          const resolved = featureResolver.resolveFeature(repoRoot, feature);
+          if (resolved && resolved.file) handoffPath = resolved.file;
+        }
+      } catch {
+        /* fall back to default handoff path */
+      }
+      try {
+        const stopReason = String(payload?.terminationReason || "stop").toLowerCase();
+        const result = fallback.writeFallbackCheckpoint({
+          root: repoRoot,
+          feature,
+          handoffPath,
+          sessionID: sid,
+          stopReason,
+          filesChanged:
+            typeof fallback.gitFilesChanged === "function" ? fallback.gitFilesChanged(repoRoot) : [],
+        });
+        logGuardEvent(ctx, {
+          kind: "auto-checkpoint",
+          sessionID: sid,
+          feature,
+          stopReason,
+          written: result.written,
+          count: result.count,
+          reason: result.reason,
+        });
+      } catch {
+        /* best-effort */
+      }
+    }
+    try {
+      if (typeof fallback.clearHeartbeat === "function") fallback.clearHeartbeat(repoRoot, sid);
+    } catch {
+      /* best-effort */
+    }
+  }
+
   return {};
 }
 
@@ -405,6 +645,7 @@ function handleEvent(payload, deps = {}) {
   const data = payload && typeof payload === "object" ? payload : {};
   const fsMod = deps.fs || fs;
   const runSync = deps.spawnSync || spawnSync;
+  const env = deps.env || process.env;
   const startDir =
     data.cwd ||
     (Array.isArray(data.workspacePaths) && data.workspacePaths[0]) ||
@@ -422,6 +663,30 @@ function handleEvent(payload, deps = {}) {
           ["scripts", "qa", "context-guard-core.js"],
           ["..", "..", "..", "..", "scripts", "qa", "context-guard-core.js"]
         );
+  const capacity =
+    deps.capacity !== undefined
+      ? deps.capacity
+      : loadHarnessModule(
+          repoRoot,
+          ["scripts", "qa", "capacity-lib.js"],
+          ["..", "..", "..", "..", "scripts", "qa", "capacity-lib.js"]
+        );
+  const fallback =
+    deps.fallback !== undefined
+      ? deps.fallback
+      : loadHarnessModule(
+          repoRoot,
+          ["scripts", "qa", "checkpoint-fallback.js"],
+          ["..", "..", "..", "..", "scripts", "qa", "checkpoint-fallback.js"]
+        );
+  const featureResolver =
+    deps.featureResolver !== undefined
+      ? deps.featureResolver
+      : loadHarnessModule(
+          repoRoot,
+          ["scripts", "qa", "feature-resolver.js"],
+          ["..", "..", "..", "..", "scripts", "qa", "feature-resolver.js"]
+        );
   const sid = sanitizeSessionId(data.conversationId);
   const agyPid = typeof deps.findAgyPid === "function" ? deps.findAgyPid() : findAgyPid(process.ppid, fsMod);
   const ctx = {
@@ -430,11 +695,15 @@ function handleEvent(payload, deps = {}) {
     agyPid,
     leaseLib,
     guard,
+    capacity,
+    fallback,
+    featureResolver,
     fsMod,
     runSync,
     spawnDetached: deps.spawnDetached,
     homeDir: deps.homeDir || os.homedir(),
     warn: deps.warn,
+    env,
   };
 
   const eventName = String(data.hookEventName || "");

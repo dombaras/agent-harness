@@ -44,6 +44,7 @@ const agySettings = require(path.join(TEMPLATES_DIR, "scripts", "qa", "agy-setti
  * deploy them into a project). `install-global` links these into the user's
  * opencode global plugin dir. */
 const GLOBAL_PLUGINS_SRC = path.resolve(__dirname, "..", "contrib", "global-plugins");
+const AGY_GLOBAL_SRC = path.resolve(__dirname, "..", "contrib", "agy-global");
 const CONFIG_FILE = ".harness.json";
 const BACKUP_DIR = ".harness-backup";
 
@@ -1837,9 +1838,10 @@ function printUsage() {
       `\n` +
       `  agent-harness list\n` +
       `  agent-harness doctor [--target <dir>]   # readiness of the ship/deploy cycle\n` +
-      `  agent-harness install-global [--dry-run] [--force] [--dir <dir>] [--no-agy] [--agy-model <id|alias>] [--agy-settings <path>]\n` +
-      `                     # link contrib/global-plugins/* into ~/.config/opencode/plugins/\n` +
-      `                     # and merge safe defaults/permissions into ~/.gemini/antigravity-cli/settings.json\n` +
+      `  agent-harness install-global [--dry-run] [--force] [--dir <dir>] [--no-agy] [--agy-model <id|alias>] [--agy-settings <path>] [--agy-plugins-dir <dir>] [--no-agy-statusline]\n` +
+      `                     # link contrib/global-plugins/* into ~/.config/opencode/plugins/,\n` +
+      `                     # link contrib/agy-global/agent-harness-freshness into ~/.gemini/config/plugins/,\n` +
+      `                     # and merge defaults, permissions & statusLine badge into ~/.gemini/antigravity-cli/settings.json\n` +
       `                     # when \`agy\` is on PATH (--no-agy opts out; --agy-model sets/overrides default model)\n` +
       `  agent-harness install-nightly [--target <dir>] [--time HH:MM] [--force] [--dry-run]\n` +
       `                     # install the off-hours E2E cycle as a systemd --user timer\n` +
@@ -1848,8 +1850,8 @@ function printUsage() {
       `                     # let the harness SOURCE checkout run its own guard/tools:\n` +
       `                     # symlinks templates/ into the repo root; restart opencode\n` +
       `  agent-harness explain <gate>            # what a gate enforces + how to satisfy/waive it\n` +
-      `  agent-harness run [--target <dir>] [--feature <id>] [--prompt <text>]\n` +
-      `                     [--max-phases <n>] [--max-context-resets <n>] [--opencode <path>] [--dry-run] [--feedback]\n` +
+      `  agent-harness run [--target <dir>] [--feature <id>] [--prompt <text>] [--agent opencode|agy] [--model <id|alias>]\n` +
+      `                     [--max-phases <n>] [--max-context-resets <n>] [--opencode <path>] [--agy <path>] [--dry-run] [--feedback]\n` +
       `  agent-harness --version | -v\n` +
       `  agent-harness --help | -h\n`
   );
@@ -2265,6 +2267,26 @@ function doctor(target) {
         : `missing ${missingDeploy.join(", ")} — run: agent-harness update`
     );
 
+    const bundledAgyFreshness = path.join(AGY_GLOBAL_SRC, "agent-harness-freshness");
+    const installedAgyFreshness = path.join(agyGlobalPluginsDir(), "agent-harness-freshness");
+    let agyFreshTarget = null;
+    try {
+      agyFreshTarget = fs.realpathSync(installedAgyFreshness);
+    } catch {
+      agyFreshTarget = null;
+    }
+    const agyFreshCurrent =
+      agyFreshTarget !== null && path.resolve(agyFreshTarget) === path.resolve(bundledAgyFreshness);
+    add(
+      agyFreshCurrent ? "ok" : "warn",
+      "agy global freshness",
+      agyFreshCurrent
+        ? `agent-harness-freshness -> ${bundledAgyFreshness}`
+        : agyFreshTarget
+          ? `stale link -> ${agyFreshTarget} — run: agent-harness install-global --force`
+          : "not installed — run: agent-harness install-global"
+    );
+
     const settingsFile = agySettings.defaultSettingsPath();
     if (!fs.existsSync(settingsFile)) {
       add("warn", "agy settings", `${settingsFile} missing — run: agent-harness install-global`);
@@ -2284,7 +2306,7 @@ function doctor(target) {
           add(
             "ok",
             "agy settings",
-            `model=${audit.model}; managed denies present${
+            `model=${audit.model}; managed denies present; badge=${audit.statusLine ? "on" : "off"}${
               audit.missingAllow.length ? ` (${audit.missingAllow.length} optional allow missing)` : ""
             }`
           );
@@ -3100,7 +3122,7 @@ function maybePrewarm(target) {
  * The item is the spec; the runner seeds its diagnosis scaffold, verifies the
  * same signal, and stops at the high-risk human-approval boundary. */
 function runFeedbackLoop(target, flags, opts) {
-  const { loop, opencode, maxPhases, dryRun } = opts;
+  const { loop, runner, maxPhases, dryRun } = opts;
   const script = path.join(target, "scripts", "feedback.js");
   if (!fs.existsSync(script)) {
     console.error(`run --feedback: ${script} not found — deploy the feedback CLI first.`);
@@ -3152,16 +3174,38 @@ function runFeedbackLoop(target, flags, opts) {
     const phase = phasesRun + 1;
     console.log(`\n── feedback phase ${phase}/${maxPhases}: ${decision.reason} ──`);
     if (dryRun) {
-      console.log(`  [dry-run] would run: ${opencode || "opencode"} run <prompt>`);
+      console.log(`  [dry-run] would run: ${runner.label}`);
       console.log(`  [dry-run] prompt: ${decision.prompt}`);
     } else {
-      const r = spawnSync(opencode, ["run", decision.prompt], { cwd: target, stdio: "inherit" });
+      const r = spawnSync(runner.bin, runner.argsFor(decision.prompt), { cwd: target, stdio: "inherit" });
       lastExit = r.status == null ? 1 : r.status;
     }
     const shown = asJson(["show", itemId]);
     if (shown && shown.item) item = shown.item;
     phasesRun = phase;
   }
+}
+
+function resolveRunInvocation(flags = {}, env = process.env) {
+  const agent = String(flags["--agent"] || env.HARNESS_AGENT || "opencode").trim().toLowerCase();
+  if (agent !== "opencode" && agent !== "agy") {
+    throw new Error(`run: invalid --agent "${agent}" (expected "opencode" or "agy").`);
+  }
+  if (agent === "agy") {
+    const explicitBin = flags["--agy"] || env.HARNESS_AGY_BIN || "";
+    const bin = explicitBin || (whichBin("agy", ["--version"]).ok ? "agy" : null);
+    const rawModel = flags["--model"] || env.HARNESS_AGY_MODEL || "";
+    const resolvedModel = rawModel ? agySettings.resolveAgyModel(rawModel) : null;
+    const argsFor = (prompt) => ["-p", prompt, ...(resolvedModel ? ["--model", resolvedModel] : [])];
+    const label = `${bin || "agy"} -p${resolvedModel ? ` --model ${resolvedModel}` : ""} <prompt>`;
+    return { agent, bin, model: resolvedModel, argsFor, label };
+  }
+  const { resolveOpencode } = require(path.join(TEMPLATES_DIR, "scripts", "qa", "provider-stats.js"));
+  const bin = flags["--opencode"] || resolveOpencode();
+  const rawModel = flags["--model"] ? String(flags["--model"]).trim() : "";
+  const argsFor = (prompt) => ["run", ...(rawModel ? ["-m", rawModel] : []), prompt];
+  const label = `${bin || "opencode"} run${rawModel ? ` -m ${rawModel}` : ""} <prompt>`;
+  return { agent, bin, model: rawModel || null, argsFor, label };
 }
 
 function runCommand(target, flags) {
@@ -3171,7 +3215,6 @@ function runCommand(target, flags) {
   // failure so a broken provider/network is never relaunched.
   const fallback = require(path.join(TEMPLATES_DIR, "scripts", "qa", "checkpoint-fallback.js"));
   const featureResolver = require(path.join(TEMPLATES_DIR, "scripts", "qa", "feature-resolver.js"));
-  const { resolveOpencode } = require(path.join(TEMPLATES_DIR, "scripts", "qa", "provider-stats.js"));
   const backlogPath = path.join(target, "BACKLOG.md");
   const handoffDir = path.join(target, ".agents", "handoffs");
   const maxPhases = parseInt(flags["--max-phases"], 10) || 4;
@@ -3179,9 +3222,20 @@ function runCommand(target, flags) {
   const maxContextResets =
     Number.isFinite(resetsRaw) && resetsRaw >= 0 ? resetsRaw : loop.DEFAULT_MAX_CONTEXT_RESETS;
   const dryRun = !!flags["--dry-run"];
-  const opencode = flags["--opencode"] || resolveOpencode();
-  if (!dryRun && !opencode) {
-    console.error("run: opencode CLI not found — install it, or pass --opencode <path>.");
+  let runner;
+  try {
+    runner = resolveRunInvocation(flags);
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (!dryRun && !runner.bin) {
+    console.error(
+      runner.agent === "agy"
+        ? "run: agy CLI not found — install it, or pass --agy <path>."
+        : "run: opencode CLI not found — install it, or pass --opencode <path>."
+    );
     process.exitCode = 1;
     return;
   }
@@ -3232,11 +3286,11 @@ function runCommand(target, flags) {
   };
 
   if (flags["--feedback"]) {
-    runFeedbackLoop(target, flags, { loop, opencode, maxPhases, dryRun });
+    runFeedbackLoop(target, flags, { loop, runner, maxPhases, dryRun });
     return;
   }
 
-  console.log(`agent-harness run — target ${target} (max ${maxPhases} phase(s), max ${maxContextResets} context reset(s))`);
+  console.log(`agent-harness run — target ${target} (agent ${runner.agent}, max ${maxPhases} phase(s), max ${maxContextResets} context reset(s))`);
   let feature = flags["--feature"] || null;
   let prompt = flags["--prompt"] || null;
   let phasesRun = 0;
@@ -3280,10 +3334,10 @@ function runCommand(target, flags) {
     phaseStartedAt = Date.now();
     priorCheckpointCount = loop.checkpointCount(readHandoff(phaseFeature));
     if (dryRun) {
-      console.log(`  [dry-run] would run: ${opencode || "opencode"} run <prompt>`);
+      console.log(`  [dry-run] would run: ${runner.label}`);
       console.log(`  [dry-run] prompt: ${message}`);
     } else {
-      const r = spawnSync(opencode, ["run", message], {
+      const r = spawnSync(runner.bin, runner.argsFor(message), {
         cwd: target,
         stdio: ["inherit", "inherit", "pipe"],
         maxBuffer: 4 * 1024 * 1024,
@@ -3364,15 +3418,28 @@ function parseArgs(argv) {
     "--max-phases",
     "--max-context-resets",
     "--opencode",
+    "--agy",
+    "--agent",
+    "--model",
     "--dir",
     "--time",
     "--agy-model",
     "--agy-settings",
+    "--agy-plugins-dir",
   ]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (valueFlags.has(a)) flags[a] = argv[++i];
-    else if (a === "--dry-run" || a === "--yes" || a === "-y" || a === "--force" || a === "--feedback" || a === "--no-agy") flags[a] = true;
+    else if (
+      a === "--dry-run" ||
+      a === "--yes" ||
+      a === "-y" ||
+      a === "--force" ||
+      a === "--feedback" ||
+      a === "--no-agy" ||
+      a === "--no-agy-statusline"
+    )
+      flags[a] = true;
     else if (a === "--remove") flags[a] = true;
     else if (a === "--no-commit" || a === "--no-push" || a === "--allow-branch" || a === "--accept-harness" || a === "--commit" || a === "--push" || a === "--allow-dirty-templates")
       flags[a] = true;
@@ -3401,6 +3468,62 @@ function opencodeGlobalPluginsDir() {
   return path.join(xdg, "opencode", "plugins");
 }
 
+function agyGlobalPluginsDir() {
+  if (process.env.HARNESS_AGY_PLUGINS_DIR) return path.resolve(process.env.HARNESS_AGY_PLUGINS_DIR);
+  return path.join(os.homedir(), ".gemini", "config", "plugins");
+}
+
+function defaultAgyStatusLineCommand() {
+  const script = path.join(AGY_GLOBAL_SRC, "statusline.js");
+  return /\s/.test(script) ? `node "${script}"` : `node ${script}`;
+}
+
+function installAgyGlobalPlugin(opts = {}) {
+  const dryRun = !!opts.dryRun;
+  const force = !!opts.force;
+  const src = path.join(AGY_GLOBAL_SRC, "agent-harness-freshness");
+  const destDir = path.resolve(opts.pluginsDir || agyGlobalPluginsDir());
+  const dest = path.join(destDir, "agent-harness-freshness");
+  if (!fs.existsSync(src)) {
+    console.error(`  [error]   missing bundled agy global plugin at ${src}`);
+    return { ok: false, dest };
+  }
+  let st = null;
+  try {
+    st = fs.lstatSync(dest);
+  } catch {
+    /* not present */
+  }
+  console.log(`\ninstall-global (agy plugin) → ${destDir}${dryRun ? "  (dry-run)" : ""}`);
+  if (st && st.isSymbolicLink()) {
+    const resolved = path.resolve(path.dirname(dest), fs.readlinkSync(dest));
+    if (resolved === path.resolve(src)) {
+      console.log("  [current] agent-harness-freshness");
+      return { ok: true, status: "current", dest };
+    }
+  } else if (st && !force) {
+    console.log("  [skip]    agent-harness-freshness exists (not a managed link) — pass --force to replace");
+    return { ok: false, status: "skipped", dest };
+  }
+  const existed = !!st;
+  if (dryRun) {
+    console.log(`  [would ${existed ? "update" : "link"}] ${dest} -> ${src}`);
+    return { ok: true, status: existed ? "would-update" : "would-link", dest };
+  }
+  fs.mkdirSync(destDir, { recursive: true });
+  if (st) fs.rmSync(dest, { recursive: true, force: true });
+  let linked = false;
+  try {
+    fs.symlinkSync(src, dest, "dir");
+    linked = true;
+  } catch {
+    linked = false;
+  }
+  if (!linked) fs.cpSync(src, dest, { recursive: true });
+  console.log(`  [${linked ? "link" : "copy"}]    agent-harness-freshness${linked ? "" : " (symlink unavailable — copied)"}`);
+  return { ok: true, status: existed ? "updated" : "linked", dest };
+}
+
 function syncAgyGlobalSettings(opts = {}) {
   const dryRun = !!opts.dryRun;
   const file = opts.settingsPath ? path.resolve(opts.settingsPath) : agySettings.defaultSettingsPath();
@@ -3416,13 +3539,20 @@ function syncAgyGlobalSettings(opts = {}) {
       return { ok: false, file, error: msg };
     }
   }
-  const res = agySettings.mergeAgySettings(existing, { model: opts.model });
+  const res = agySettings.mergeAgySettings(existing, {
+    model: opts.model,
+    statusLineCommand: opts.noStatusLine ? null : defaultAgyStatusLineCommand(),
+    noStatusLine: !!opts.noStatusLine,
+    forceStatusLine: !!opts.forceStatusLine,
+  });
   console.log(`\ninstall-global (agy) → ${file}${dryRun ? "  (dry-run)" : ""}`);
   if (!res.changed) {
     console.log(`  [current] settings.json (model: ${res.model})`);
     return { ok: true, file, ...res };
   }
-  const summary = `+${res.addedAllow.length} allow, +${res.addedDeny.length} deny, model: ${res.model}`;
+  const summary = `+${res.addedAllow.length} allow, +${res.addedDeny.length} deny, model: ${res.model}${
+    res.statusLineChanged ? ", statusLine: harness badge" : ""
+  }`;
   if (dryRun) {
     console.log(`  [would ${existed ? "update" : "create"}] ${file} (${summary})`);
     return { ok: true, file, ...res };
@@ -3511,24 +3641,38 @@ function installGlobal(flags) {
     console.log("  Restart opencode to load the plugin(s).");
   }
 
-  // Sync Antigravity CLI global settings when `agy` is installed (or an
-  // explicit `--agy-settings` target is passed). When `--dir` is used alone to
-  // isolate OpenCode plugin tests without `--agy-settings` or
-  // `HARNESS_AGY_SETTINGS`, leave the host's `~/.gemini/antigravity-cli/` untouched.
-  const explicitAgyTarget = flags["--agy-settings"] || process.env.HARNESS_AGY_SETTINGS || "";
+  // Sync Antigravity CLI global freshness plugin + settings when `agy` is
+  // installed (or explicit `--agy-settings`/`--agy-plugins-dir` targets are
+  // passed). When `--dir` is used alone to isolate OpenCode plugin tests, leave
+  // the host's `~/.gemini/` untouched.
+  const explicitAgySettings = flags["--agy-settings"] || process.env.HARNESS_AGY_SETTINGS || "";
+  const explicitAgyPlugins = flags["--agy-plugins-dir"] || process.env.HARNESS_AGY_PLUGINS_DIR || "";
   if (flags["--no-agy"]) {
-    console.log("\n  [skip]    agy global settings (--no-agy)");
-  } else if (explicitAgyTarget || !flags["--dir"]) {
-    const agyInstalled = explicitAgyTarget ? true : whichBin("agy", ["--version"]).ok;
+    console.log("\n  [skip]    agy global setup (--no-agy)");
+  } else if (explicitAgySettings || explicitAgyPlugins || !flags["--dir"]) {
+    const agyInstalled =
+      explicitAgySettings || explicitAgyPlugins ? true : whichBin("agy", ["--version"]).ok;
     if (!agyInstalled) {
       console.log("\n  [skip]    agy not on PATH");
     } else {
-      const r = syncAgyGlobalSettings({
-        dryRun,
-        settingsPath: explicitAgyTarget || undefined,
-        model: flags["--agy-model"],
-      });
-      if (!r.ok) process.exitCode = 1;
+      if (explicitAgyPlugins || !flags["--dir"]) {
+        const pr = installAgyGlobalPlugin({
+          dryRun,
+          force,
+          pluginsDir: explicitAgyPlugins || undefined,
+        });
+        if (!pr.ok) process.exitCode = 1;
+      }
+      if (explicitAgySettings || !flags["--dir"]) {
+        const sr = syncAgyGlobalSettings({
+          dryRun,
+          settingsPath: explicitAgySettings || undefined,
+          model: flags["--agy-model"],
+          noStatusLine: !!flags["--no-agy-statusline"],
+          forceStatusLine: force,
+        });
+        if (!sr.ok) process.exitCode = 1;
+      }
     }
   }
 
@@ -3807,12 +3951,17 @@ module.exports = {
   explainSection,
   explainList,
   installGlobal,
+  installAgyGlobalPlugin,
   syncAgyGlobalSettings,
+  agyGlobalPluginsDir,
+  defaultAgyStatusLineCommand,
+  AGY_GLOBAL_SRC,
   dogfood,
   opencodeGlobalPluginsDir,
   GLOBAL_PLUGINS_SRC,
   HARNESS_SCRIPTS,
   filterHarnessScripts,
+  resolveRunInvocation,
   runCommand,
   TEMPLATES_DIR,
   CONFIG_FILE,

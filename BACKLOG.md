@@ -49,6 +49,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-084 | ? | v0.7.1 Antigravity CLI full behavioral parity with OpenCode: global agy freshness auto-updater, persistent statusLine harness version badge, agy-guard parity (branch-switch, capacity, state-doc pre-read, fallback checkpoint on Stop, session-start sync/prune/update probe, shell hygiene + guard-events.jsonl), and agent-harness run --agent agy. | .agents/handoffs/F-084.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 

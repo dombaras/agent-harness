@@ -91,6 +91,16 @@ function cloneObject(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
+function defaultStatusLineConfig(command) {
+  return {
+    type: "command",
+    command: String(command),
+    padding: 0,
+    enabled: true,
+    stack_with_default: true,
+  };
+}
+
 function mergeAgySettings(existing, opts = {}) {
   const base = cloneObject(existing);
   const merged = cloneObject(base);
@@ -107,6 +117,27 @@ function mergeAgySettings(existing, opts = {}) {
   } else if (!previousModel) {
     merged.model = DEFAULT_AGY_MODEL;
     modelChanged = true;
+  }
+
+  let statusLineChanged = false;
+  if (
+    opts &&
+    typeof opts.statusLineCommand === "string" &&
+    opts.statusLineCommand.trim() &&
+    !opts.noStatusLine
+  ) {
+    const desired = defaultStatusLineConfig(opts.statusLineCommand.trim());
+    const hasCustom =
+      base.statusLine &&
+      typeof base.statusLine === "object" &&
+      typeof base.statusLine.command === "string" &&
+      base.statusLine.command.trim().length > 0;
+    if (!hasCustom || opts.forceStatusLine) {
+      if (JSON.stringify(merged.statusLine || null) !== JSON.stringify(desired)) {
+        merged.statusLine = desired;
+        statusLineChanged = true;
+      }
+    }
   }
 
   const perms =
@@ -142,15 +173,22 @@ function mergeAgySettings(existing, opts = {}) {
     deny,
   };
 
-  const changed = modelChanged || addedAllow.length > 0 || addedDeny.length > 0 || !base.permissions;
+  const changed =
+    modelChanged ||
+    statusLineChanged ||
+    addedAllow.length > 0 ||
+    addedDeny.length > 0 ||
+    !base.permissions;
   return {
     merged,
     changed,
     addedAllow,
     addedDeny,
     modelChanged,
+    statusLineChanged,
     model: merged.model,
     previousModel,
+    statusLine: merged.statusLine || null,
   };
 }
 
@@ -166,12 +204,17 @@ function auditAgySettings(existing) {
   const missingAllow = MANAGED_ALLOW.filter((r) => !allowSet.has(r));
   const missingDeny = MANAGED_DENY.filter((r) => !denySet.has(r));
   const model = typeof doc.model === "string" && doc.model.trim() ? doc.model.trim() : null;
+  const statusLine =
+    doc.statusLine && typeof doc.statusLine === "object" && typeof doc.statusLine.command === "string"
+      ? doc.statusLine.command.trim() || null
+      : null;
   const ok = missingDeny.length === 0 && Boolean(model);
 
   return {
     ok,
     fullyManaged: ok && missingAllow.length === 0,
     model,
+    statusLine,
     missingDeny,
     missingAllow,
   };
@@ -183,6 +226,7 @@ module.exports = {
   MANAGED_ALLOW,
   MANAGED_DENY,
   resolveAgyModel,
+  defaultStatusLineConfig,
   mergeAgySettings,
   auditAgySettings,
   defaultSettingsPath,

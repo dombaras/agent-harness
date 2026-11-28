@@ -1,0 +1,356 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync, spawnSync } = require("child_process");
+
+const ROOT = path.resolve(__dirname, "..");
+const leaseLib = require(path.join(ROOT, "templates", "scripts", "qa", "lease-lib.js"));
+const agyGuard = require(
+  path.join(ROOT, "templates", ".agents", "plugins", "agent-harness", "hooks", "agy-guard.js")
+);
+const agyFreshness = require(
+  path.join(ROOT, "contrib", "agy-global", "agent-harness-freshness", "hooks", "freshness.js")
+);
+const agyStatusline = require(path.join(ROOT, "contrib", "agy-global", "statusline.js"));
+
+const createdDirs = [];
+function tmpdir(prefix = "agy-par-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+}
+
+function initGitFixture(dir, branch = "main") {
+  execFileSync("git", ["init", "-q", "-b", branch], { cwd: dir });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: dir });
+}
+
+test.after(() => {
+  for (const dir of createdDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
+});
+
+// ------------------------------------------------------------------ 1. global agy freshness plugin
+
+test("global agy freshness plugin auto-updates stale main, fast-forwards clean worktree, blocks diverged branch, and throttles PreInvocation", () => {
+  const fakeHome = tmpdir("agy-fresh-home-");
+  fs.writeFileSync(
+    path.join(fakeHome, "package.json"),
+    JSON.stringify({ name: "opencode-agent-harness", version: "0.7.1" })
+  );
+  const env = {
+    ...process.env,
+    AGENT_HARNESS_NO_UPDATE_CHECK: "1",
+    XDG_STATE_HOME: path.join(fakeHome, "state"),
+  };
+
+  // 1. Stale main checkout triggers sanctioned update and writes restart-needed + notice.
+  const mainRepo = tmpdir("agy-fresh-main-");
+  initGitFixture(mainRepo, "main");
+  fs.writeFileSync(path.join(mainRepo, ".harness.json"), JSON.stringify({ version: "0.6.5" }) + "\n");
+  execFileSync("git", ["add", ".harness.json"], { cwd: mainRepo });
+  execFileSync("git", ["commit", "-qm", "v0.6.5"], { cwd: mainRepo });
+
+  const updatedTrees = [];
+  const mainRes = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    findAgyPid: () => process.pid,
+    runUpdate: (tree, latest) => {
+      updatedTrees.push({ tree, latest });
+      fs.writeFileSync(path.join(tree, ".harness.json"), JSON.stringify({ version: latest }) + "\n");
+      execFileSync("git", ["add", ".harness.json"], { cwd: tree });
+      execFileSync("git", ["commit", "-qm", `chore(harness): 0.6.5 -> ${latest}`], { cwd: tree });
+      return { status: 0, stdout: "updated", stderr: "" };
+    },
+  });
+  assert.strictEqual(mainRes.action, "updated-main");
+  assert.strictEqual(updatedTrees.length, 1);
+  assert.match(mainRes.output.injectSteps[0].systemMessage.systemMessage, /v0\.6\.5 -> v0\.7\.1/);
+  assert.match(mainRes.output.injectSteps[0].systemMessage.metadata.user_markdown, /v0\.6\.5 → v0\.7\.1/);
+  const verdict = JSON.parse(
+    fs.readFileSync(path.join(mainRepo, ".serve", "harness-freshness.json"), "utf8")
+  );
+  assert.strictEqual(verdict.status, "restart-needed");
+  assert.strictEqual(verdict.active, "0.6.5");
+  assert.strictEqual(verdict.have, "0.7.1");
+
+  // 2. PreInvocation is throttled within the recheck window.
+  const throttled = agyFreshness.evaluateTree(mainRepo, {
+    harnessHome: fakeHome,
+    env,
+    eventName: "PreInvocation",
+    now: Date.now() + 1000,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(throttled.action, "throttled");
+
+  // 3. Clean stale linked worktree fast-forwards automatically when main is current.
+  const wtClean = path.join(tmpdir("agy-fresh-wt-"), "f-1");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "f-1", wtClean, "HEAD~1"], { cwd: mainRepo });
+  const ffRes = agyFreshness.evaluateTree(wtClean, {
+    harnessHome: fakeHome,
+    env,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(ffRes.action, "refreshed-worktree");
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(path.join(wtClean, ".harness.json"), "utf8")).version,
+    "0.7.1"
+  );
+
+  // 4. Diverged linked worktree fails closed with blocked verdict + notice.
+  const wtDiv = path.join(tmpdir("agy-fresh-div-"), "f-2");
+  execFileSync("git", ["worktree", "add", "-q", "-b", "f-2", wtDiv, "HEAD~1"], { cwd: mainRepo });
+  fs.writeFileSync(path.join(wtDiv, "feat.txt"), "work\n");
+  execFileSync("git", ["add", "feat.txt"], { cwd: wtDiv });
+  execFileSync("git", ["commit", "-qm", "feature commit"], { cwd: wtDiv });
+  const divRes = agyFreshness.evaluateTree(wtDiv, {
+    harnessHome: fakeHome,
+    env,
+    findAgyPid: () => process.pid,
+  });
+  assert.strictEqual(divRes.action, "blocked");
+  assert.strictEqual(divRes.reason, "branch has its own commits");
+  assert.match(divRes.output.injectSteps[0].systemMessage.systemMessage, /HARNESS FRESHNESS/);
+});
+
+// ------------------------------------------------------------------ 2. agy statusLine harness version badge
+
+test("agy statusline badge formats version, update arrow, restart, and blocked states and stays silent outside harness repos", () => {
+  const nonHarness = tmpdir("agy-non-harness-");
+  assert.strictEqual(agyStatusline.renderStatusLine({ cwd: nonHarness }, { noColor: true }), "");
+
+  const repo = tmpdir("agy-badge-");
+  fs.writeFileSync(path.join(repo, ".harness.json"), JSON.stringify({ version: "0.7.0" }) + "\n");
+  assert.strictEqual(
+    agyStatusline.renderStatusLine({ workspace: { project_dir: repo } }, { noColor: true }),
+    "harness v0.7.0"
+  );
+
+  // Update available arrow.
+  fs.mkdirSync(path.join(repo, ".serve"), { recursive: true });
+  fs.writeFileSync(
+    path.join(repo, ".serve", "harness-update.json"),
+    JSON.stringify({ deployed: "0.7.0", latest: "0.7.1" })
+  );
+  assert.strictEqual(
+    agyStatusline.renderStatusLine({ cwd: repo }, { noColor: true }),
+    "harness v0.7.0 ↑0.7.1"
+  );
+
+  // Restart-needed with live PID shows active -> deployed + ↻restart.
+  fs.writeFileSync(path.join(repo, ".harness.json"), JSON.stringify({ version: "0.7.1" }) + "\n");
+  fs.writeFileSync(
+    path.join(repo, ".serve", "harness-freshness.json"),
+    JSON.stringify({
+      status: "restart-needed",
+      have: "0.7.1",
+      active: "0.7.0",
+      latest: "0.7.1",
+      pid: process.pid,
+      wrote: Date.now() + 5000,
+    })
+  );
+  assert.strictEqual(
+    agyStatusline.renderStatusLine({ cwd: repo }, { noColor: true }),
+    "harness v0.7.0 → v0.7.1 ↻restart"
+  );
+
+  // Blocked state shows ⚠update failed.
+  fs.writeFileSync(
+    path.join(repo, ".serve", "harness-freshness.json"),
+    JSON.stringify({
+      status: "blocked",
+      have: "0.7.1",
+      reason: "update failed",
+      wrote: Date.now() + 5000,
+    })
+  );
+  assert.strictEqual(
+    agyStatusline.renderStatusLine({ cwd: repo }, { noColor: true }),
+    "harness v0.7.1 ⚠update failed"
+  );
+
+  // Real piped stdin/stdout spawn test of statusline.js.
+  const statusScript = path.join(ROOT, "contrib", "agy-global", "statusline.js");
+  const piped = spawnSync(process.execPath, [statusScript], {
+    input: JSON.stringify({ workspace: { project_dir: repo } }),
+    encoding: "utf8",
+    env: { ...process.env, NO_COLOR: "1" },
+  });
+  assert.strictEqual(piped.status, 0, piped.stderr);
+  assert.strictEqual(piped.stdout.trim(), "harness v0.7.1 ⚠update failed");
+});
+
+// ------------------------------------------------------------------ 3. agy-guard full parity
+
+test("agy-guard enforces branch-switch, capacity, state-doc pre-read, shell hygiene, SessionStart housekeeping, guard-events, and Stop fallback checkpoint", () => {
+  const repo = tmpdir("agy-parity-");
+  initGitFixture(repo, "f-099");
+  fs.mkdirSync(path.join(repo, "scripts", "qa"), { recursive: true });
+  for (const rel of [
+    "scripts/qa/lease-lib.js",
+    "scripts/qa/context-guard-core.js",
+    "scripts/qa/outline-lib.js",
+    "scripts/qa/capacity-lib.js",
+    "scripts/qa/command-classifier.js",
+    "scripts/qa/checkpoint-fallback.js",
+    "scripts/qa/checkpoint-fallback.mjs",
+    "scripts/qa/feature-resolver.js",
+    "scripts/checkpoint.js",
+  ]) {
+    fs.copyFileSync(path.join(ROOT, "templates", rel), path.join(repo, rel));
+  }
+  fs.writeFileSync(path.join(repo, "scripts", "backlog.js"), "// stub\n");
+  fs.writeFileSync(path.join(repo, "scripts", "harness-update.js"), "// stub\n");
+  fs.writeFileSync(path.join(repo, "scripts", "serve.js"), "// stub\n");
+  fs.writeFileSync(path.join(repo, "README.md"), "# base\n");
+  execFileSync("git", ["add", "README.md"], { cwd: repo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: repo });
+
+  // SessionStart prunes dead leases and spawns detached backlog sync + harness-update refresh.
+  const dead = spawnSync(process.execPath, ["-e", "process.exit(0)"]);
+  leaseLib.writeLease(repo, "stale_dead", { pid: dead.pid });
+  const detached = [];
+  agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "par-1", cwd: repo },
+    {
+      findAgyPid: () => process.pid,
+      spawnDetached: (cmd, args) => detached.push(args.join(" ")),
+    }
+  );
+  assert.ok(!fs.existsSync(path.join(repo, ".serve", "sessions", "stale_dead.json")), "dead lease pruned");
+  assert.ok(detached.some((s) => /backlog\.js sync/.test(s)), "backlog sync spawned");
+  assert.ok(detached.some((s) => /harness-update\.js refresh/.test(s)), "harness-update refresh spawned");
+
+  // Branch-switch guard denies git checkout when another live session shares checkout.
+  leaseLib.writeLease(repo, "other_live", { pid: process.pid });
+  const swRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "git checkout main" } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(swRes.decision, "deny");
+  assert.match(swRes.reason, /other_live/);
+
+  // Capacity guard denies heavy command when capacity evaluation fails.
+  const capRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "npm run dev" } },
+    },
+    {
+      findAgyPid: () => process.pid,
+      capacity: {
+        classifyHeavy: () => "dev-server",
+        isLongLivedHeavy: () => true,
+        sample: () => ({ freeMb: 200 }),
+        evaluate: () => ({ ok: false, reasons: ["free RAM below floor"] }),
+        heavyBlockText: (label) => `CAPACITY BLOCK: ${label}`,
+      },
+    }
+  );
+  assert.strictEqual(capRes.decision, "deny");
+  assert.match(capRes.reason, /CAPACITY BLOCK: dev-server/);
+
+  // Oversized `.agents/**` state-doc pre-read guard blocks unranged read, allows ranged StartLine/EndLine.
+  fs.mkdirSync(path.join(repo, ".agents", "reviews"), { recursive: true });
+  const bigDoc = path.join(repo, ".agents", "reviews", "big.md");
+  fs.writeFileSync(bigDoc, "# Big Review\n\n## Section 1\n" + "x".repeat(25000) + "\n");
+  const bigBlocked = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "read_file", args: { Path: bigDoc } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(bigBlocked.decision, "deny");
+  assert.match(bigBlocked.reason, /Section 1|outline/i);
+
+  const bigRanged = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "read_file", args: { Path: bigDoc, StartLine: 1, EndLine: 20 } },
+    },
+    { findAgyPid: () => process.pid }
+  );
+  assert.deepStrictEqual(bigRanged, {}, "ranged read_file is allowed");
+
+  // Shell hygiene blocks bare `cat` and `sleep 5; grep ...` unless AGENT_GUARD_TOOLBLOCK=0.
+  const catRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "cat README.md" } },
+    },
+    { findAgyPid: () => process.pid, env: {} }
+  );
+  assert.strictEqual(catRes.decision, "deny");
+  assert.match(catRes.reason, /TOOL BLOCK/);
+
+  const sleepRes = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "sleep 10; grep ok out.log" } },
+    },
+    { findAgyPid: () => process.pid, env: {} }
+  );
+  assert.strictEqual(sleepRes.decision, "deny");
+  assert.match(sleepRes.reason, /polling/i);
+
+  const catOptOut = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "par-1",
+      cwd: repo,
+      toolCall: { name: "run_command", args: { CommandLine: "cat README.md" } },
+    },
+    { findAgyPid: () => process.pid, env: { AGENT_GUARD_TOOLBLOCK: "0" } }
+  );
+  assert.deepStrictEqual(catOptOut, {}, "AGENT_GUARD_TOOLBLOCK=0 disables hygiene block");
+
+  // Stop writes a deterministic fallback checkpoint for branch feature F-099 + guard-events.jsonl recorded.
+  agyGuard.handleEvent(
+    {
+      hookEventName: "Stop",
+      conversationId: "par-1",
+      cwd: repo,
+      fullyIdle: true,
+      terminationReason: "NO_TOOL_CALL",
+    },
+    { findAgyPid: () => process.pid, spawnDetached: () => {} }
+  );
+  const handoff = path.join(repo, ".agents", "handoffs", "F-099.md");
+  assert.ok(fs.existsSync(handoff), "Stop wrote fallback checkpoint for F-099");
+  assert.match(fs.readFileSync(handoff, "utf8"), /agy_par-1/);
+
+  const eventsFile = path.join(repo, ".agents", "guard-events.jsonl");
+  assert.ok(fs.existsSync(eventsFile), "guard-events.jsonl written");
+  const eventsText = fs.readFileSync(eventsFile, "utf8");
+  assert.match(eventsText, /"kind":"branch-switch"/);
+  assert.match(eventsText, /"kind":"capacity"/);
+  assert.match(eventsText, /"kind":"auto-checkpoint"/);
+});

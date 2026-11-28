@@ -517,9 +517,10 @@ test("deploy ships .agents/skills.json and .agents/plugins/agent-harness with ch
   }
 });
 
-test("install-global, doctor, and dogfood integrate Antigravity CLI coexistence cleanly", () => {
+test("install-global, doctor, dogfood, and run --agent agy integrate full Antigravity CLI parity", () => {
   const work = tmpdir("agy-cli-");
   const ocDir = path.join(work, "oc-plugins");
+  const agyPluginsDir = path.join(work, "agy-plugins");
   const settingsFile = path.join(work, "agy", "settings.json");
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
   fs.writeFileSync(
@@ -543,25 +544,57 @@ test("install-global, doctor, and dogfood integrate Antigravity CLI coexistence 
     return { code, out: out.join("\n") };
   };
 
-  // Dry-run does not modify settings.json.
-  const dry = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile, "--dry-run": true });
+  // Dry-run does not modify settings.json or link plugin.
+  const dry = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": settingsFile,
+    "--agy-plugins-dir": agyPluginsDir,
+    "--dry-run": true,
+  });
   assert.strictEqual(dry.code, 0, dry.out);
   assert.match(dry.out, /would update/);
+  assert.match(dry.out, /would link/);
   assert.strictEqual(JSON.parse(fs.readFileSync(settingsFile, "utf8")).model, undefined);
+  assert.ok(!fs.existsSync(path.join(agyPluginsDir, "agent-harness-freshness")));
 
-  // Real run writes merged settings + .bak backup.
-  const run1 = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile });
+  // Real run writes merged settings + statusLine + .bak backup + global freshness plugin symlink.
+  const run1 = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": settingsFile,
+    "--agy-plugins-dir": agyPluginsDir,
+  });
   assert.strictEqual(run1.code, 0, run1.out);
   assert.ok(fs.existsSync(settingsFile + ".bak"), "settings.json.bak created");
+  const installedPlugin = path.join(agyPluginsDir, "agent-harness-freshness");
+  assert.ok(fs.existsSync(path.join(installedPlugin, "plugin.json")), "global agy freshness plugin installed");
   const merged = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
   assert.strictEqual(merged.model, "gemini-pro-orchestrator-neon");
   assert.deepStrictEqual(merged.trustedWorkspaces, ["/tmp/demo"]);
+  assert.strictEqual(merged.statusLine.stack_with_default, true);
+  assert.match(merged.statusLine.command, /statusline\.js/);
   assert.strictEqual(agySettings.auditAgySettings(merged).ok, true);
 
   // Idempotent second run.
-  const run2 = captureInstall({ "--dir": ocDir, "--agy-settings": settingsFile });
+  const run2 = captureInstall({
+    "--dir": ocDir,
+    "--agy-settings": settingsFile,
+    "--agy-plugins-dir": agyPluginsDir,
+  });
   assert.strictEqual(run2.code, 0, run2.out);
   assert.match(run2.out, /\[current\] settings\.json/);
+  assert.match(run2.out, /\[current\] agent-harness-freshness/);
+
+  // Custom user statusLine is preserved unless --force is passed.
+  const customSettingsFile = path.join(work, "agy", "custom-settings.json");
+  fs.writeFileSync(
+    customSettingsFile,
+    JSON.stringify({ statusLine: { type: "command", command: "/usr/local/bin/my-bar" } }, null, 2)
+  );
+  captureInstall({ "--dir": ocDir, "--agy-settings": customSettingsFile });
+  assert.strictEqual(
+    JSON.parse(fs.readFileSync(customSettingsFile, "utf8")).statusLine.command,
+    "/usr/local/bin/my-bar"
+  );
 
   // Explicit --agy-model override resolves alias.
   const run3 = captureInstall({
@@ -638,9 +671,20 @@ test("install-global, doctor, and dogfood integrate Antigravity CLI coexistence 
       ...process.env,
       PATH: `${fakeBin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
       HARNESS_AGY_SETTINGS: settingsFile,
+      HARNESS_AGY_PLUGINS_DIR: agyPluginsDir,
     },
   });
   assert.match(presentRes.stdout, /\[ok  \] agy: agy 1\.5\.19/);
   assert.match(presentRes.stdout, /\[ok  \] agy plugin: .*deployed/);
-  assert.match(presentRes.stdout, /\[ok  \] agy settings: model=gemini-4-hydrogen-high/);
+  assert.match(presentRes.stdout, /\[ok  \] agy global freshness: agent-harness-freshness ->/);
+  assert.match(presentRes.stdout, /\[ok  \] agy settings: model=gemini-4-hydrogen-high; managed denies present; badge=on/);
+
+  // agent-harness run --agent agy [--model <alias>]
+  const agyInv = h.resolveRunInvocation({ "--agent": "agy", "--model": "fast", "--agy": "/bin/agy" }, {});
+  assert.strictEqual(agyInv.agent, "agy");
+  assert.deepStrictEqual(agyInv.argsFor("hello"), ["-p", "hello", "--model", "gemini-4-hydrogen-high"]);
+  const ocInv = h.resolveRunInvocation({ "--opencode": "/bin/opencode" }, {});
+  assert.strictEqual(ocInv.agent, "opencode");
+  assert.deepStrictEqual(ocInv.argsFor("hello"), ["run", "hello"]);
+  assert.throws(() => h.resolveRunInvocation({ "--agent": "unknown" }, {}), /invalid --agent/i);
 });
