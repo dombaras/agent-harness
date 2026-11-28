@@ -223,20 +223,24 @@ function retireForeignLeases(root, opts = {}) {
   return removed;
 }
 
-/* Write/replace this process's lease for a primary session. */
+/* Write/replace a lease for a primary session. An external hook process (such
+ * as `agy-guard.js`) may pass `meta.pid` for its live ancestor CLI PID so
+ * `birthToken(pid)` matches the long-lived CLI process rather than the
+ * ephemeral hook child. */
 function writeLease(root, sessionID, meta = {}) {
   const dir = leaseDir(root);
   fs.mkdirSync(dir, { recursive: true });
   const now = Date.now();
-  const tok = birthToken(process.pid);
+  const pid = Number.isInteger(meta.pid) && meta.pid > 0 ? meta.pid : process.pid;
+  const tok = birthToken(pid);
   const rec = {
     sessionID,
-    pid: process.pid,
-    bootId: tok.bootId,
-    procStart: tok.procStart,
     startedAt: now,
     heartbeatAt: now,
     ...meta,
+    pid,
+    bootId: tok.bootId,
+    procStart: tok.procStart,
   };
   fs.writeFileSync(path.join(dir, `${sessionID}.json`), JSON.stringify(rec));
   return rec;
@@ -245,8 +249,9 @@ function writeLease(root, sessionID, meta = {}) {
 /* Refresh the heartbeat so an active-but-quiet session stays live. If the lease
  * is missing (never created, pruned as stale, or lost) it is RE-CREATED: a
  * session that comes back after the freshness window must re-arm its lease on
- * its first activity, not run unleased. */
-function touchLease(root, sessionID) {
+ * its first activity, not run unleased. Forward `meta` on re-creation so an
+ * explicit ancestor `pid` (e.g. `agy-guard.js`) is preserved. */
+function touchLease(root, sessionID, meta = {}) {
   const file = path.join(leaseDir(root), `${sessionID}.json`);
   try {
     const rec = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -254,7 +259,7 @@ function touchLease(root, sessionID) {
     fs.writeFileSync(file, JSON.stringify(rec));
   } catch {
     try {
-      writeLease(root, sessionID);
+      writeLease(root, sessionID, meta);
     } catch {
       /* best-effort */
     }

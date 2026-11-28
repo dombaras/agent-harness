@@ -68,6 +68,12 @@ const { splitCells, isSep, formatRow, findCycle } = require("./qa/board-lib.js")
 const leases = require("./qa/lease-lib.js");
 const boardSync = require("./qa/board-sync.js");
 const boardClient = require("./qa/board-client.js");
+let agySettings = null;
+try {
+  agySettings = require("./qa/agy-settings-merge.js");
+} catch {
+  agySettings = null;
+}
 
 const PRIORITIES = { P1: 0, P2: 1, P3: 2, P4: 3 };
 
@@ -1462,14 +1468,43 @@ function cmdWorktree(state, argv) {
   return cmdWorktreeApply(path.dirname(state.p), cmdWorktreePlan(state, argv));
 }
 
+const VALID_OPEN_AGENTS = new Set(["opencode", "agy"]);
+
+/* Resolve the interactive CLI command for `worktree --open`.
+ * Precedence: --open-cmd <cmd> > --agent (+ optional --model) >
+ * HARNESS_OPEN_CMD > HARNESS_AGENT > "opencode". */
+function resolveOpenCommand(opts = {}, env = process.env) {
+  const o = typeof opts === "string" ? { openCmd: opts } : opts || {};
+  const e = env || process.env;
+  if (o.openCmd) return String(o.openCmd);
+  const explicitAgent = o.agent ? String(o.agent).trim().toLowerCase() : "";
+  if (!explicitAgent && e.HARNESS_OPEN_CMD) return String(e.HARNESS_OPEN_CMD);
+
+  const agent = explicitAgent || String(e.HARNESS_AGENT || "opencode").trim().toLowerCase();
+  if (!VALID_OPEN_AGENTS.has(agent)) {
+    throw new Error(`worktree: invalid --agent "${agent}" (expected "opencode" or "agy").`);
+  }
+
+  if (agent === "agy") {
+    const rawModel = o.model != null && String(o.model).trim() ? String(o.model).trim() : String(e.HARNESS_AGY_MODEL || "").trim();
+    if (!rawModel) return "agy";
+    const resolved = agySettings ? agySettings.resolveAgyModel(rawModel) : rawModel;
+    return `agy --model ${resolved}`;
+  }
+
+  const rawModel = o.model != null && String(o.model).trim() ? String(o.model).trim() : "";
+  return rawModel ? `opencode -m ${rawModel}` : "opencode";
+}
+
 /* `worktree --open` makes the new worktree the session root: launch the agent
  * CLI with its cwd set to the worktree, so the context-guard plugin's lease
  * lands in the worktree's `.serve/sessions/` (not main's) and `test:concurrency`
  * sees one session per checkout. Runs AFTER the board lock is released — the
  * launched session can be long-lived, and holding the lock would freeze the
- * board. Override the binary with `--open-cmd` or `HARNESS_OPEN_CMD` (tests). */
-function openWorktreeSession(dir, command) {
-  const bin = command || process.env.HARNESS_OPEN_CMD || "opencode";
+ * board. Override via `--open-cmd`, `--agent opencode|agy` + `--model`, or
+ * `HARNESS_OPEN_CMD` / `HARNESS_AGENT` / `HARNESS_AGY_MODEL`. */
+function openWorktreeSession(dir, commandOrOpts) {
+  const bin = resolveOpenCommand(commandOrOpts);
   const label = path.basename(dir);
   process.stdout.write(`worktree: opening ${bin} in ${dir} (session root = ${label})\n`);
   const res = spawnSync(bin, { cwd: dir, stdio: "inherit", shell: true, encoding: "utf8" });
@@ -1682,6 +1717,8 @@ function parseArgs(argv) {
     else if (a === "--self") args.self = true;
     else if (a === "--open") args.open = true;
     else if (a === "--open-cmd") args["open-cmd"] = argv[++i];
+    else if (a === "--agent") args.agent = argv[++i];
+    else if (a === "--model") args.model = argv[++i];
     else if (a === "--no-fetch") args["no-fetch"] = true;
     else if (a === "--defer") args.defer = true;
     else if (a === "--all") args.all = true;
@@ -1710,7 +1747,7 @@ function usage() {
       "  node scripts/backlog.js depends <id> --on <ids|?>\n" +
       "  node scripts/backlog.js owns <id> --files \"glob, glob\"\n" +
       "  node scripts/backlog.js sync [--root <dir>] [--no-fetch]\n" +
-      "  node scripts/backlog.js worktree <id> [--branch b] [--dir d] [--handoff path] [--no-fetch] [--open]\n" +
+      "  node scripts/backlog.js worktree <id> [--branch b] [--dir d] [--handoff path] [--no-fetch] [--open] [--agent opencode|agy] [--model id|alias]\n" +
       "  node scripts/backlog.js worktree-prune [<branch>...] [--self] [--dir d] [--no-fetch]\n" +
       "  node scripts/backlog.js epic-add <key> --label <x> [--goal <y>]\n" +
       "  node scripts/backlog.js epic <id> --to <key>\n"
@@ -1806,6 +1843,7 @@ function runService(root, cmd, argv) {
     const handoff = argv.handoff !== undefined ? validateHandoff(id, argv.handoff) : `.agents/handoffs/${id}.md`;
     const rel = path.relative(root, dir) || dir;
 
+    if (argv.agent) resolveOpenCommand({ openCmd: argv["open-cmd"], agent: argv.agent, model: argv.model });
     // Record the In-progress row + isolation target through the service first.
     boardClient.worktreeRecord(root, id, rel, branch, handoff);
     // Then create the checkout locally (git-side effect stays on this machine).
@@ -1817,7 +1855,7 @@ function runService(root, cmd, argv) {
     writeSessionWorktree(root, sessionID, dir);
     const plan = { id, branch, dir: rel, dirAbs: dir, handoff, base };
     out(plan);
-    if (argv.open) openWorktreeSession(dir, argv["open-cmd"]);
+    if (argv.open) openWorktreeSession(dir, { openCmd: argv["open-cmd"], agent: argv.agent, model: argv.model });
     return true;
   }
 
@@ -1958,6 +1996,7 @@ function main() {
       else if (cmd === "depends") out = cmdDepends(state, args);
       else if (cmd === "owns") out = cmdOwns(state, args);
       else if (cmd === "worktree") {
+        if (args.agent) resolveOpenCommand({ openCmd: args["open-cmd"], agent: args.agent, model: args.model });
         out = cmdWorktreePlan(state, args);
         after = () => {
           out = cmdWorktreeApply(root, out);
@@ -2002,7 +2041,11 @@ function main() {
 
   // The lock is released; now make the worktree the interactive session root.
   if (cmd === "worktree" && args.open && worktreeOut) {
-    openWorktreeSession(worktreeOut.dirAbs, args["open-cmd"]);
+    openWorktreeSession(worktreeOut.dirAbs, {
+      openCmd: args["open-cmd"],
+      agent: args.agent,
+      model: args.model,
+    });
   }
 }
 
@@ -2033,6 +2076,8 @@ module.exports = {
   cmdWorktree,
   cmdWorktreePlan,
   cmdWorktreeApply,
+  resolveOpenCommand,
+  openWorktreeSession,
   cmdEpicAdd,
   cmdEpic,
   readEpics,

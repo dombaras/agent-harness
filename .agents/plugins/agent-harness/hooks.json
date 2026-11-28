@@ -1,0 +1,30 @@
+{
+  "agent-harness": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-guard.js",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/agy-guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-guard.js",
+        "timeout": 10
+      }
+    ]
+  }
+}
