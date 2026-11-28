@@ -2256,14 +2256,18 @@ function doctor(target) {
 
     const agyPluginHooks = path.join(target, ".agents", "plugins", "agent-harness", "hooks.json");
     const agySkillsJson = path.join(target, ".agents", "skills.json");
+    const agyWorkflowDispatch = path.join(target, ".agents", "workflows", "persona_dispatch.py");
+    const agyWorkflowPipeline = path.join(target, ".agents", "workflows", "feature_pipeline.py");
     const missingDeploy = [];
     if (!fs.existsSync(agyPluginHooks)) missingDeploy.push(".agents/plugins/agent-harness/hooks.json");
     if (!fs.existsSync(agySkillsJson)) missingDeploy.push(".agents/skills.json");
+    if (!fs.existsSync(agyWorkflowDispatch)) missingDeploy.push(".agents/workflows/persona_dispatch.py");
+    if (!fs.existsSync(agyWorkflowPipeline)) missingDeploy.push(".agents/workflows/feature_pipeline.py");
     add(
       missingDeploy.length === 0 ? "ok" : "warn",
       "agy plugin",
       missingDeploy.length === 0
-        ? ".agents/plugins/agent-harness/hooks.json + .agents/skills.json deployed"
+        ? ".agents/plugins/agent-harness/hooks.json + .agents/skills.json + .agents/workflows/ deployed"
         : `missing ${missingDeploy.join(", ")} — run: agent-harness update`
     );
 
@@ -3791,8 +3795,10 @@ function dogfood(target, flags) {
   link(path.join(root, "scripts"), path.join("templates", "scripts"));
   const agySkillsLink = path.join(root, ".agents", "skills.json");
   const agyPluginLink = path.join(root, ".agents", "plugins", "agent-harness");
+  const agyWorkflowsLink = path.join(root, ".agents", "workflows");
   link(agySkillsLink, path.join("..", "templates", ".agents", "skills.json"));
   link(agyPluginLink, path.join("..", "..", "templates", ".agents", "plugins", "agent-harness"));
+  link(agyWorkflowsLink, path.join("..", "templates", ".agents", "workflows"));
 
   const marker = path.join(root, ".harness-dogfood");
   const ocJson = path.join(root, "opencode.json");

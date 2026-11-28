@@ -162,8 +162,33 @@ function leaseStatus(rec, opts = {}) {
   return { live: true, reason: "live" };
 }
 
-function liveLeases(root, opts) {
-  return readLeases(root).filter((rec) => leaseStatus(rec, opts).live);
+function isChildLease(rec) {
+  return Boolean(rec && (rec.role === "child" || rec.parentSessionId));
+}
+
+function sameSessionFamily(a, b) {
+  if (!a || !b) return false;
+  const sidA = a.sessionID || null;
+  const sidB = b.sessionID || null;
+  const parA = a.parentSessionId || null;
+  const parB = b.parentSessionId || null;
+  if (sidA && sidB && sidA === sidB) return true;
+  if (parA && sidB && parA === sidB) return true;
+  if (parB && sidA && parB === sidA) return true;
+  if (parA && parB && parA === parB) return true;
+  return false;
+}
+
+function liveLeases(root, opts = {}) {
+  return readLeases(root).filter((rec) => {
+    if (!opts.includeChildren && isChildLease(rec)) return false;
+    return leaseStatus(rec, opts).live;
+  });
+}
+
+function otherLiveLeases(root, sessionID, opts = {}) {
+  const self = { sessionID: sessionID || null, parentSessionId: opts.parentSessionId || null };
+  return liveLeases(root, opts).filter((rec) => !sameSessionFamily(rec, self));
 }
 
 /* Same checkout, tolerating a trailing separator and the Windows
@@ -277,18 +302,33 @@ function clearLease(root, sessionID) {
   }
 }
 
-/* Remove every lease that is not live. Returns [{sessionID, reason, pid}]. */
+/* Remove every lease that is not live, plus orphaned child leases whose parent
+ * is no longer live in `root`. Returns [{sessionID, reason, pid}]. */
 function pruneLeases(root, opts = {}) {
   const removed = [];
-  for (const rec of readLeases(root)) {
+  const all = readLeases(root);
+  const liveParents = new Set(
+    all
+      .filter((rec) => !isChildLease(rec) && leaseStatus(rec, opts).live)
+      .map((rec) => rec.sessionID || (rec.name && rec.name.replace(/\.json$/, "")))
+      .filter(Boolean)
+  );
+  for (const rec of all) {
     const status = leaseStatus(rec, opts);
-    if (status.live) continue;
+    const orphanedChild =
+      status.live &&
+      isChildLease(rec) &&
+      rec.parentSessionId &&
+      !liveParents.has(rec.parentSessionId);
+    if (status.live && !orphanedChild) continue;
+    const reason = orphanedChild ? "orphaned-child" : status.reason;
     try {
       fs.rmSync(rec.file, { force: true });
       if (rec.name) {
         fs.rmSync(path.join(leaseDir(root), rec.name.replace(/\.json$/, ".worktree")), { force: true });
+        fs.rmSync(path.join(leaseDir(root), rec.name.replace(/\.json$/, ".persona.json")), { force: true });
       }
-      removed.push({ sessionID: rec.sessionID || rec.name, reason: status.reason, pid: rec.pid });
+      removed.push({ sessionID: rec.sessionID || rec.name, reason, pid: rec.pid });
     } catch {
       /* best-effort */
     }
@@ -316,7 +356,10 @@ module.exports = {
   readLeases,
   heartbeatAt,
   leaseStatus,
+  isChildLease,
+  sameSessionFamily,
   liveLeases,
+  otherLiveLeases,
   sameDir,
   leaseSessionDir,
   liveLeasesIn,

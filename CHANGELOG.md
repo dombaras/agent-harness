@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0 — 2026-11-28
+
+- Unified runtime Phase 2 (enforced `agy` personas via `run_workflow`): shipped `templates/.agents/workflows/{persona_dispatch.py,feature_pipeline.py}` backed by `scripts/qa/agy-persona-lib.js` and `dispatch-persona.js` (`runtime: "agy"` preflight, strict JSON `finish` schema `{result, files_changed, evidence, deferred_risks}`, parallel disjointness checks, `capacity-lib.js` concurrency caps, and automatic `## Dispatch log` recording); added parent/child lease primitives (`isChildLease`, `sameSessionFamily`, `otherLiveLeases`, orphaned child pruning) in `lease-lib.js`; enforced per-persona path-glob write ACLs and shell bans in `agy-guard.js` with fail-closed session grants and clean child `Stop` teardown; and updated `agy`-plugin `rules/AGENTS.md` plus `doctor`/`dogfood` in `bin/agent-harness.js` while leaving OpenCode's 16 `.opencode/agents/*.md`, `dispatch.ts`, and prompt-prefix files completely untouched. (F-089)
+
 ## 0.7.5 — 2026-11-28
 
 - Unified runtime Phase 1 (`agy` hook stability & dialect hygiene): removed `metadata.user_markdown` from `contrib/agy-global/agent-harness-freshness/hooks/freshness.js` notices to eliminate the `agy 1.5.19` `SessionStart` protobuf `utils.scrubMessage` panic; moved `npm view` probes (`--bg-npm-probe`) and stale `main` auto-updates (`--bg-update-main`) off the synchronous hook path into detached background workers with one-shot pending notice delivery so `SessionStart` / `PreInvocation` remain strictly cache-reading (~44–60 ms); added `runtime: "agy" | "opencode"` dialect support to `outline-lib.js` and `context-guard-core.js` and wired `{ runtime: "agy" }` in `agy-guard.js` so Antigravity CLI receives native `read_file(Path, StartLine, EndLine)`, `node scripts/qa/outline.js`, `node scripts/wait-for.js`, and `git -C <worktree>` hints while OpenCode's wording remains byte-identical; and added `npm run test:agy`. (`af45ac9`, F-088)

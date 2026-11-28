@@ -12,7 +12,7 @@ Plugin-scoped rules loaded only by `agy` (never billed to OpenCode). Follow root
 - `checkpoint_*` -> `node scripts/checkpoint.js write|resume`
 - `wait` -> `node scripts/wait-for.js`
 - `todowrite` -> `update_steps`
-- `dispatch_persona` / `subagent` -> `invoke_subagent` (pass persona skill path + six-field spec + `Model` below)
+- `dispatch_persona` / `subagent` -> `run_workflow` with `.agents/workflows/persona_dispatch.py` (single enforced persona) or `.agents/workflows/feature_pipeline.py` (multi-stage/parallel DAG, capacity-capped + write-ACL enforced); `invoke_subagent` remains for quick read-only `research` / ad-hoc helpers
 
 ## Worktree CWD Contract
 `run_command` has no `workdir` parameter. Prefer launching inside the feature worktree via `node scripts/backlog.js worktree <id> --open --agent agy [--model <id|alias>]`. When operating from another directory, use `git -C <worktree>` and explicit worktree paths — never edit code in the main checkout.

@@ -26,6 +26,31 @@ const PERSONA_DIR = path.join(".opencode", "agents");
 const WRITE_VERB =
   /\b(write|writes|edit|edits|implement|fix|fixed|add|adds|create|creates|update|updates|refactor|migrate|rename|patch|delete|remove)\b/i;
 
+const AGY_MODEL_TIERS = {
+  pro: new Set(["system-architect", "security-engineer", "planner", "qa-architect", "falsifier"]),
+  flash: new Set(["product-manager", "ui-designer", "qa-runner", "docs", "features"]),
+  flash_lite: new Set(["handoff"]),
+  narrowFlash: new Set([
+    "frontend-engineer",
+    "mobile-engineer",
+    "diagnostics-expert",
+    "devops-engineer",
+    "data-engineer",
+  ]),
+};
+
+function agyModelForPersona(persona, opts = {}) {
+  const name = String(persona || "").trim();
+  if (AGY_MODEL_TIERS.pro.has(name)) return "pro";
+  if (AGY_MODEL_TIERS.flash.has(name)) return "flash";
+  if (AGY_MODEL_TIERS.flash_lite.has(name)) return "flash_lite";
+  if (AGY_MODEL_TIERS.narrowFlash.has(name)) {
+    const files = Array.isArray(opts.files) ? opts.files.filter(Boolean) : [];
+    return files.length > 0 && files.length <= 3 ? "flash" : "inherit";
+  }
+  return "inherit";
+}
+
 function parseFrontmatter(text) {
   const m = String(text || "").match(/^---\r?\n([\s\S]*?)\r?\n---/);
   return m ? m[1] : "";
@@ -143,6 +168,30 @@ function decide(permissions, action, resource) {
   return decision;
 }
 
+function normalizeWriteGlob(glob) {
+  let g = normalizeRel(glob);
+  if (g.endsWith("/")) g += "**";
+  return g;
+}
+
+function isPathGlob(s) {
+  const v = String(s || "").trim();
+  if (!v || /\s/.test(v)) return false;
+  return /[/*?.]/.test(v) || /^[A-Za-z0-9._-]+$/.test(v);
+}
+
+function canEditPath(persona, relPath) {
+  if (!persona) return false;
+  const rel = normalizeRel(relPath);
+  if (!rel) return false;
+  if (decide(persona.permissions, "edit", rel) !== "allow") return false;
+  const writes = Array.isArray(persona.writes) ? persona.writes : [];
+  if (writes.length === 0) return false;
+  const globs = writes.filter(isPathGlob);
+  if (globs.length === 0) return true;
+  return globs.some((w) => globToRegExp(normalizeWriteGlob(w)).test(rel));
+}
+
 function canWriteAnywhere(persona) {
   const writes = persona.writes.length ? persona.writes : ["*"];
   return writes.some((w) => decide(persona.permissions, "edit", w.replace(/\/\*\*$/, "/x")) === "allow");
@@ -196,34 +245,40 @@ function preflight(opts = {}) {
     }
   }
 
+  const isAgy = opts.runtime === "agy";
+
   if (persona) {
-    if (!persona.model) {
-      errors.push({
-        code: "model",
-        message: `${personaName} has no model: pin — add one to ${PERSONA_DIR}/${personaName}.md or dispatch another persona`,
-      });
-    } else if (opts.models == null) {
-      warnings.push({
-        code: "model-unverified",
-        message: `could not list models; ${personaName}'s pin ${persona.model} was not verified`,
-      });
-    } else if (!modelResolves(persona.model, opts.models)) {
-      errors.push({
-        code: "model",
-        message: `${personaName}'s model ${persona.model} does not resolve — fix the pin in ${PERSONA_DIR}/${personaName}.md (opencode models lists what resolves)`,
-      });
+    if (!isAgy) {
+      if (!persona.model) {
+        errors.push({
+          code: "model",
+          message: `${personaName} has no model: pin — add one to ${PERSONA_DIR}/${personaName}.md or dispatch another persona`,
+        });
+      } else if (opts.models == null) {
+        warnings.push({
+          code: "model-unverified",
+          message: `could not list models; ${personaName}'s pin ${persona.model} was not verified`,
+        });
+      } else if (!modelResolves(persona.model, opts.models)) {
+        errors.push({
+          code: "model",
+          message: `${personaName}'s model ${persona.model} does not resolve — fix the pin in ${PERSONA_DIR}/${personaName}.md (opencode models lists what resolves)`,
+        });
+      }
     }
 
     const files = (opts.files || []).map(normalizeRel).filter(Boolean);
     const writes = isWriteObjective(opts.objective) || files.length > 0;
     if (writes) {
-      if (!canWriteAnywhere(persona)) {
+      if (!canWriteAnywhere(persona) || (isAgy && (!persona.writes || persona.writes.length === 0))) {
         errors.push({
           code: "write-scope",
           message: `${personaName} cannot write (edit is denied by its permission rules) but the objective writes — dispatch a builder persona or narrow the objective to read-only`,
         });
       }
-      const denied = files.filter((f) => decide(persona.permissions, "edit", f) !== "allow");
+      const denied = files.filter((f) =>
+        isAgy ? !canEditPath(persona, f) : decide(persona.permissions, "edit", f) !== "allow"
+      );
       if (denied.length) {
         errors.push({
           code: "write-scope",
@@ -270,14 +325,20 @@ function buildPrompt(opts = {}) {
   const readOnly = (opts.readOnly || []).map(normalizeRel).filter(Boolean);
   const contracts = (opts.contracts || []).filter(Boolean);
   const outOfScope = (opts.outOfScope || []).filter(Boolean);
+  const isAgy = opts.runtime === "agy";
   const fields = [];
 
+  if (opts.grantId) {
+    fields.push(`[HARNESS_PERSONA_GRANT:${String(opts.grantId).trim()}]`);
+  }
   fields.push(`You are the ${persona} persona. Read and follow .agents/skills/${persona}/SKILL.md, then carry out this dispatch.`);
   fields.push(`## Objective\n${String(opts.objective || "").trim() || "(missing objective — do not start)"}`);
   fields.push(
     `## Working tree\n${tree.path || opts.root || "(unknown)"}` +
       `${tree.branch ? ` (branch ${tree.branch}` : ""}${tree.dirty ? `, ${tree.dirty} dirty` : ""}${tree.branch ? ")" : ""}. ` +
-      "Run every read/write with `workdir` set to this path; never edit the main checkout."
+      (isAgy
+        ? "Use explicit paths inside this worktree (and `git -C <path>` for git); never edit the main checkout."
+        : "Run every read/write with `workdir` set to this path; never edit the main checkout.")
   );
   fields.push(
     `## Owned files\n${owned.length ? owned.join(", ") : writes.length ? writes.join(", ") : "(none declared — read-only dispatch)"}`
@@ -295,7 +356,9 @@ function buildPrompt(opts = {}) {
     `## Out of scope\n${outOfScope.length ? outOfScope.join("\n") : "Do not touch files outside the owned set, do not change model pins/permissions, and do not expand the objective."}`
   );
   fields.push(
-    "## Output contract\nReturn your final message in this exact order: **Result** (what shipped/decided) -> **Evidence** (files changed; commands run) -> **Deferred & risks** (follow-ups the orchestrator must handle). Keep it under ~15 lines."
+    opts.structuredFinish
+      ? "## Output contract\nCall the `finish` tool with a JSON object having exact keys `result` (string), `files_changed` (string[]), `evidence` (string[]), and `deferred_risks` (string[])."
+      : "## Output contract\nReturn your final message in this exact order: **Result** (what shipped/decided) -> **Evidence** (files changed; commands run) -> **Deferred & risks** (follow-ups the orchestrator must handle). Keep it under ~15 lines."
   );
 
   const prompt = fields.join("\n\n");
@@ -316,13 +379,29 @@ function renderReceipt(info = {}) {
 }
 
 function parseArgs(argv) {
-  const out = { persona: null, objective: null, root: null, files: [], json: false };
+  const out = {
+    persona: null,
+    objective: null,
+    root: null,
+    files: [],
+    runtime: null,
+    feature: null,
+    expectedBranch: null,
+    done: null,
+    structuredFinish: false,
+    json: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--persona") out.persona = argv[++i];
     else if (a === "--objective") out.objective = argv[++i];
     else if (a === "--root") out.root = argv[++i];
     else if (a === "--files") out.files = String(argv[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
+    else if (a === "--runtime") out.runtime = argv[++i];
+    else if (a === "--feature") out.feature = argv[++i];
+    else if (a === "--expected-branch") out.expectedBranch = argv[++i];
+    else if (a === "--done") out.done = argv[++i];
+    else if (a === "--structured-finish") out.structuredFinish = true;
     else if (a === "--json") out.json = true;
   }
   return out;
@@ -330,17 +409,36 @@ function parseArgs(argv) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
-  const pf = preflight({ root: args.root || process.cwd(), persona: args.persona, objective: args.objective, files: args.files });
+  const root = path.resolve(args.root || process.cwd());
+  const tree = args.expectedBranch ? { path: root, expectedBranch: args.expectedBranch } : undefined;
+  const pf = preflight({
+    root,
+    persona: args.persona,
+    objective: args.objective,
+    files: args.files,
+    runtime: args.runtime,
+    tree,
+  });
   const built = pf.persona
     ? buildPrompt({
         persona: args.persona,
         objective: args.objective,
-        root: path.resolve(args.root || "."),
+        root,
         description: pf.persona.description,
         writes: pf.persona.writes,
         owned: args.files,
+        runtime: args.runtime,
+        done: args.done,
+        structuredFinish: args.structuredFinish,
+        contracts: args.feature
+          ? [`.agents/features/${String(args.feature).toLowerCase()}/plan.md (owned/consumes), intent.md (acceptance)`]
+          : [],
       })
     : null;
+  const allowShell = pf.persona ? decide(pf.persona.permissions, "shell", "*") === "allow" : false;
+  const canWrite = pf.persona
+    ? canWriteAnywhere(pf.persona) && pf.persona.writes && pf.persona.writes.length > 0
+    : false;
   const out = {
     schema: "dispatch-persona/1",
     ok: pf.ok,
@@ -348,7 +446,11 @@ function main() {
     warnings: pf.warnings,
     persona: args.persona,
     model: pf.persona && pf.persona.model,
+    agyModel: agyModelForPersona(args.persona, { files: args.files }),
     writes: pf.persona && pf.persona.writes,
+    permissions: pf.persona && pf.persona.permissions,
+    allowShell,
+    canWrite,
     promptHash: built && built.hash,
     prompt: built && built.prompt,
   };
@@ -371,7 +473,11 @@ module.exports = {
   personaNames,
   globToRegExp,
   decide,
+  normalizeWriteGlob,
+  isPathGlob,
+  canEditPath,
   canWriteAnywhere,
+  agyModelForPersona,
   modelKey,
   modelResolves,
   isWriteObjective,

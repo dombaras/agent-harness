@@ -326,7 +326,17 @@ function ownedRunningServes(repoRoot, sid, fsMod) {
 }
 
 function handleSessionStart(payload, ctx) {
-  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, runSync } = ctx;
+  const { repoRoot, sid, agyPid, leaseLib, guard, personaLib, fsMod, runSync, env } = ctx;
+  const personaRes =
+    personaLib && typeof personaLib.resolvePersonaBinding === "function"
+      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: fsMod })
+      : { active: false, binding: null };
+  const pendingParent =
+    !personaRes.active && personaLib && typeof personaLib.inferPendingParent === "function"
+      ? personaLib.inferPendingParent(repoRoot, sid, agyPid, leaseLib, fsMod)
+      : null;
+  const isChild = personaRes.active || Boolean(pendingParent);
+
   if (leaseLib) {
     try {
       leaseLib.pruneLeases(repoRoot);
@@ -334,17 +344,30 @@ function handleSessionStart(payload, ctx) {
       /* best-effort */
     }
     try {
-      leaseLib.writeLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
+      const leaseMeta = isChild
+        ? {
+            pid: agyPid,
+            runtime: "agy",
+            role: "child",
+            parentSessionId: (personaRes.binding && personaRes.binding.parentSessionId) || pendingParent || null,
+            persona: (personaRes.binding && personaRes.binding.persona) || null,
+            grantId: (personaRes.binding && personaRes.binding.grantId) || null,
+          }
+        : { pid: agyPid, runtime: "agy" };
+      leaseLib.writeLease(repoRoot, sid, leaseMeta);
     } catch {
       /* best-effort */
     }
   }
 
-  // Mirror OpenCode's session-start housekeeping: detached board sync and
-  // update-probe refresh so BACKLOG.md and `.serve/harness-update.json` stay fresh.
-  launchDetached(ctx, "scripts/backlog.js", ["sync"]);
-  launchDetached(ctx, "scripts/harness-update.js", ["refresh", "--root", repoRoot, "--force"]);
-  writeHeartbeat(ctx, "session start");
+  // Child workflow sessions skip redundant main housekeeping so startup stays fast.
+  if (!isChild) {
+    // Mirror OpenCode's session-start housekeeping: detached board sync and
+    // update-probe refresh so BACKLOG.md and `.serve/harness-update.json` stay fresh.
+    launchDetached(ctx, "scripts/backlog.js", ["sync"]);
+    launchDetached(ctx, "scripts/harness-update.js", ["refresh", "--root", repoRoot, "--force"]);
+    writeHeartbeat(ctx, "session start");
+  }
 
   const sections = [];
   const orientOut = runNodeScript(repoRoot, "scripts/orient.js", ["--brief"], runSync, 8000);
@@ -381,10 +404,32 @@ function handleSessionStart(payload, ctx) {
 }
 
 function handlePreToolUse(payload, ctx) {
-  const { repoRoot, sid, agyPid, leaseLib, guard, capacity, fsMod, runSync, homeDir, env } = ctx;
+  const { repoRoot, sid, agyPid, leaseLib, guard, capacity, personaLib, fsMod, runSync, homeDir, env } = ctx;
+  const personaRes =
+    personaLib && typeof personaLib.resolvePersonaBinding === "function"
+      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: fsMod })
+      : { active: false, binding: null };
+  const binding = personaRes && personaRes.active ? personaRes.binding || { invalidGrant: true } : null;
+
   if (leaseLib) {
     try {
-      leaseLib.touchLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
+      const leaseMeta = binding && !binding.invalidGrant
+        ? {
+            pid: agyPid,
+            runtime: "agy",
+            role: "child",
+            parentSessionId: binding.parentSessionId || null,
+            persona: binding.persona || null,
+            grantId: binding.grantId || null,
+          }
+        : { pid: agyPid, runtime: "agy" };
+      leaseLib.touchLease(repoRoot, sid, leaseMeta);
+      if (binding && !binding.invalidGrant) {
+        const cur = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid);
+        if (cur && (!cur.role || !cur.persona || (!cur.parentSessionId && binding.parentSessionId))) {
+          leaseLib.writeLease(repoRoot, sid, leaseMeta);
+        }
+      }
     } catch {
       /* best-effort */
     }
@@ -394,6 +439,25 @@ function handlePreToolUse(payload, ctx) {
   const toolName = String(toolCall.name || "").toLowerCase();
   const args = toolCall.args && typeof toolCall.args === "object" ? toolCall.args : {};
   writeHeartbeat(ctx, `tool:${toolName || "unknown"}`);
+
+  if (binding && personaLib && typeof personaLib.checkPersonaToolAccess === "function") {
+    const targetOrCmd =
+      toolName === "run_command"
+        ? String(args.CommandLine || args.command || "")
+        : String(args.Path || args.path || args.filePath || args.file_path || "");
+    const acl = personaLib.checkPersonaToolAccess(binding, toolName, targetOrCmd, { repoRoot, homeDir });
+    if (acl && !acl.allow) {
+      logGuardEvent(ctx, {
+        kind: "persona-acl",
+        sessionID: sid,
+        persona: binding.persona || "unknown",
+        tool: toolName,
+        target: acl.target || null,
+        reason: acl.code || "denied",
+      });
+      return { decision: "deny", reason: acl.reason };
+    }
+  }
 
   if (toolName === "run_command") {
     const cmd = String(args.CommandLine || args.command || "");
@@ -409,7 +473,12 @@ function handlePreToolUse(payload, ctx) {
       if (sw) {
         let others = [];
         try {
-          others = leaseLib.liveLeases(repoRoot).filter((r) => r.sessionID !== sid);
+          others =
+            typeof leaseLib.otherLiveLeases === "function"
+              ? leaseLib.otherLiveLeases(repoRoot, sid, {
+                  parentSessionId: binding ? binding.parentSessionId || null : null,
+                })
+              : leaseLib.liveLeases(repoRoot).filter((r) => r.sessionID !== sid);
         } catch {
           others = [];
         }
@@ -589,9 +658,35 @@ function handlePreToolUse(payload, ctx) {
   return allowDecision();
 }
 
+function isChildSession(ctx) {
+  const { repoRoot, sid, leaseLib, personaLib, fsMod } = ctx;
+  if (personaLib && typeof personaLib.bindingFilePath === "function") {
+    if ((fsMod || fs).existsSync(personaLib.bindingFilePath(repoRoot, sid))) return true;
+  }
+  if (leaseLib && typeof leaseLib.readLeases === "function" && typeof leaseLib.isChildLease === "function") {
+    try {
+      const rec = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid);
+      if (rec && leaseLib.isChildLease(rec)) return true;
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+}
+
 function handleStop(payload, ctx) {
-  const { repoRoot, sid, fsMod, fallback, featureResolver, warn } = ctx;
+  const { repoRoot, sid, fsMod, fallback, featureResolver, leaseLib, personaLib, warn } = ctx;
   if (payload && (payload.fullyIdle === false || payload.continuationActive === true)) {
+    return {};
+  }
+
+  if (isChildSession(ctx)) {
+    if (leaseLib && typeof leaseLib.clearLease === "function") {
+      leaseLib.clearLease(repoRoot, sid);
+    }
+    if (personaLib && typeof personaLib.clearPersonaBinding === "function") {
+      personaLib.clearPersonaBinding(repoRoot, sid, fsMod);
+    }
     return {};
   }
 
@@ -698,6 +793,14 @@ function handleEvent(payload, deps = {}) {
           ["scripts", "qa", "feature-resolver.js"],
           ["..", "..", "..", "..", "scripts", "qa", "feature-resolver.js"]
         );
+  const personaLib =
+    deps.personaLib !== undefined
+      ? deps.personaLib
+      : loadHarnessModule(
+          repoRoot,
+          ["scripts", "qa", "agy-persona-lib.js"],
+          ["..", "..", "..", "..", "scripts", "qa", "agy-persona-lib.js"]
+        );
   const sid = sanitizeSessionId(data.conversationId);
   const agyPid = typeof deps.findAgyPid === "function" ? deps.findAgyPid() : findAgyPid(process.ppid, fsMod);
   const ctx = {
@@ -709,6 +812,7 @@ function handleEvent(payload, deps = {}) {
     capacity,
     fallback,
     featureResolver,
+    personaLib,
     fsMod,
     runSync,
     spawnDetached: deps.spawnDetached,

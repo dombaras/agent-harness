@@ -637,6 +637,9 @@ test("deploy ships .agents/skills.json and .agents/plugins/agent-harness with ch
     ".agents/plugins/agent-harness/hooks.json",
     ".agents/plugins/agent-harness/hooks/agy-guard.js",
     ".agents/plugins/agent-harness/rules/AGENTS.md",
+    ".agents/workflows/persona_dispatch.py",
+    ".agents/workflows/feature_pipeline.py",
+    "scripts/qa/agy-persona-lib.js",
     "scripts/qa/agy-settings-merge.js",
   ];
   const cfg = JSON.parse(fs.readFileSync(path.join(target, ".harness.json"), "utf8"));
@@ -815,8 +818,10 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   }
   const skillsLink = path.join(dogDir, ".agents", "skills.json");
   const pluginLink = path.join(dogDir, ".agents", "plugins", "agent-harness");
+  const workflowsLink = path.join(dogDir, ".agents", "workflows");
   assert.ok(fs.lstatSync(skillsLink).isSymbolicLink(), ".agents/skills.json symlinked");
   assert.ok(fs.lstatSync(pluginLink).isSymbolicLink(), ".agents/plugins/agent-harness symlinked");
+  assert.ok(fs.lstatSync(workflowsLink).isSymbolicLink(), ".agents/workflows symlinked");
 
   console.log = () => {};
   try {
@@ -826,6 +831,7 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   }
   assert.ok(!fs.existsSync(skillsLink), ".agents/skills.json removed");
   assert.ok(!fs.existsSync(pluginLink), ".agents/plugins/agent-harness removed");
+  assert.ok(!fs.existsSync(workflowsLink), ".agents/workflows removed");
 
   // doctor reports agy cleanly both when absent and when present on PATH.
   const docRepo = tmpdir("agy-doctor-");
@@ -842,11 +848,14 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   const fakeAgy = path.join(fakeBin, "agy");
   fs.writeFileSync(fakeAgy, "#!/bin/sh\necho 'agy 1.5.19'\n", { mode: 0o755 });
   fs.mkdirSync(path.join(docRepo, ".agents", "plugins", "agent-harness"), { recursive: true });
+  fs.mkdirSync(path.join(docRepo, ".agents", "workflows"), { recursive: true });
   fs.writeFileSync(path.join(docRepo, ".agents", "skills.json"), '{"entries":[]}\n');
   fs.writeFileSync(
     path.join(docRepo, ".agents", "plugins", "agent-harness", "hooks.json"),
     "{}\n"
   );
+  fs.writeFileSync(path.join(docRepo, ".agents", "workflows", "persona_dispatch.py"), "# stub\n");
+  fs.writeFileSync(path.join(docRepo, ".agents", "workflows", "feature_pipeline.py"), "# stub\n");
   const presentRes = spawnSync(process.execPath, [cli, "doctor", "--target", docRepo], {
     encoding: "utf8",
     env: {
