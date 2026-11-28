@@ -26,6 +26,8 @@
 
 ## Unreleased
 
+- Added [docs/unified-runtime-roadmap.md](docs/unified-runtime-roadmap.md) and the `unified-runtime` backlog epic (`F-088`–`F-092`) defining the unified OpenCode + Antigravity CLI (`agy`) core-plus-adapter architecture and bootstrap-first roadmap.
+
 - Self-healing now supports bounded T0 repair and T1 assist preparation with an audit trail, a consecutive-failure breaker, and an in-flight kill switch; it does not auto-merge. (F-078)
 
 - Self-healing loop Phase 1 (detect & route): `heal watch` (and one pass of `heal run`) reads the nightly report, gate ledger, and doctor/drift facts, normalizes and dedupes by source+environment+signature, classifies and routes one deterministic playbook or `escalate`, and writes a bounded reproduce-first prompt. Exactly one board row per signature (`[heal:<source>:<sig8>]`, link on repeat, reopen an archived signature), `--no-board` for ledger-only, and the kill switch is checked before every poll. Still read-only: no repair, no auto-land, no product-code write. (F-077)
