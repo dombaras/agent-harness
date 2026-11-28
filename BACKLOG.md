@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-090 | unified-runtime | Unified runtime Phase 3 (cross-CLI telemetry & model optimization): add scripts/qa/agy-store-lib.js reading ~/.gemini/antigravity-cli/{conversation_summaries.db,brain/*/transcript.jsonl} and unify provider-stats.js, session-recon.js, report.js, and kpi-lib.js across OpenCode and agy (--runtime opencode/agy/all) including Orchestrator (Neon) and persona efficiency metrics. | .agents/handoffs/F-090.md (worktree: ../.worktrees/agent-harness/f-090; branch: f-090) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-080 | P1 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | .agents/features/F-080/gap-analysis.md (signal-producer/scheduler gap inventory + phased closure plan) | ? |
-| F-090 | P1 | unified-runtime | Unified runtime Phase 3 (cross-CLI telemetry & model optimization): add scripts/qa/agy-store-lib.js reading ~/.gemini/antigravity-cli/{conversation_summaries.db,brain/*/transcript.jsonl} and unify provider-stats.js, session-recon.js, report.js, and kpi-lib.js across OpenCode and agy (--runtime opencode/agy/all) including Orchestrator (Neon) and persona efficiency metrics. | docs/unified-runtime-roadmap.md §Phase 3; F-083/F-084 deferred Phase 2 telemetry | F-089 |
 | F-091 | P1 | unified-runtime | Unified runtime Phase 4 (agy runtime governance & bounded-context auto-resume): add PreToolUse overwrite worktree reroot, PostToolUse/PreInvocation loop/no-state/turn-band tracking writing .agents/context-resume.json (aligned with F-082), bounded Stop-hook inner verification continuation, and stream-json parsing in agent-harness run --agent agy. | docs/unified-runtime-roadmap.md §Phase 4; .agents/guard-events.jsonl parity gap (agy 10 vs opencode 2665 events) | F-090 |
 | F-069 | P2 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | .agents/features/feedback-loop/plan.md §Phase 4; phase4-plan.md | ? |
 | F-073 | P2 | parallel-orchestration | Parallel orchestrator Phases 2-4: read-only scout parallelism, second builder on disjoint contracts (trial merge + schema lock), adaptive AIMD admission, coalesced UAT deploy, orchestrate report + 5-feature pilot | .agents/features/parallel-feature-orchestrator/plan.md §Phase 2-4; F-068 Phases 0+1 shipped as 0.6.3 | ? |
