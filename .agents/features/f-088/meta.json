@@ -1,0 +1,7 @@
+{
+  "id": "F-088",
+  "slug": "agy-hook-stability-dialect",
+  "kind": "feature",
+  "requiresDiagnosis": false,
+  "risk": "medium"
+}
