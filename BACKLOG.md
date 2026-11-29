@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-090 | unified-runtime | Unified runtime Phase 3 (cross-CLI telemetry & model optimization): add scripts/qa/agy-store-lib.js reading ~/.gemini/antigravity-cli/{conversation_summaries.db,brain/*/transcript.jsonl} and unify provider-stats.js, session-recon.js, report.js, and kpi-lib.js across OpenCode and agy (--runtime opencode/agy/all) including Orchestrator (Neon) and persona efficiency metrics. | .agents/handoffs/F-090.md (worktree: ../.worktrees/agent-harness/f-090; branch: f-090) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -177,6 +176,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-088 | unified-runtime | Unified runtime Phase 1 (agy hook stability & dialect hygiene): fix freshness.js SessionStart proto panic (strip metadata.user_markdown), move slow npm/update checks off synchronous hook path, and emit agy-native read_file(Path, StartLine, EndLine) hints in context-guard-core/agy-guard without altering OpenCode wording. | shipped |
 | F-089 | unified-runtime | Unified runtime Phase 2 (enforced agy personas via run_workflow): ship templates/.agents/workflows/{persona_dispatch.py,feature_pipeline.py} with dispatch-persona.js preflight and JSON-schema finish outputs, enforce persona path-glob write ACLs and parent/child lease handling in agy-guard.js, and keep OpenCode's 16 .opencode/agents/*.md untouched with zero cross-CLI prefix bytes. | shipped |
 | F-082 | ? | Auto-resume at the turn-band checkpoint: arm the context-resume marker when the soft turn budget (60) fires, and carry the exact handoff file (batch handoffs like F-373-390) in the marker so the TUI/runner seeds from it instead of a shipped per-feature handoff. | shipped |
+| F-090 | unified-runtime | Unified runtime Phase 3 (cross-CLI telemetry & model optimization): add scripts/qa/agy-store-lib.js reading ~/.gemini/antigravity-cli/{conversation_summaries.db,brain/*/transcript.jsonl} and unify provider-stats.js, session-recon.js, report.js, and kpi-lib.js across OpenCode and agy (--runtime opencode/agy/all) including Orchestrator (Neon) and persona efficiency metrics. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
