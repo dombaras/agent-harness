@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|edit_file|write_file|read_file",
+        "matcher": "run_command|edit_file|write_file|read_file|view_file|replace_file_content|multi_replace_file_content|write_to_file",
         "hooks": [
           {
             "type": "command",
@@ -17,6 +17,25 @@
             "timeout": 10
           }
         ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|edit_file|write_file|read_file|view_file|replace_file_content|multi_replace_file_content|write_to_file|update_steps|run_workflow|invoke_subagent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/agy-guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/agy-guard.js",
+        "timeout": 10
       }
     ],
     "Stop": [

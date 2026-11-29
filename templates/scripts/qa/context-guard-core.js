@@ -15,6 +15,8 @@
  * re-exports its state-doc decision so the plugin has one import.
  */
 
+const path = require("path");
+const os = require("os");
 const outlineLib = require("./outline-lib.js");
 
 const DEFAULT_TURNS = Object.freeze({
@@ -197,7 +199,7 @@ function modelLabel(info) {
  * dispatches (retries are governed by the bounded-retry ladder), batched calls,
  * board listings, the session join-key lookup, and the documented serve.js
  * health polling. */
-const EXEMPT_TOOLS = new Set(["todowrite", "todo", "skill", "question", "task", "subagent", "batch", "backlog_list", "session_info"]);
+const EXEMPT_TOOLS = new Set(["todowrite", "todo", "skill", "question", "task", "subagent", "batch", "backlog_list", "session_info", "update_steps", "task_boundary", "notify_user"]);
 
 const SERVE_POLL = /serve\.js\s+(list|status)\b/;
 
@@ -210,7 +212,8 @@ const SERVE_POLL = /serve\.js\s+(list|status)\b/;
  * work, so none of them is a spin. `skill`/`webfetch`/`websearch` stay reads. */
 const MATERIAL_TOOLS = new Set([
   "write", "edit", "patch", "multiedit", "apply_patch",
-  "task", "subagent",
+  "edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file", "sed_file",
+  "task", "subagent", "run_workflow", "invoke_subagent",
   "artifact", "automation", "image-generate",
 ]);
 const MATERIAL_BASH_RE =
@@ -220,6 +223,7 @@ function isMaterial(tool, args) {
   const name = String(tool || "").toLowerCase();
   if (MATERIAL_TOOLS.has(name)) return true;
   if (name === "bash" || name === "shell") return MATERIAL_BASH_RE.test(String(args?.command || ""));
+  if (name === "run_command") return MATERIAL_BASH_RE.test(String(args?.CommandLine || args?.command || ""));
   return false;
 }
 
@@ -288,6 +292,7 @@ function bandText(band) {
 function guardTexts(state, thresholds, opts) {
   const isAgy = normalizeRuntime(opts) === "agy";
   const readTexts = isAgy ? AGY_READ_TEXTS : READ_TEXTS;
+  const todoTexts = isAgy ? AGY_TODO_TEXTS : TODO_TEXTS;
   const texts = [];
   const band = pressureBand(state, thresholds);
   if (band) {
@@ -301,9 +306,9 @@ function guardTexts(state, thresholds, opts) {
   if (state?.inspectPending) texts.push(isAgy ? AGY_INSPECT_TEXT : INSPECT_TEXT);
   if (state?.readPending && readTexts[state.readPending]) texts.push(readTexts[state.readPending]);
   if (state?.dumpPending) texts.push(DUMP_TEXT);
-  if (state?.editMissPending) texts.push(EDIT_MISS_TEXT);
+  if (state?.editMissPending) texts.push(isAgy ? AGY_EDIT_MISS_TEXT : EDIT_MISS_TEXT);
   if (state?.gateRerunPending) texts.push(GATE_RERUN_TEXT);
-  if (state?.todoPending && TODO_TEXTS[state.todoPending]) texts.push(TODO_TEXTS[state.todoPending]);
+  if (state?.todoPending && todoTexts[state.todoPending]) texts.push(todoTexts[state.todoPending]);
   if (state?.waitPending) texts.push(isAgy ? AGY_WAIT_TEXT : WAIT_TEXT);
   if (state?.personaHintPending) texts.push(personaHintText(state.personaHintPending));
   return texts;
@@ -340,7 +345,10 @@ const PERSONA_HINTS = Object.freeze([
   { persona: "docs", re: /(^|\/)(README|CHANGELOG)\.md$/, surface: "human-facing docs" },
 ]);
 
-const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"]);
+const EDIT_TOOLS = new Set([
+  "edit", "write", "patch", "multiedit", "apply_patch",
+  "edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file",
+]);
 
 function normalizeHintPath(filePath) {
   return String(filePath || "")
@@ -372,7 +380,7 @@ function personaHintText(hint) {
 function armPersonaHint(state, tool, args) {
   if (state.personaHintFlagged) return { firstFlag: false };
   if (!EDIT_TOOLS.has(String(tool || "").toLowerCase())) return { firstFlag: false };
-  const raw = args && (args.filePath || args.file_path || args.path);
+  const raw = args && (args.Path || args.TargetFile || args.filePath || args.file_path || args.path);
   const hint = personaHintFor(raw);
   if (!hint) return { firstFlag: false };
   state.personaHintFlagged = true;
@@ -426,9 +434,14 @@ function shortHash(text) {
 
 function isLoopExempt(tool, args) {
   const name = String(tool || "");
-  if (EXEMPT_TOOLS.has(name)) return true;
-  if (name === "bash" || name === "shell") {
+  if (EXEMPT_TOOLS.has(name) || EXEMPT_TOOLS.has(name.toLowerCase())) return true;
+  const lower = name.toLowerCase();
+  if (lower === "bash" || lower === "shell") {
     const command = String(args?.command || "");
+    if (SERVE_POLL.test(command)) return true;
+  }
+  if (lower === "run_command") {
+    const command = String(args?.CommandLine || args?.command || "");
     if (SERVE_POLL.test(command)) return true;
   }
   return false;
@@ -437,6 +450,9 @@ function isLoopExempt(tool, args) {
 function loopKey(tool, args) {
   return String(tool || "") + ":" + stableStringify(args ?? {});
 }
+
+const SESSION_STATE_SCHEMA = 1;
+const MAX_PERSISTED_KEYS = 500;
 
 function createSessionState() {
   return {
@@ -508,7 +524,192 @@ function createSessionState() {
     todoNoCurrentFlaggedAt: -1,
     todoCloseFlagged: false,
     todoPending: null, // "missing" | "stale" | "invalid" | "nocurrent" | "close"
+    // persistent cross-hook governance fields (agy F-091)
+    startedAt: null,
+    baselineCheckpointCount: null,
+    codeModified: false,
+    codeModifiedSinceGate: false,
+    lastGatePassed: false,
+    lastGateAt: null,
+    stopContinuations: 0,
+    resumePending: false,
+    resumeArmed: false,
+    lastInjectedHash: null,
   };
+}
+
+function serializeSessionState(state) {
+  const s = state && typeof state === "object" ? state : createSessionState();
+  const setToArr = (val, limit) => {
+    const arr = val instanceof Set ? [...val] : Array.isArray(val) ? val.slice() : [];
+    return limit && arr.length > limit ? arr.slice(-limit) : arr;
+  };
+  const mapToObj = (val, limit) => {
+    const entries =
+      val instanceof Map
+        ? [...val.entries()]
+        : val && typeof val === "object" && !Array.isArray(val)
+          ? Object.entries(val)
+          : [];
+    const sliced = limit && entries.length > limit ? entries.slice(-limit) : entries;
+    return Object.fromEntries(sliced);
+  };
+  return {
+    schema: SESSION_STATE_SCHEMA,
+    turns: Number(s.turns) || 0,
+    assistantIds: setToArr(s.assistantIds, MAX_PERSISTED_KEYS),
+    band: s.band || null,
+    requestLevel: s.requestLevel || null,
+    requestTokens: Number.isFinite(s.requestTokens) ? s.requestTokens : null,
+    toolCounts: mapToObj(s.toolCounts, MAX_PERSISTED_KEYS),
+    flaggedLoops: setToArr(s.flaggedLoops),
+    loopPending: Boolean(s.loopPending),
+    fundsPending: Boolean(s.fundsPending),
+    fundsNotice: s.fundsNotice || null,
+    materialSeen: Boolean(s.materialSeen),
+    noStateTurns: Number(s.noStateTurns) || 0,
+    noStatePending: Boolean(s.noStatePending),
+    lastFailureKey: s.lastFailureKey || null,
+    consecutiveFailures: Number(s.consecutiveFailures) || 0,
+    failurePending: Boolean(s.failurePending),
+    failureFlagged: Boolean(s.failureFlagged),
+    inspectPending: Boolean(s.inspectPending),
+    inspectFlagged: Boolean(s.inspectFlagged),
+    inspectCount: Number(s.inspectCount) || 0,
+    inspectFlaggedAt: Number(s.inspectFlaggedAt) || 0,
+    inspectLastHead: s.inspectLastHead || null,
+    readSeen: setToArr(s.readSeen, MAX_PERSISTED_KEYS),
+    readNotices: setToArr(s.readNotices),
+    readPending: s.readPending || null,
+    dumpPending: Boolean(s.dumpPending),
+    dumpFlagged: Boolean(s.dumpFlagged),
+    editMissPending: Boolean(s.editMissPending),
+    editMissFlagged: Boolean(s.editMissFlagged),
+    gateRuns: mapToObj(s.gateRuns),
+    gateRerunPending: Boolean(s.gateRerunPending),
+    gateRerunFlagged: setToArr(s.gateRerunFlagged),
+    waitPending: Boolean(s.waitPending),
+    waitFlagged: Boolean(s.waitFlagged),
+    personaHintPending: s.personaHintPending || null,
+    personaHintFlagged: Boolean(s.personaHintFlagged),
+    blockedInspectHeads: setToArr(s.blockedInspectHeads),
+    blockedPollKinds: setToArr(s.blockedPollKinds),
+    orientPending: Boolean(s.orientPending),
+    orientText: s.orientText || null,
+    materialCalls: Number(s.materialCalls) || 0,
+    todos: Array.isArray(s.todos) ? s.todos : null,
+    todoUpdatedAtCalls: Number(s.todoUpdatedAtCalls) || 0,
+    todoUsed: Boolean(s.todoUsed),
+    todoMissingFlaggedAt: Number.isFinite(s.todoMissingFlaggedAt) ? s.todoMissingFlaggedAt : -1,
+    todoStaleFlaggedAt: Number.isFinite(s.todoStaleFlaggedAt) ? s.todoStaleFlaggedAt : -1,
+    todoInvalidFlaggedAt: Number.isFinite(s.todoInvalidFlaggedAt) ? s.todoInvalidFlaggedAt : -1,
+    todoNoCurrentFlaggedAt: Number.isFinite(s.todoNoCurrentFlaggedAt) ? s.todoNoCurrentFlaggedAt : -1,
+    todoCloseFlagged: Boolean(s.todoCloseFlagged),
+    todoPending: s.todoPending || null,
+    startedAt: Number.isFinite(s.startedAt) ? s.startedAt : null,
+    baselineCheckpointCount: Number.isFinite(s.baselineCheckpointCount) ? s.baselineCheckpointCount : null,
+    codeModified: Boolean(s.codeModified),
+    codeModifiedSinceGate: Boolean(s.codeModifiedSinceGate),
+    lastGatePassed: Boolean(s.lastGatePassed),
+    lastGateAt: Number.isFinite(s.lastGateAt) ? s.lastGateAt : null,
+    stopContinuations: Number(s.stopContinuations) || 0,
+    resumePending: Boolean(s.resumePending),
+    resumeArmed: Boolean(s.resumeArmed),
+    lastInjectedHash: s.lastInjectedHash || null,
+  };
+}
+
+function deserializeSessionState(raw) {
+  const base = createSessionState();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return base;
+  const toSet = (v) => new Set(Array.isArray(v) ? v.map((x) => String(x)) : []);
+  const numOr = (v, fallback) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : fallback);
+
+  base.turns = Math.max(0, numOr(raw.turns, 0));
+  base.assistantIds = toSet(raw.assistantIds);
+  base.band = typeof raw.band === "string" ? raw.band : null;
+  base.requestLevel = typeof raw.requestLevel === "string" ? raw.requestLevel : null;
+  base.requestTokens = numOr(raw.requestTokens, null);
+
+  if (raw.toolCounts && typeof raw.toolCounts === "object" && !Array.isArray(raw.toolCounts)) {
+    for (const [k, v] of Object.entries(raw.toolCounts)) {
+      if (Number.isFinite(Number(v))) base.toolCounts.set(k, Number(v));
+    }
+  }
+  base.flaggedLoops = toSet(raw.flaggedLoops);
+  base.loopPending = Boolean(raw.loopPending);
+  base.fundsPending = Boolean(raw.fundsPending);
+  base.fundsNotice = typeof raw.fundsNotice === "string" ? raw.fundsNotice : null;
+
+  base.materialSeen = Boolean(raw.materialSeen);
+  base.noStateTurns = Math.max(0, numOr(raw.noStateTurns, 0));
+  base.noStatePending = Boolean(raw.noStatePending);
+
+  base.lastFailureKey = typeof raw.lastFailureKey === "string" ? raw.lastFailureKey : null;
+  base.consecutiveFailures = Math.max(0, numOr(raw.consecutiveFailures, 0));
+  base.failurePending = Boolean(raw.failurePending);
+  base.failureFlagged = Boolean(raw.failureFlagged);
+
+  base.inspectPending = Boolean(raw.inspectPending);
+  base.inspectFlagged = Boolean(raw.inspectFlagged);
+  base.inspectCount = Math.max(0, numOr(raw.inspectCount, 0));
+  base.inspectFlaggedAt = Math.max(0, numOr(raw.inspectFlaggedAt, 0));
+  base.inspectLastHead = typeof raw.inspectLastHead === "string" ? raw.inspectLastHead : null;
+
+  base.readSeen = toSet(raw.readSeen);
+  base.readNotices = toSet(raw.readNotices);
+  base.readPending = typeof raw.readPending === "string" ? raw.readPending : null;
+  base.dumpPending = Boolean(raw.dumpPending);
+  base.dumpFlagged = Boolean(raw.dumpFlagged);
+  base.editMissPending = Boolean(raw.editMissPending);
+  base.editMissFlagged = Boolean(raw.editMissFlagged);
+
+  if (raw.gateRuns && typeof raw.gateRuns === "object" && !Array.isArray(raw.gateRuns)) {
+    for (const [k, v] of Object.entries(raw.gateRuns)) {
+      if (v && typeof v === "object") {
+        base.gateRuns.set(k, {
+          count: Math.max(0, numOr(v.count, 0)),
+          atFlag: Math.max(0, numOr(v.atFlag, 0)),
+        });
+      }
+    }
+  }
+  base.gateRerunPending = Boolean(raw.gateRerunPending);
+  base.gateRerunFlagged = toSet(raw.gateRerunFlagged);
+
+  base.waitPending = Boolean(raw.waitPending);
+  base.waitFlagged = Boolean(raw.waitFlagged);
+  base.personaHintPending =
+    raw.personaHintPending && typeof raw.personaHintPending === "object" ? raw.personaHintPending : null;
+  base.personaHintFlagged = Boolean(raw.personaHintFlagged);
+  base.blockedInspectHeads = toSet(raw.blockedInspectHeads);
+  base.blockedPollKinds = toSet(raw.blockedPollKinds);
+  base.orientPending = Boolean(raw.orientPending);
+  base.orientText = typeof raw.orientText === "string" ? raw.orientText : null;
+
+  base.materialCalls = Math.max(0, numOr(raw.materialCalls, 0));
+  base.todos = Array.isArray(raw.todos) ? normalizeTodos(raw.todos) : null;
+  base.todoUpdatedAtCalls = Math.max(0, numOr(raw.todoUpdatedAtCalls, 0));
+  base.todoUsed = Boolean(raw.todoUsed);
+  base.todoMissingFlaggedAt = numOr(raw.todoMissingFlaggedAt, -1);
+  base.todoStaleFlaggedAt = numOr(raw.todoStaleFlaggedAt, -1);
+  base.todoInvalidFlaggedAt = numOr(raw.todoInvalidFlaggedAt, -1);
+  base.todoNoCurrentFlaggedAt = numOr(raw.todoNoCurrentFlaggedAt, -1);
+  base.todoCloseFlagged = Boolean(raw.todoCloseFlagged);
+  base.todoPending = typeof raw.todoPending === "string" ? raw.todoPending : null;
+
+  base.startedAt = numOr(raw.startedAt, null);
+  base.baselineCheckpointCount = numOr(raw.baselineCheckpointCount, null);
+  base.codeModified = Boolean(raw.codeModified);
+  base.codeModifiedSinceGate = Boolean(raw.codeModifiedSinceGate);
+  base.lastGatePassed = Boolean(raw.lastGatePassed);
+  base.lastGateAt = numOr(raw.lastGateAt, null);
+  base.stopContinuations = Math.max(0, numOr(raw.stopContinuations, 0));
+  base.resumePending = Boolean(raw.resumePending);
+  base.resumeArmed = Boolean(raw.resumeArmed);
+  base.lastInjectedHash = typeof raw.lastInjectedHash === "string" ? raw.lastInjectedHash : null;
+
+  return base;
 }
 
 /* Record an assistant message. `message.updated` fires repeatedly per message,
@@ -695,26 +896,56 @@ const TODO_TEXTS = Object.freeze({
   close: TODO_CLOSE_TEXT,
 });
 
-const TODO_STATUSES = new Set(["pending", "in_progress", "completed", "cancelled"]);
+const AGY_TODO_USE_TEXT =
+  "TODO GUARD — this is multi-step work but no checklist has been written. Create it now with `update_steps`: one item per discrete step, exactly ONE item `in_progress` (the step you are doing now), the rest `pending`. Keep the list in step, and mark each item `done` immediately after its own verification step. Skip this only for genuinely single-step work.";
+const AGY_TODO_STALE_TEXT =
+  "TODO GUARD — the checklist is behind the work: several material steps have run since it was last written. Rewrite it now with `update_steps`: mark finished items `done`, exactly ONE current item `in_progress`, and add any newly discovered step as `pending`. A stale list is worse than no list.";
+const AGY_TODO_INVALID_TEXT =
+  "TODO GUARD — the checklist has more than one `in_progress` item. Keep exactly ONE item `in_progress` (the step actually being worked now); mark the others `pending` or `done` in the next `update_steps` call so the checklist reflects real progress.";
+const AGY_TODO_NOCURRENT_TEXT =
+  "TODO GUARD — the checklist has open items but NO `in_progress` item, so it cannot show what is being worked now. Rewrite it with `update_steps`: mark the step you are actually on `in_progress`, keep the rest `pending` (or `done`), and never leave the list with zero currents while work remains.";
+const AGY_TODO_CLOSE_TEXT =
+  "TODO GUARD — the context is at a wrap-up band but the checklist still has open items. Before you checkpoint/report, close the list with `update_steps`: mark every finished item `done` and leave only genuinely unfinished work `pending`/`in_progress` (with the blocker named). Do not hand back a task with completed work still shown as open.";
 
-/* Normalize a `todowrite` payload. Returns null for a shape that is not a list
- * (never inventing a list from garbage); an empty array is a deliberate clear. */
+const AGY_TODO_TEXTS = Object.freeze({
+  missing: AGY_TODO_USE_TEXT,
+  stale: AGY_TODO_STALE_TEXT,
+  invalid: AGY_TODO_INVALID_TEXT,
+  nocurrent: AGY_TODO_NOCURRENT_TEXT,
+  close: AGY_TODO_CLOSE_TEXT,
+});
+
+const TODO_STATUSES = new Set(["pending", "in_progress", "completed", "cancelled"]);
+const AGY_TODO_STATUS_MAP = Object.freeze({
+  done: "completed",
+  skipped: "cancelled",
+  failed: "cancelled",
+});
+
+/* Normalize a `todowrite` / `update_steps` payload. Returns null for a shape
+ * that is not a list (never inventing a list from garbage); an empty array is
+ * a deliberate clear. */
 function normalizeTodos(value) {
   if (!Array.isArray(value)) return null;
   return value
     .filter((t) => t && typeof t === "object")
-    .map((t) => ({
-      content: String(t.content ?? t.text ?? "").trim(),
-      status: TODO_STATUSES.has(String(t.status)) ? String(t.status) : "pending",
-      priority: t.priority ?? null,
-    }))
+    .map((t) => {
+      const rawStatus = String(t.status || "");
+      const mapped = AGY_TODO_STATUS_MAP[rawStatus] || rawStatus;
+      return {
+        content: String(t.content ?? t.text ?? t.title ?? "").trim(),
+        status: TODO_STATUSES.has(mapped) ? mapped : "pending",
+        priority: t.priority ?? null,
+      };
+    })
     .filter((t) => t.content.length > 0);
 }
 
-/* Record a `todowrite` call. Also called for an intentional empty list (a clear).
- * Returns counts the plugin logs; nothing here can fail a tool call. */
+/* Record a `todowrite` or `update_steps` call. Also called for an intentional
+ * empty list (a clear). Returns counts the plugin logs; nothing here can fail a
+ * tool call. */
 function noteTodoWrite(state, args) {
-  const list = normalizeTodos(args?.todos);
+  const list = normalizeTodos(args?.todos ?? args?.steps);
   if (list === null) return { recorded: false, count: 0, inProgress: 0, open: 0 };
   state.todos = list;
   state.todoUsed = true;
@@ -1618,6 +1849,9 @@ function noteInspect(state, head, rearmEvery) {
 const EDIT_MISS_TEXT =
   "TOOL GUARD — an edit/write targeted a path that does not exist (a guessed or stale path). Check `.agents/memory/locations.md` (the canonical locations index) or use `Glob` to find the real path before editing again — never re-hunt or guess. If the file moved, locate it first, then edit the real path.";
 
+const AGY_EDIT_MISS_TEXT =
+  "TOOL GUARD — an edit/write targeted a path that does not exist (a guessed or stale path). Check `.agents/memory/locations.md` (the canonical locations index) or use `npm run search` / `git grep` to find the real path before editing again — never re-hunt or guess. If the file moved, locate it first, then edit the real path.";
+
 function noteEditAfter(state, failed) {
   if (!failed) return { firstFlag: false };
   if (state.editMissFlagged) return { firstFlag: false };
@@ -1850,11 +2084,170 @@ function shouldWriteContextResume(level) {
   );
 }
 
+/* ------------------------------------------- agy worktree reroot & Stop gate
+ *
+ * Antigravity (`agy`) has no `workdir` parameter on `run_command` and resolves
+ * relative `edit_file` paths against the workspace the CLI launched in. When a
+ * primary session owns a linked feature worktree (`.serve/sessions/<sid>.worktree`),
+ * `PreToolUse` uses `overwrite` to rewrite commands and code file targets into
+ * that worktree rather than blocking with a main-checkout error.
+ */
+function shellQuotePath(p) {
+  const s = String(p || "");
+  if (/^[A-Za-z0-9_./:-]+$/.test(s)) return s;
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+function expandHomeDir(p, homeDir) {
+  const s = String(p || "").trim();
+  if (!s) return "";
+  const home = homeDir || os.homedir();
+  if (s === "~") return home;
+  if (s.startsWith("~/") || s.startsWith("~\\")) return path.join(home, s.slice(2));
+  return s;
+}
+
+function isSameOrChildPath(candidate, parent) {
+  const a = normalizeRootPath(candidate);
+  const b = normalizeRootPath(parent);
+  if (!a || !b) return false;
+  if (process.platform === "win32" || /^[a-z]:\//i.test(a) || /^[a-z]:\//i.test(b)) {
+    const la = a.toLowerCase();
+    const lb = b.toLowerCase();
+    return la === lb || la.startsWith(lb + "/");
+  }
+  return a === b || a.startsWith(b + "/");
+}
+
+function rewriteAgyCommandForWorktree(command, worktreeDir, mainRoot) {
+  const cmd = String(command || "");
+  const wtRaw = String(worktreeDir || "").trim();
+  if (!cmd || !wtRaw) return null;
+  const wt = path.resolve(expandHomeDir(wtRaw));
+  const main = mainRoot ? path.resolve(expandHomeDir(mainRoot)) : null;
+
+  const cd = rerootBash(cmd);
+  if (cd) {
+    const target = path.resolve(expandHomeDir(cd.workdir));
+    if (isSameOrChildPath(target, wt)) return null;
+    if (main && isSameOrChildPath(target, main)) {
+      return { command: `cd ${shellQuotePath(wt)} && ${cd.command}`, via: "isolate" };
+    }
+    return null;
+  }
+
+  let alreadyInWorktree = false;
+  let gitRewritten = false;
+  const gitPat = /(\bgit\s+(?:-C|--work-tree[= ])\s*)("([^"]*)"|'([^']*)'|(\S+))/g;
+  const rewrittenGit = cmd.replace(gitPat, (full, pre, quotedOrBare, dq, sq, bare) => {
+    const rawDir = dq ?? sq ?? bare ?? "";
+    const resolvedDir = main ? path.resolve(main, expandHomeDir(rawDir)) : path.resolve(expandHomeDir(rawDir));
+    if (isSameOrChildPath(resolvedDir, wt)) {
+      alreadyInWorktree = true;
+      return full;
+    }
+    if (main && (rawDir === "." || isSameOrChildPath(resolvedDir, main))) {
+      gitRewritten = true;
+      return pre + shellQuotePath(wt);
+    }
+    return full;
+  });
+
+  if (gitRewritten) return { command: rewrittenGit, via: "isolate" };
+  if (alreadyInWorktree) return null;
+
+  return {
+    command: `cd ${shellQuotePath(wt)} && ${cmd}`,
+    via: isCodeMutationCommand(cmd) ? "isolate" : "worktree",
+  };
+}
+
+function rewriteAgyFilePathForWorktree(rawPath, mainRoot, worktreeDir, homeDir) {
+  const raw = String(rawPath || "").trim();
+  const main = String(mainRoot || "").trim();
+  const wt = String(worktreeDir || "").trim();
+  if (!raw || !main || !wt) return null;
+
+  const resolvedMain = path.resolve(expandHomeDir(main, homeDir));
+  const resolvedWt = path.resolve(expandHomeDir(wt, homeDir));
+  const absTarget = path.resolve(resolvedMain, expandHomeDir(raw, homeDir));
+  if (isSameOrChildPath(absTarget, resolvedWt)) return null;
+
+  const rel = path.relative(resolvedMain, absTarget).replace(/\\/g, "/");
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  if (!isCodePath(rel) || isAllowedWriteTarget(rel)) return null;
+
+  return { path: path.join(resolvedWt, rel), rel, via: "isolate" };
+}
+
+const DEFAULT_MAX_STOP_CONTINUATIONS = 1;
+const STOP_TERMINAL_REASONS = new Set([
+  "ERROR",
+  "USER_CANCELED",
+  "MAX_INVOCATIONS",
+  "MAX_FORCED_INVOCATIONS",
+  "MAX_TOKEN_BUDGET_EXCEEDED",
+  "TERMINAL_CUSTOM_HOOK",
+]);
+
+function isVerificationGateCommand(command) {
+  const cmd = String(command || "");
+  if (!cmd) return false;
+  if (gateKey(cmd) != null) return true;
+  return /\brun-gates\.js\b|\bnpm\s+test\b|\bnode\s+(?:--test\b|tests\/run\.js\b)/.test(cmd);
+}
+
+function shouldContinueOnStop(input) {
+  const s = input && typeof input === "object" ? input : {};
+  const maxRaw = Number(s.maxContinuations);
+  const cap = Number.isFinite(maxRaw) && maxRaw >= 0 ? maxRaw : DEFAULT_MAX_STOP_CONTINUATIONS;
+  const reasonUpper = s.terminationReason ? String(s.terminationReason).toUpperCase() : "";
+
+  if (
+    s.disabled === true ||
+    s.isChild === true ||
+    s.fullyIdle === false ||
+    s.continuationActive === true ||
+    (reasonUpper && STOP_TERMINAL_REASONS.has(reasonUpper)) ||
+    (Number(s.stopContinuations) || 0) >= cap ||
+    bandRank(s.band) >= BAND_RANK.checkpoint
+  ) {
+    return { continue: false, kind: null, reason: null };
+  }
+
+  if (s.codeModifiedSinceGate === true) {
+    const ckptHint =
+      s.hasFeature && !s.hasResumableCheckpoint
+        ? ` and record a compact checkpoint (\`node scripts/checkpoint.js write --feature ${s.feature} ...\`)`
+        : "";
+    return {
+      continue: true,
+      kind: "verify-gate",
+      reason:
+        "HARNESS STOP GUARD — code files were modified without a passing verification gate since the last edit. " +
+        `Run \`npm run test:quick\` (or \`node scripts/qa/run-gates.js --phase=quick\`) to confirm green${ckptHint} before finishing.`,
+    };
+  }
+
+  if (s.codeModified === true && s.hasFeature && !s.hasResumableCheckpoint) {
+    return {
+      continue: true,
+      kind: "missing-checkpoint",
+      reason:
+        `HARNESS STOP GUARD — code changes exist for ${s.feature} with no resumable checkpoint yet. ` +
+        `Write one compact checkpoint (\`node scripts/checkpoint.js write --feature ${s.feature} ...\`) before ending.`,
+    };
+  }
+
+  return { continue: false, kind: null, reason: null };
+}
+
 module.exports = {
   CONTEXT_RESUME_SCHEMA,
   CONTEXT_RESUME_REL,
   MAIN_RESUME_WINDOW_MS,
   MAIN_RESUME_AMBIGUITY_MS,
+  SESSION_STATE_SCHEMA,
   featureFromBranch,
   contextResumeMarker,
   shouldWriteContextResume,
@@ -1864,9 +2257,16 @@ module.exports = {
   DEFAULT_REQUEST,
   DEFAULT_TODO,
   TODO_TEXTS,
+  AGY_TODO_TEXTS,
+  AGY_TODO_USE_TEXT,
+  AGY_TODO_STALE_TEXT,
+  AGY_TODO_INVALID_TEXT,
+  AGY_TODO_NOCURRENT_TEXT,
+  AGY_TODO_CLOSE_TEXT,
   TODO_USE_TEXT,
   TODO_STALE_TEXT,
   TODO_INVALID_TEXT,
+  TODO_NOCURRENT_TEXT,
   TODO_CLOSE_TEXT,
   BAND_TEXT,
   GUARD_PROVENANCE,
@@ -1901,6 +2301,8 @@ module.exports = {
   isMaterial,
   loopKey,
   createSessionState,
+  serializeSessionState,
+  deserializeSessionState,
   noteAssistant,
   noteToolCall,
   noteToolResult,
@@ -1929,6 +2331,7 @@ module.exports = {
   WAIT_TEXT,
   AGY_WAIT_TEXT,
   EDIT_MISS_TEXT,
+  AGY_EDIT_MISS_TEXT,
   GATE_RERUN_TEXT,
   inspectBlockText,
   repeatInspectBlock,
@@ -1958,4 +2361,11 @@ module.exports = {
   clearOneShot,
   normalizeRootPath,
   ownsLocation,
+  shellQuotePath,
+  rewriteAgyCommandForWorktree,
+  rewriteAgyFilePathForWorktree,
+  DEFAULT_MAX_STOP_CONTINUATIONS,
+  STOP_TERMINAL_REASONS,
+  isVerificationGateCommand,
+  shouldContinueOnStop,
 };

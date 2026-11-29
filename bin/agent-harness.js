@@ -3196,6 +3196,33 @@ function runFeedbackLoop(target, flags, opts) {
     if (dryRun) {
       console.log(`  [dry-run] would run: ${runner.label}`);
       console.log(`  [dry-run] prompt: ${decision.prompt}`);
+    } else if (runner.agent === "agy") {
+      const r = spawnSync(runner.bin, runner.argsFor(decision.prompt), {
+        cwd: target,
+        stdio: ["inherit", "pipe", "pipe"],
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const rawExit = r.status == null ? 1 : r.status;
+      const classified = loop.classifyAgyPhaseResult({
+        stdout: String(r.stdout || ""),
+        stderr: String(r.stderr || ""),
+        exitCode: rawExit,
+        spawnError: r.error,
+      });
+      if (classified.parsed.events > 0) {
+        if (classified.parsed.response) {
+          const out = classified.parsed.response.endsWith("\n")
+            ? classified.parsed.response
+            : classified.parsed.response + "\n";
+          process.stdout.write(out);
+        }
+      } else if (r.stdout) {
+        process.stdout.write(String(r.stdout));
+      }
+      const errText = String(r.stderr || "") + (r.error ? "\n" + String(r.error.message || r.error) : "");
+      if (errText) process.stderr.write(errText);
+      lastExit = classified.ok ? 0 : rawExit || 1;
     } else {
       const r = spawnSync(runner.bin, runner.argsFor(decision.prompt), { cwd: target, stdio: "inherit" });
       lastExit = r.status == null ? 1 : r.status;
@@ -3216,12 +3243,18 @@ function resolveRunInvocation(flags = {}, env = process.env) {
     const bin = explicitBin || (whichBin("agy", ["--version"]).ok ? "agy" : null);
     const rawModel = flags["--model"] || env.HARNESS_AGY_MODEL || "";
     const resolvedModel = rawModel ? agySettings.resolveAgyModel(rawModel) : null;
-    const argsFor = (prompt) => ["-p", prompt, ...(resolvedModel ? ["--model", resolvedModel] : [])];
+    const argsFor = (prompt) => [
+      "-p",
+      prompt,
+      "--output-format",
+      "stream-json",
+      ...(resolvedModel ? ["--model", resolvedModel] : []),
+    ];
     const formattedModel =
       resolvedModel && /[\s()'"$&;|<>]/.test(resolvedModel)
         ? `"${resolvedModel.replace(/"/g, '\\"')}"`
         : resolvedModel;
-    const label = `${bin || "agy"} -p${formattedModel ? ` --model ${formattedModel}` : ""} <prompt>`;
+    const label = `${bin || "agy"} -p --output-format stream-json${formattedModel ? ` --model ${formattedModel}` : ""} <prompt>`;
     return { agent, bin, model: resolvedModel, argsFor, label };
   }
   const { resolveOpencode } = require(path.join(TEMPLATES_DIR, "scripts", "qa", "provider-stats.js"));
@@ -3363,6 +3396,76 @@ function runCommand(target, flags) {
     if (dryRun) {
       console.log(`  [dry-run] would run: ${runner.label}`);
       console.log(`  [dry-run] prompt: ${message}`);
+    } else if (runner.agent === "agy") {
+      const r = spawnSync(runner.bin, runner.argsFor(message), {
+        cwd: target,
+        stdio: ["inherit", "pipe", "pipe"],
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      const rawExit = r.status == null ? 1 : r.status;
+      const classified = loop.classifyAgyPhaseResult({
+        stdout: String(r.stdout || ""),
+        stderr: String(r.stderr || ""),
+        exitCode: rawExit,
+        spawnError: r.error,
+      });
+      if (classified.parsed.events > 0) {
+        if (classified.parsed.response) {
+          const out = classified.parsed.response.endsWith("\n")
+            ? classified.parsed.response
+            : classified.parsed.response + "\n";
+          process.stdout.write(out);
+        }
+      } else if (r.stdout) {
+        process.stdout.write(String(r.stdout));
+      }
+      const errText = String(r.stderr || "") + (r.error ? "\n" + String(r.error.message || r.error) : "");
+      if (errText) process.stderr.write(errText);
+      lastExit = !classified.ok && rawExit === 0 ? 1 : rawExit;
+      technicalFailure = classified.technicalFailure;
+      const resolvedHandoffPath =
+        marker && marker.handoff
+          ? path.join(handoffDir, path.basename(String(marker.handoff)))
+          : handoffPathFor(phaseFeature);
+      try {
+        const fb = fallback.writeFallbackCheckpoint({
+          root: target,
+          feature: phaseFeature,
+          handoffPath: resolvedHandoffPath,
+          sessionID: classified.sessionID || `agent-harness-run:phase-${phase}`,
+          stopReason: classified.contextOverflow
+            ? "context-overflow"
+            : lastExit === 0
+              ? "phase-exit"
+              : technicalFailure
+                ? "failed-technical"
+                : "failed",
+          baselineCount: priorCheckpointCount,
+          sessionStartedAt: phaseStartedAt,
+          filesChanged: fallback.gitFilesChanged(target),
+        });
+        if (!technicalFailure && (lastExit !== 0 || classified.contextOverflow)) {
+          const existingMarker = readMarker();
+          const freshMarker =
+            existingMarker &&
+            Number.isFinite(Date.parse(String(existingMarker.at || ""))) &&
+            Date.parse(String(existingMarker.at || "")) >= phaseStartedAt;
+          if (!freshMarker) {
+            writeMarker({
+              schema: 1,
+              feature: phaseFeature,
+              ...(resolvedHandoffPath ? { handoff: path.basename(resolvedHandoffPath) } : {}),
+              sessionID: classified.sessionID || "agent-harness-run",
+              at: new Date().toISOString(),
+              checkpoint_count: fb.count,
+              reason: classified.contextOverflow ? "context-overflow" : "auto-checkpoint",
+            });
+          }
+        }
+      } catch (error) {
+        process.stderr.write(`run: fallback checkpoint failed: ${error && error.message ? error.message : error}\n`);
+      }
     } else {
       const r = spawnSync(runner.bin, runner.argsFor(message), {
         cwd: target,

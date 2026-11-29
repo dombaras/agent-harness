@@ -122,7 +122,7 @@ function readLeases(root) {
   if (!fs.existsSync(dir)) return [];
   const out = [];
   for (const name of fs.readdirSync(dir)) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || name.endsWith(".state.json") || name.endsWith(".persona.json")) continue;
     const file = path.join(dir, name);
     let rec;
     try {
@@ -292,11 +292,13 @@ function touchLease(root, sessionID, meta = {}) {
 }
 
 function clearLease(root, sessionID) {
-  // Also drop the session's mid-session worktree pointer (`.worktree`), so a
-  // closed session can't leave the tools rooted in a worktree it no longer owns.
+  // Also drop the session's mid-session worktree pointer (`.worktree`) and
+  // state sidecar (`.state.json`), so a closed session can't leave the tools
+  // rooted in a worktree it no longer owns or retain stale state.
   try {
     fs.rmSync(path.join(leaseDir(root), `${sessionID}.json`), { force: true });
     fs.rmSync(worktreeFile(root, sessionID), { force: true });
+    fs.rmSync(path.join(leaseDir(root), `${sessionID}.state.json`), { force: true });
   } catch {
     /* best-effort */
   }
@@ -327,6 +329,7 @@ function pruneLeases(root, opts = {}) {
       if (rec.name) {
         fs.rmSync(path.join(leaseDir(root), rec.name.replace(/\.json$/, ".worktree")), { force: true });
         fs.rmSync(path.join(leaseDir(root), rec.name.replace(/\.json$/, ".persona.json")), { force: true });
+        fs.rmSync(path.join(leaseDir(root), rec.name.replace(/\.json$/, ".state.json")), { force: true });
       }
       removed.push({ sessionID: rec.sessionID || rec.name, reason, pid: rec.pid });
     } catch {

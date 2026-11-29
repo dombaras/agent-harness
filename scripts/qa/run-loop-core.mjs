@@ -415,6 +415,132 @@ function decideFeedbackRun(input) {
   return { action: "resume", reason: `working feedback item ${item.id}`, item: item.id, prompt: feedbackPrompt(item) };
 }
 
+/* --------------------------------------------------- agy stream-json (F-091)
+ *
+ * `agy -p --output-format stream-json` emits one NDJSON event per line:
+ * `init`, `step_update`, `result`, and `error`. Parsing it cleanly gives the
+ * runner the live conversation_id, model, response text, usage, context-budget
+ * overflows, and structured error text for `isTechnicalFailure`. Pure & ESM.
+ */
+const CONTEXT_OVERFLOW_RE =
+  /\b(?:max_token_budget_exceeded|context(?:[ _-](?:length|window))?[ _-]?exceeded|prompt is too long|maximum context length|token(?:s)? (?:limit|budget) exceeded)\b/i;
+
+function extractStreamErrorText(errVal) {
+  if (!errVal) return "";
+  if (typeof errVal === "string") return errVal.trim();
+  if (typeof errVal === "object") {
+    if (typeof errVal.message === "string" && errVal.message.trim()) return errVal.message.trim();
+    try {
+      return JSON.stringify(errVal);
+    } catch {
+      return String(errVal);
+    }
+  }
+  return String(errVal).trim();
+}
+
+function parseAgyStreamJson(stdoutText) {
+  let events = 0;
+  let conversationId = null;
+  let model = null;
+  let status = null;
+  let resultResponse = null;
+  let textDeltaBuf = "";
+  let numTurns = null;
+  let durationSeconds = null;
+  let usage = null;
+  const errors = [];
+  const nonJsonLines = [];
+
+  for (const rawLine of String(stdoutText || "").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      nonJsonLines.push(line);
+      continue;
+    }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue;
+    events += 1;
+
+    if (typeof obj.conversation_id === "string" && obj.conversation_id) {
+      conversationId = obj.conversation_id;
+    }
+
+    if (obj.event === "init" && obj.init && typeof obj.init === "object") {
+      if (typeof obj.init.model === "string" && obj.init.model) model = obj.init.model;
+      if (typeof obj.init.conversation_id === "string" && obj.init.conversation_id) {
+        conversationId = obj.init.conversation_id;
+      }
+    } else if (obj.event === "step_update" && obj.step_update && typeof obj.step_update === "object") {
+      const su = obj.step_update;
+      if (typeof su.conversation_id === "string" && su.conversation_id) {
+        conversationId = su.conversation_id;
+      }
+      if (typeof su.text_delta === "string") textDeltaBuf += su.text_delta;
+      if (su.usage && typeof su.usage === "object") usage = su.usage;
+      const errText = extractStreamErrorText(su.error);
+      if (errText) errors.push(errText);
+    } else if (obj.event === "result" && obj.result && typeof obj.result === "object") {
+      const res = obj.result;
+      if (typeof res.conversation_id === "string" && res.conversation_id) {
+        conversationId = res.conversation_id;
+      }
+      if (typeof res.status === "string" && res.status) status = res.status;
+      if (typeof res.response === "string") resultResponse = res.response;
+      if (Number.isFinite(Number(res.num_turns))) numTurns = Number(res.num_turns);
+      if (Number.isFinite(Number(res.duration_seconds))) durationSeconds = Number(res.duration_seconds);
+      if (res.usage && typeof res.usage === "object") usage = res.usage;
+      const errText = extractStreamErrorText(res.error);
+      if (errText) errors.push(errText);
+    } else if (obj.event === "error" || obj.error) {
+      const errText = extractStreamErrorText(obj.error);
+      if (errText) errors.push(errText);
+    }
+  }
+
+  return {
+    events,
+    conversationId,
+    model,
+    status,
+    response: resultResponse != null ? resultResponse : textDeltaBuf,
+    numTurns,
+    durationSeconds,
+    usage,
+    errors,
+    nonJsonLines,
+  };
+}
+
+function classifyAgyPhaseResult(input) {
+  const src = input && typeof input === "object" ? input : {};
+  const parsed = parseAgyStreamJson(src.stdout);
+  const stderrText = String(src.stderr || "").trim();
+  const spawnErrText = src.spawnError ? String(src.spawnError.message || src.spawnError).trim() : "";
+  const errorText = [...parsed.errors, stderrText, spawnErrText].filter(Boolean).join("\n");
+  const statusUpper = String(parsed.status || "").toUpperCase();
+  const statusFailed = Boolean(statusUpper && statusUpper !== "SUCCESS");
+  const contextOverflow =
+    statusUpper === "MAX_TOKEN_BUDGET_EXCEEDED" || CONTEXT_OVERFLOW_RE.test(errorText);
+  const exitCode = Number.isFinite(Number(src.exitCode)) ? Number(src.exitCode) : 0;
+  const ok = !src.spawnError && exitCode === 0 && !statusFailed && parsed.errors.length === 0;
+  const technicalFailure = Boolean(src.spawnError) || (!ok && !contextOverflow && isTechnicalFailure(errorText));
+
+  return {
+    parsed,
+    conversationId: parsed.conversationId,
+    sessionID: parsed.conversationId ? `agy_${parsed.conversationId}` : null,
+    status: parsed.status,
+    ok,
+    errorText,
+    technicalFailure,
+    contextOverflow,
+  };
+}
+
 export {
   sectionText,
   firstRowId,
@@ -430,6 +556,9 @@ export {
   hasResumableCheckpoint,
   DEFAULT_MAX_CONTEXT_RESETS,
   isTechnicalFailure,
+  CONTEXT_OVERFLOW_RE,
+  parseAgyStreamJson,
+  classifyAgyPhaseResult,
   contextResetStatus,
   finalizationReady,
   initialPrompt,

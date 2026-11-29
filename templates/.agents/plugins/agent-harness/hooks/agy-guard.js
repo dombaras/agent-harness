@@ -4,11 +4,14 @@
  * agy-guard — Antigravity CLI (`agy`) lifecycle hook for `agent-harness`.
  *
  * Bridges Antigravity's native hook events (`SessionStart`, `PreToolUse`,
- * `Stop`) onto the target repository's own harness primitives (`lease-lib.js`,
- * `context-guard-core.js`, `capacity-lib.js`, `checkpoint-fallback.js`), so
- * both `opencode` and `agy` enforce the same leases, branch-switch guard,
- * main-checkout guard, WSL2 capacity envelope, oversized state-doc guard,
- * shell hygiene blocks, guard-events telemetry, and fallback checkpoints.
+ * `PostToolUse`, `PreInvocation`, `Stop`) onto the target repository's own
+ * harness primitives (`lease-lib.js`, `context-guard-core.js`, `capacity-lib.js`,
+ * `checkpoint-fallback.js`, `run-loop.js`), so both `opencode` and `agy` enforce
+ * the same leases, branch-switch guard, main-checkout guard + worktree reroot,
+ * WSL2 capacity envelope, oversized state-doc guard, shell hygiene blocks,
+ * turn/loop/no-state/failure/todo/band tracking, `.agents/context-resume.json`
+ * auto-resume, bounded Stop verification continuation, guard-events telemetry,
+ * and fallback checkpoints.
  */
 const fs = require("fs");
 const os = require("os");
@@ -40,13 +43,29 @@ const PROTECTED_WRITE_PATTERNS = [
 
 const DEFAULT_BRANCHES = new Set(["main", "master"]);
 const GUARD_LOG_REL = path.join(".agents", "guard-events.jsonl");
+const ORCHESTRATION_REL = path.join(".agents", "memory", "orchestration.md");
+
+const AGY_EDIT_TOOLS = new Set([
+  "edit_file",
+  "write_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "write_to_file",
+]);
+const AGY_READ_TOOLS = new Set(["read_file", "view_file"]);
+const AGY_TODO_TOOLS = new Set(["update_steps", "todowrite"]);
+const PATH_ARG_KEYS = ["Path", "TargetFile", "filePath", "file_path", "path"];
+const CMD_ARG_KEYS = ["CommandLine", "command"];
+const TRANSCRIPT_TAIL_BYTES = 65536;
 
 /* `agy` parses hook stdout as protojson and requires `decision` on
  * `PreToolUse`; an empty object leaves it unset and the CLI fails closed with
  * an empty reason ("tool call denied by pre-tool hook:"). Every allowed path
  * must return an explicit allow. */
-function allowDecision() {
-  return { decision: "allow" };
+function allowDecision(overwrite) {
+  return overwrite && Object.keys(overwrite).length > 0
+    ? { decision: "allow", overwrite }
+    : { decision: "allow" };
 }
 
 function expandHome(p, homeDir) {
@@ -60,6 +79,16 @@ function expandHome(p, homeDir) {
 
 function normalizePosix(p) {
   return String(p || "").replace(/\\/g, "/");
+}
+
+function extractArg(args, keys) {
+  if (!args || typeof args !== "object") return { key: keys[0], value: "" };
+  for (const k of keys) {
+    if (args[k] != null && String(args[k]) !== "") {
+      return { key: k, value: String(args[k]) };
+    }
+  }
+  return { key: keys[0], value: "" };
 }
 
 function isCredentialPath(target, homeDir) {
@@ -114,7 +143,7 @@ function findRepoRoot(startDir, fsMod) {
   return path.resolve(startDir || process.cwd());
 }
 
-function loadHarnessModule(repoRoot, relParts, fallbackParts) {
+function loadHarnessModule(repoRoot, relParts, fallbackParts, opts) {
   const candidates = [
     path.join(repoRoot, ...relParts),
     path.join(repoRoot, "templates", ...relParts),
@@ -122,9 +151,13 @@ function loadHarnessModule(repoRoot, relParts, fallbackParts) {
   if (fallbackParts) {
     candidates.push(path.resolve(__dirname, ...fallbackParts));
   }
+  const requireExports = Boolean(opts && opts.requireExports);
   for (const p of candidates) {
     if (fs.existsSync(p)) {
       try {
+        if (requireExports && !fs.readFileSync(p, "utf8").includes("module.exports")) {
+          continue;
+        }
         return require(p);
       } catch {
         /* try next candidate */
@@ -132,6 +165,28 @@ function loadHarnessModule(repoRoot, relParts, fallbackParts) {
     }
   }
   return null;
+}
+
+function getRunLoop(ctx) {
+  if (ctx.runLoop !== undefined) return ctx.runLoop;
+  ctx.runLoop = loadHarnessModule(
+    ctx.repoRoot,
+    ["scripts", "qa", "run-loop.js"],
+    ["..", "..", "..", "..", "scripts", "qa", "run-loop.js"],
+    { requireExports: true }
+  );
+  return ctx.runLoop;
+}
+
+function getCheckpoint(ctx) {
+  if (ctx.checkpoint !== undefined) return ctx.checkpoint;
+  ctx.checkpoint = loadHarnessModule(
+    ctx.repoRoot,
+    ["scripts", "checkpoint.js"],
+    ["..", "..", "..", "..", "scripts", "checkpoint.js"],
+    { requireExports: true }
+  );
+  return ctx.checkpoint;
 }
 
 /* Walk `/proc/<pid>/stat` + `/proc/<pid>/comm` upward to find the live `agy`
@@ -166,6 +221,46 @@ function checkoutKind(repoRoot, fsMod) {
   } catch {
     return null;
   }
+}
+
+function checkoutKindForPath(targetPath, fsMod) {
+  const f = fsMod || fs;
+  let dir = path.resolve(targetPath);
+  while (dir !== path.dirname(dir) && !f.existsSync(dir)) dir = path.dirname(dir);
+  try {
+    if (f.existsSync(dir) && !f.statSync(dir).isDirectory()) dir = path.dirname(dir);
+  } catch {
+    return null;
+  }
+  for (let i = 0; i < 64; i++) {
+    try {
+      return f.statSync(path.join(dir, ".git")).isDirectory() ? "main" : "linked";
+    } catch {
+      /* keep walking up */
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
+}
+
+function repoRootOfPath(targetPath, fsMod) {
+  const f = fsMod || fs;
+  let dir = path.resolve(targetPath);
+  while (dir !== path.dirname(dir) && !f.existsSync(dir)) dir = path.dirname(dir);
+  try {
+    if (f.existsSync(dir) && !f.statSync(dir).isDirectory()) dir = path.dirname(dir);
+  } catch {
+    return null;
+  }
+  for (let i = 0; i < 64; i++) {
+    if (f.existsSync(path.join(dir, ".git"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+  return null;
 }
 
 function currentBranch(repoRoot, runSync) {
@@ -297,6 +392,347 @@ function writeHeartbeat(ctx, activity) {
   }
 }
 
+function stateFilePath(repoRoot, sid) {
+  return path.join(repoRoot, ".serve", "sessions", `${sid}.state.json`);
+}
+
+function loadSessionState(ctx) {
+  const { repoRoot, sid, guard, fsMod } = ctx;
+  if (!guard || typeof guard.createSessionState !== "function") return null;
+  const f = fsMod || fs;
+  const file = stateFilePath(repoRoot, sid);
+  try {
+    if (f.existsSync(file)) {
+      const parsed = JSON.parse(f.readFileSync(file, "utf8"));
+      if (typeof guard.deserializeSessionState === "function") {
+        return guard.deserializeSessionState(parsed);
+      }
+    }
+  } catch {
+    /* corrupt state file resets cleanly */
+  }
+  return guard.createSessionState();
+}
+
+function saveSessionState(ctx, state) {
+  const { repoRoot, sid, guard, fsMod } = ctx;
+  if (!state || !guard || typeof guard.serializeSessionState !== "function") return false;
+  const f = fsMod || fs;
+  const file = stateFilePath(repoRoot, sid);
+  try {
+    f.mkdirSync(path.dirname(file), { recursive: true });
+    f.writeFileSync(file, JSON.stringify(guard.serializeSessionState(state)) + "\n", "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadThresholds(ctx) {
+  const { repoRoot, guard, fsMod } = ctx;
+  const f = fsMod || fs;
+  let text = "";
+  try {
+    const p = path.join(repoRoot, ORCHESTRATION_REL);
+    if (f.existsSync(p)) text = f.readFileSync(p, "utf8");
+  } catch {
+    text = "";
+  }
+  return guard && typeof guard.parseThresholds === "function"
+    ? guard.parseThresholds(text)
+    : { turns: {}, stuck: {}, request: {}, todo: {} };
+}
+
+function sessionWorktreeRoot(ctx, parentSid) {
+  const { repoRoot, sid, leaseLib, fsMod, homeDir } = ctx;
+  if (!leaseLib || typeof leaseLib.readWorktree !== "function") return null;
+  const f = fsMod || fs;
+  const candidates = [sid];
+  if (parentSid && parentSid !== sid) candidates.push(parentSid);
+  for (const id of candidates) {
+    try {
+      const ptr = leaseLib.readWorktree(repoRoot, id);
+      if (!ptr) continue;
+      const abs = path.resolve(expandHome(ptr, homeDir));
+      if (f.existsSync(abs) && f.statSync(abs).isDirectory() && checkoutKind(abs, f) === "linked") {
+        return abs;
+      }
+    } catch {
+      /* ignore invalid pointer */
+    }
+  }
+  return null;
+}
+
+function commandTargetsLinkedWorktree(command, repoRoot, guard, fsMod) {
+  if (!guard) return false;
+  const cd = typeof guard.rerootBash === "function" ? guard.rerootBash(command) : null;
+  if (cd && cd.workdir) {
+    const abs = path.resolve(repoRoot, expandHome(cd.workdir));
+    if (checkoutKindForPath(abs, fsMod) === "linked") return true;
+  }
+  if (typeof guard.classifyCommand === "function") {
+    const { contentCode, gitOps } = guard.classifyCommand(command);
+    if (!contentCode && gitOps.length > 0) {
+      return gitOps.every((op) => {
+        if (!op.target) return false;
+        const abs = path.resolve(repoRoot, expandHome(op.target));
+        return checkoutKindForPath(abs, fsMod) === "linked";
+      });
+    }
+  }
+  return false;
+}
+
+function readLatestTranscriptTokens(transcriptPath, fsMod) {
+  const p = String(transcriptPath || "").trim();
+  if (!p) return null;
+  const f = fsMod || fs;
+  try {
+    if (!f.existsSync(p)) return null;
+    const stat = f.statSync(p);
+    if (!stat || !stat.size) return null;
+    let text = "";
+    if (stat.size > TRANSCRIPT_TAIL_BYTES && typeof f.openSync === "function" && typeof f.readSync === "function") {
+      const offset = stat.size - TRANSCRIPT_TAIL_BYTES;
+      const buf = Buffer.alloc(TRANSCRIPT_TAIL_BYTES);
+      const fd = f.openSync(p, "r");
+      try {
+        const bytesRead = f.readSync(fd, buf, 0, TRANSCRIPT_TAIL_BYTES, offset);
+        text = buf.slice(0, bytesRead).toString("utf8");
+      } finally {
+        if (typeof f.closeSync === "function") f.closeSync(fd);
+      }
+      const nl = text.indexOf("\n");
+      if (nl >= 0) text = text.slice(nl + 1);
+    } else {
+      text = f.readFileSync(p, "utf8");
+    }
+    const lines = text.split(/\r?\n/);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!entry || entry.type !== "PLANNER_RESPONSE") continue;
+      const hasAny =
+        Number.isFinite(Number(entry.input_tokens)) ||
+        Number.isFinite(Number(entry.cache_read_tokens)) ||
+        Number.isFinite(Number(entry.cache_write_tokens)) ||
+        Number.isFinite(Number(entry.cache_creation_tokens));
+      if (!hasAny) continue;
+      return {
+        input: Number(entry.input_tokens) || 0,
+        cache: {
+          read: Number(entry.cache_read_tokens) || 0,
+          write: Number(entry.cache_write_tokens ?? entry.cache_creation_tokens) || 0,
+        },
+      };
+    }
+  } catch {
+    /* best-effort transcript read */
+  }
+  return null;
+}
+
+function resolveHandoffPath(ctx, feature) {
+  const { repoRoot, featureResolver } = ctx;
+  if (!feature) return null;
+  try {
+    if (featureResolver && typeof featureResolver.resolveFeature === "function") {
+      const resolved = featureResolver.resolveFeature(repoRoot, feature);
+      if (resolved && resolved.file) return resolved.file;
+    }
+  } catch {
+    /* fall back to default path */
+  }
+  return path.join(repoRoot, ".agents", "handoffs", `${feature}.md`);
+}
+
+function readTextSafe(filePath, fsMod) {
+  if (!filePath) return "";
+  const f = fsMod || fs;
+  try {
+    return f.readFileSync(filePath, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+function inProgressHandoffStems(repoRoot, featureResolver, fsMod) {
+  const map = new Map();
+  if (!featureResolver || typeof featureResolver.handoffStem !== "function") return map;
+  const text = readTextSafe(path.join(repoRoot, "BACKLOG.md"), fsMod);
+  if (!text) return map;
+  const section = (text.split(/^##\s*In progress\s*$/m)[1] || "").split(/^##\s/m)[0];
+  for (const raw of section.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!/^\|.*\|$/.test(line)) continue;
+    if (/^\|(\s*:?-+:?\s*\|)+\s*$/.test(line)) continue;
+    const cells = line.slice(1, -1).split("|").map((cell) => cell.trim());
+    const id = cells[0] || "";
+    if (!/^[A-Za-z]+-\d+$/.test(id)) continue;
+    const stem = featureResolver.handoffStem(cells[3] || "");
+    if (stem) map.set(stem.toLowerCase(), id.toUpperCase());
+  }
+  return map;
+}
+
+function mainResumeCandidates(ctx, root) {
+  const { guard, featureResolver, fsMod } = ctx;
+  const checkpoint = getCheckpoint(ctx);
+  const f = fsMod || fs;
+  if (!guard || !checkpoint || typeof checkpoint.splitCheckpoint !== "function") return [];
+  const stems = inProgressHandoffStems(root, featureResolver, f);
+  const dir = path.join(root, ".agents", "handoffs");
+  let names = [];
+  try {
+    names = f.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const name of names) {
+    if (!name.toLowerCase().endsWith(".md") || name.toLowerCase() === "readme.md") continue;
+    const file = path.join(dir, name);
+    const text = readTextSafe(file, f);
+    if (!text) continue;
+    const parts = checkpoint.splitCheckpoint(text);
+    if (!parts.body) continue;
+    const cp = checkpoint.parseBlock(parts.body);
+    const cpCount = Number(cp.checkpoint_count) || 0;
+    if (cpCount <= 0) continue;
+    const meta = checkpoint.parseBlock((parts.before || "") + "\n" + (parts.after || ""));
+    const outcome = meta.outcome ? String(meta.outcome).trim().toLowerCase() : "";
+    if (outcome === "shipped" || outcome === "resolved") continue;
+    const stem = name.slice(0, -3);
+    const feature = guard.featureFromBranch(stem) || stems.get(stem.toLowerCase()) || null;
+    if (!feature) continue;
+    let updated = 0;
+    try {
+      updated = f.statSync(file).mtimeMs;
+    } catch {
+      continue;
+    }
+    out.push({
+      feature,
+      handoff: `${stem}.md`,
+      checkpointCount: cpCount,
+      session: cp.session ? String(cp.session) : null,
+      updated,
+      landed: false,
+    });
+  }
+  return out;
+}
+
+function writeAgyContextResume(ctx, state, tokens) {
+  const { repoRoot, sid, guard, leaseLib, fsMod, runSync } = ctx;
+  const runLoop = getRunLoop(ctx);
+  if (!guard || !runLoop || typeof guard.contextResumeMarker !== "function") {
+    return { written: false, reason: "missing core module" };
+  }
+  const f = fsMod || fs;
+  const kind = checkoutKind(repoRoot, f);
+  try {
+    if (kind === "linked") {
+      const feature = guard.featureFromBranch(currentBranch(repoRoot, runSync));
+      if (!feature) return { written: false, reason: "no feature on branch" };
+      const handoffFile = resolveHandoffPath(ctx, feature);
+      const handoff = readTextSafe(handoffFile, f);
+      if (!runLoop.hasResumableCheckpoint(handoff)) {
+        logGuardEvent(ctx, {
+          kind: "context-resume-skip",
+          sessionID: sid,
+          feature,
+          reason: "no resumable checkpoint (no checkpoint_count/next_action in the handoff)",
+        });
+        return { written: false, reason: "no resumable checkpoint" };
+      }
+      const marker = guard.contextResumeMarker({
+        feature,
+        handoff: path.basename(handoffFile || `${feature}.md`),
+        sessionID: sid,
+        tokens,
+        checkpointCount: runLoop.checkpointCount(handoff),
+        at: new Date().toISOString(),
+      });
+      const file = path.join(repoRoot, guard.CONTEXT_RESUME_REL);
+      f.mkdirSync(path.dirname(file), { recursive: true });
+      f.writeFileSync(file, JSON.stringify(marker, null, 2) + "\n", "utf8");
+      logGuardEvent(ctx, {
+        kind: "context-resume",
+        sessionID: sid,
+        feature,
+        tokens: marker.tokens,
+        checkpointCount: marker.checkpoint_count,
+      });
+      return { written: true, marker };
+    }
+
+    if (kind === "main") {
+      const root = repoRootOfPath(repoRoot, f) || repoRoot;
+      let others = [];
+      try {
+        others =
+          leaseLib && typeof leaseLib.otherLiveLeases === "function"
+            ? leaseLib.otherLiveLeases(root, sid)
+            : leaseLib && typeof leaseLib.liveLeases === "function"
+              ? leaseLib.liveLeases(root).filter((r) => r.sessionID !== sid)
+              : [];
+      } catch {
+        others = [];
+      }
+      if (others.length > 0) {
+        logGuardEvent(ctx, {
+          kind: "context-resume-skip",
+          sessionID: sid,
+          reason: "another live session shares the main checkout",
+          others: others.map((r) => r.sessionID),
+        });
+        return { written: false, reason: "another live session shares the main checkout" };
+      }
+      const candidate = guard.selectMainResumeCandidate({
+        sessionID: sid,
+        sessionStartedAt: state ? state.startedAt : null,
+        candidates: mainResumeCandidates(ctx, root),
+      });
+      if (!candidate.feature) {
+        logGuardEvent(ctx, { kind: "context-resume-skip", sessionID: sid, reason: candidate.reason });
+        return { written: false, reason: candidate.reason };
+      }
+      const marker = guard.contextResumeMarker({
+        feature: candidate.feature,
+        handoff: candidate.handoff,
+        sessionID: sid,
+        tokens,
+        checkpointCount: candidate.checkpointCount,
+        at: new Date().toISOString(),
+        main: true,
+      });
+      const file = path.join(root, guard.CONTEXT_RESUME_REL);
+      f.mkdirSync(path.dirname(file), { recursive: true });
+      f.writeFileSync(file, JSON.stringify(marker, null, 2) + "\n", "utf8");
+      logGuardEvent(ctx, {
+        kind: "context-resume",
+        sessionID: sid,
+        feature: candidate.feature,
+        tokens: marker.tokens,
+        checkpointCount: marker.checkpoint_count,
+        main: true,
+      });
+      return { written: true, marker };
+    }
+  } catch {
+    /* best-effort handshake */
+  }
+  return { written: false, reason: "unsupported checkout" };
+}
+
 function ownedRunningServes(repoRoot, sid, fsMod) {
   const f = fsMod || fs;
   const dir = path.join(repoRoot, ".serve");
@@ -327,13 +763,14 @@ function ownedRunningServes(repoRoot, sid, fsMod) {
 
 function handleSessionStart(payload, ctx) {
   const { repoRoot, sid, agyPid, leaseLib, guard, personaLib, fsMod, runSync, env } = ctx;
+  const f = fsMod || fs;
   const personaRes =
     personaLib && typeof personaLib.resolvePersonaBinding === "function"
-      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: fsMod })
+      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: f })
       : { active: false, binding: null };
   const pendingParent =
     !personaRes.active && personaLib && typeof personaLib.inferPendingParent === "function"
-      ? personaLib.inferPendingParent(repoRoot, sid, agyPid, leaseLib, fsMod)
+      ? personaLib.inferPendingParent(repoRoot, sid, agyPid, leaseLib, f)
       : null;
   const isChild = personaRes.active || Boolean(pendingParent);
 
@@ -367,6 +804,21 @@ function handleSessionStart(payload, ctx) {
     launchDetached(ctx, "scripts/backlog.js", ["sync"]);
     launchDetached(ctx, "scripts/harness-update.js", ["refresh", "--root", repoRoot, "--force"]);
     writeHeartbeat(ctx, "session start");
+
+    if (guard && !f.existsSync(stateFilePath(repoRoot, sid))) {
+      const state = loadSessionState(ctx);
+      if (state) {
+        state.startedAt = Date.now();
+        const feature = inferActiveFeature(ctx);
+        const runLoop = feature ? getRunLoop(ctx) : null;
+        if (feature && runLoop && typeof runLoop.checkpointCount === "function") {
+          const handoffText = readTextSafe(resolveHandoffPath(ctx, feature), f);
+          const count = runLoop.checkpointCount(handoffText);
+          state.baselineCheckpointCount = Number.isFinite(count) ? count : null;
+        }
+        saveSessionState(ctx, state);
+      }
+    }
   }
 
   const sections = [];
@@ -376,7 +828,7 @@ function handleSessionStart(payload, ctx) {
     logGuardEvent(ctx, { kind: "orient", sessionID: sid, bytes: orientOut.length });
   }
 
-  if (checkoutKind(repoRoot, fsMod) === "linked" && guard) {
+  if (checkoutKind(repoRoot, f) === "linked" && guard) {
     const branch = currentBranch(repoRoot, runSync);
     const feature = guard.featureFromBranch(branch);
     if (feature) {
@@ -405,11 +857,13 @@ function handleSessionStart(payload, ctx) {
 
 function handlePreToolUse(payload, ctx) {
   const { repoRoot, sid, agyPid, leaseLib, guard, capacity, personaLib, fsMod, runSync, homeDir, env } = ctx;
+  const f = fsMod || fs;
   const personaRes =
     personaLib && typeof personaLib.resolvePersonaBinding === "function"
-      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: fsMod })
+      ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: f })
       : { active: false, binding: null };
   const binding = personaRes && personaRes.active ? personaRes.binding || { invalidGrant: true } : null;
+  const isChild = Boolean(binding);
 
   if (leaseLib) {
     try {
@@ -443,8 +897,8 @@ function handlePreToolUse(payload, ctx) {
   if (binding && personaLib && typeof personaLib.checkPersonaToolAccess === "function") {
     const targetOrCmd =
       toolName === "run_command"
-        ? String(args.CommandLine || args.command || "")
-        : String(args.Path || args.path || args.filePath || args.file_path || "");
+        ? extractArg(args, CMD_ARG_KEYS).value
+        : extractArg(args, PATH_ARG_KEYS).value;
     const acl = personaLib.checkPersonaToolAccess(binding, toolName, targetOrCmd, { repoRoot, homeDir });
     if (acl && !acl.allow) {
       logGuardEvent(ctx, {
@@ -459,8 +913,15 @@ function handlePreToolUse(payload, ctx) {
     }
   }
 
+  const wtDir = sessionWorktreeRoot(ctx, binding ? binding.parentSessionId : null);
+  const state = !isChild ? loadSessionState(ctx) : null;
+  const thresholds = !isChild && state ? loadThresholds(ctx) : null;
+
   if (toolName === "run_command") {
-    const cmd = String(args.CommandLine || args.command || "");
+    const cmdArg = extractArg(args, CMD_ARG_KEYS);
+    let cmd = cmdArg.value;
+    let pendingOverwrite = null;
+    let rerootedToWorktree = false;
 
     // 1. Branch-switch guard when another live session shares this checkout.
     if (guard && leaseLib && typeof guard.branchSwitch === "function") {
@@ -513,8 +974,23 @@ function handlePreToolUse(payload, ctx) {
       };
     }
 
-    // 4. Main-checkout code mutation guard.
-    if (guard && isOnMainCheckout(repoRoot, guard, fsMod, runSync) && guard.isCodeMutationCommand(cmd)) {
+    // 4. Worktree reroot (`overwrite`) or main-checkout code mutation deny.
+    if (wtDir && guard && typeof guard.rewriteAgyCommandForWorktree === "function") {
+      const rewritten = guard.rewriteAgyCommandForWorktree(cmd, wtDir, repoRoot);
+      if (rewritten) {
+        cmd = rewritten.command;
+        pendingOverwrite = { [cmdArg.key]: cmd };
+        rerootedToWorktree = true;
+        logGuardEvent(ctx, { kind: "reroot", sessionID: sid, via: rewritten.via, dir: wtDir });
+      }
+    }
+    if (
+      !rerootedToWorktree &&
+      guard &&
+      isOnMainCheckout(repoRoot, guard, f, runSync) &&
+      guard.isCodeMutationCommand(cmd) &&
+      !commandTargetsLinkedWorktree(cmd, repoRoot, guard, f)
+    ) {
       const feature = inferActiveFeature(ctx);
       logGuardEvent(ctx, {
         kind: "main-edit",
@@ -571,22 +1047,60 @@ function handlePreToolUse(payload, ctx) {
       }
     }
 
-    return allowDecision();
+    // 7. Primary-session loop, tool-choice, poll, and gate-rerun tracking.
+    if (state && guard) {
+      const inspect = typeof guard.inspectCommand === "function" ? guard.inspectCommand(cmd) : null;
+      if (inspect && typeof guard.noteInspect === "function") {
+        const rearm = guard.noteInspect(state, inspect, thresholds?.stuck?.inspect_rearm_every);
+        if (rearm.fire) {
+          logGuardEvent(ctx, { kind: "tool-choice", sessionID: sid, tool: inspect, rearm: true, count: rearm.count });
+        }
+      }
+      const dump = typeof guard.dumpCommand === "function" ? guard.dumpCommand(cmd) : null;
+      if (dump && !state.dumpFlagged) {
+        state.dumpFlagged = true;
+        state.dumpPending = true;
+        logGuardEvent(ctx, { kind: "tool-choice", sessionID: sid, tool: dump, dump: true });
+      }
+      if (typeof guard.notePollCall === "function") {
+        const pollNote = guard.notePollCall(state, cmd);
+        if (pollNote.firstFlag) logGuardEvent(ctx, { kind: "poll", sessionID: sid, mode: pollNote.kind });
+      }
+      if (typeof guard.noteGateRun === "function") {
+        const gateNote = guard.noteGateRun(state, cmd, thresholds?.stuck?.gate_rerun_turns);
+        if (gateNote.fire) {
+          logGuardEvent(ctx, { kind: "gate-rerun", sessionID: sid, gate: gateNote.key, count: gateNote.count });
+        }
+      }
+      if (typeof guard.noteToolCall === "function") {
+        const loopNote = guard.noteToolCall(state, toolName, { ...args, [cmdArg.key]: cmd }, thresholds?.stuck);
+        if (loopNote.firstFlag) {
+          logGuardEvent(ctx, { kind: "loop", sessionID: sid, tool: toolName, count: loopNote.count, keyHash: loopNote.keyHash });
+        }
+      }
+      saveSessionState(ctx, state);
+    }
+
+    return allowDecision(pendingOverwrite);
   }
 
-  if (toolName === "edit_file" || toolName === "write_file") {
-    const rawTarget = String(args.Path || args.path || args.filePath || args.file_path || "");
-    if (isProtectedConfigWrite(rawTarget, homeDir)) {
+  if (AGY_EDIT_TOOLS.has(toolName)) {
+    const pathArg = extractArg(args, PATH_ARG_KEYS);
+    let targetPath = pathArg.value;
+    let pendingOverwrite = null;
+
+    if (isProtectedConfigWrite(targetPath, homeDir)) {
       return {
         decision: "deny",
-        reason: `HARNESS GUARD — writing protected path \`${rawTarget}\` is blocked by policy.`,
+        reason: `HARNESS GUARD — writing protected path \`${targetPath}\` is blocked by policy.`,
       };
     }
-    if (rawTarget) {
-      const absTarget = path.resolve(repoRoot, expandHome(rawTarget, homeDir));
+
+    if (targetPath) {
+      const absTarget = path.resolve(repoRoot, expandHome(targetPath, homeDir));
       const rel = normalizePosix(path.relative(repoRoot, absTarget));
       if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) {
-        if (isHarnessOwnedEdit(repoRoot, rel, fsMod)) {
+        if (isHarnessOwnedEdit(repoRoot, rel, f)) {
           return {
             decision: "deny",
             reason:
@@ -594,9 +1108,23 @@ function handlePreToolUse(payload, ctx) {
               "Fix upstream in `agent-harness/templates/` instead of hand-editing here.",
           };
         }
+
+        let rerooted = false;
+        if (wtDir && guard && typeof guard.rewriteAgyFilePathForWorktree === "function") {
+          const rw = guard.rewriteAgyFilePathForWorktree(targetPath, repoRoot, wtDir, homeDir);
+          if (rw) {
+            targetPath = rw.path;
+            pendingOverwrite = { [pathArg.key]: rw.path };
+            rerooted = true;
+            logGuardEvent(ctx, { kind: "reroot", sessionID: sid, via: rw.via, dir: wtDir, target: rw.rel });
+          }
+        }
+
         if (
+          !rerooted &&
           guard &&
-          isOnMainCheckout(repoRoot, guard, fsMod, runSync) &&
+          isOnMainCheckout(repoRoot, guard, f, runSync) &&
+          checkoutKindForPath(absTarget, f) === "main" &&
           guard.isCodePath(rel) &&
           !guard.isAllowedWriteTarget(rel)
         ) {
@@ -609,11 +1137,21 @@ function handlePreToolUse(payload, ctx) {
         }
       }
     }
-    return allowDecision();
+
+    if (state && guard && typeof guard.noteToolCall === "function") {
+      const loopNote = guard.noteToolCall(state, toolName, { ...args, [pathArg.key]: targetPath }, thresholds?.stuck);
+      if (loopNote.firstFlag) {
+        logGuardEvent(ctx, { kind: "loop", sessionID: sid, tool: toolName, count: loopNote.count, keyHash: loopNote.keyHash });
+      }
+      saveSessionState(ctx, state);
+    }
+
+    return allowDecision(pendingOverwrite);
   }
 
-  if (toolName === "read_file") {
-    const rawTarget = String(args.Path || args.path || args.filePath || args.file_path || "");
+  if (AGY_READ_TOOLS.has(toolName)) {
+    const pathArg = extractArg(args, PATH_ARG_KEYS);
+    const rawTarget = pathArg.value;
     if (isCredentialPath(rawTarget, homeDir)) {
       return {
         decision: "deny",
@@ -623,7 +1161,6 @@ function handlePreToolUse(payload, ctx) {
     // Oversized `.agents/**` state-doc pre-read guard (F-059).
     if (rawTarget && guard && typeof guard.stateDocPath === "function") {
       try {
-        const f = fsMod || fs;
         const rel = guard.stateDocPath(rawTarget, repoRoot);
         if (rel) {
           const abs = path.resolve(repoRoot, rel);
@@ -644,7 +1181,7 @@ function handlePreToolUse(payload, ctx) {
               runtime: "agy",
               absPath: abs,
             });
-            logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: "read_file", stateDoc: true });
+            logGuardEvent(ctx, { kind: "tool-block", sessionID: sid, tool: toolName, stateDoc: true });
             return { decision: "deny", reason: msg };
           }
         }
@@ -652,10 +1189,222 @@ function handlePreToolUse(payload, ctx) {
         /* missing/unreadable file is read_file's own error */
       }
     }
+
+    if (state && guard) {
+      if (typeof guard.noteReadBefore === "function") {
+        const readNote = guard.noteReadBefore(state, rawTarget);
+        if (readNote.firstFlag) logGuardEvent(ctx, { kind: "read", sessionID: sid, notice: "reread" });
+      }
+      if (typeof guard.noteToolCall === "function") {
+        const loopNote = guard.noteToolCall(state, toolName, args, thresholds?.stuck);
+        if (loopNote.firstFlag) {
+          logGuardEvent(ctx, { kind: "loop", sessionID: sid, tool: toolName, count: loopNote.count, keyHash: loopNote.keyHash });
+        }
+      }
+      saveSessionState(ctx, state);
+    }
+
     return allowDecision();
   }
 
   return allowDecision();
+}
+
+function handlePostToolUse(payload, ctx) {
+  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, homeDir } = ctx;
+  if (isChildSession(ctx)) return {};
+
+  if (leaseLib) {
+    try {
+      leaseLib.touchLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
+    } catch {
+      /* best-effort */
+    }
+  }
+  const toolCall = payload && payload.toolCall && typeof payload.toolCall === "object" ? payload.toolCall : {};
+  const toolName = String(toolCall.name || "").toLowerCase();
+  const args = toolCall.args && typeof toolCall.args === "object" ? toolCall.args : {};
+  writeHeartbeat(ctx, `post:${toolName || "unknown"}`);
+
+  if (!guard) return {};
+  const state = loadSessionState(ctx);
+  if (!state) return {};
+  const thresholds = loadThresholds(ctx);
+  const f = fsMod || fs;
+
+  const failureText = payload && payload.error ? String(payload.error) : "";
+  const failed = Boolean(failureText);
+
+  if (AGY_TODO_TOOLS.has(toolName) && typeof guard.noteTodoWrite === "function") {
+    const todoNote = guard.noteTodoWrite(state, args);
+    if (todoNote.recorded) {
+      logGuardEvent(ctx, {
+        kind: "todo",
+        sessionID: sid,
+        count: todoNote.count,
+        inProgress: todoNote.inProgress,
+        open: todoNote.open,
+      });
+    }
+  } else if (AGY_READ_TOOLS.has(toolName)) {
+    if (failed && typeof guard.noteReadAfter === "function") {
+      const rangeArgs = {
+        offset: args.StartLine != null ? args.StartLine : args.offset,
+        limit: args.EndLine != null ? args.EndLine : args.limit,
+      };
+      const readNote = guard.noteReadAfter(state, rangeArgs, { error: failureText });
+      if (readNote.firstFlag) logGuardEvent(ctx, { kind: "read", sessionID: sid, notice: readNote.notice });
+    }
+  } else if (AGY_EDIT_TOOLS.has(toolName)) {
+    if (typeof guard.noteEditAfter === "function") {
+      const editNote = guard.noteEditAfter(state, failed);
+      if (editNote.firstFlag) logGuardEvent(ctx, { kind: "edit-miss", sessionID: sid, tool: toolName });
+    }
+    if (!failed) {
+      const rawTarget = extractArg(args, PATH_ARG_KEYS).value;
+      if (rawTarget) {
+        const absTarget = path.resolve(repoRoot, expandHome(rawTarget, homeDir));
+        const rel = normalizePosix(path.relative(repoRoot, absTarget));
+        if (guard.isCodePath(rel)) {
+          state.codeModified = true;
+          state.codeModifiedSinceGate = true;
+        }
+      }
+    }
+  } else if (toolName === "run_command") {
+    const cmd = extractArg(args, CMD_ARG_KEYS).value;
+    if (!failed && typeof guard.isVerificationGateCommand === "function" && guard.isVerificationGateCommand(cmd)) {
+      state.codeModifiedSinceGate = false;
+      state.lastGatePassed = true;
+      state.lastGateAt = Date.now();
+      state.stopContinuations = 0;
+      logGuardEvent(ctx, {
+        kind: "gate-pass",
+        sessionID: sid,
+        gate: typeof guard.gateKey === "function" ? guard.gateKey(cmd) || "verify" : "verify",
+      });
+    } else if (!failed && typeof guard.isCodeMutationCommand === "function" && guard.isCodeMutationCommand(cmd)) {
+      state.codeModified = true;
+      state.codeModifiedSinceGate = true;
+    }
+  } else if (typeof guard.isMaterial === "function" && guard.isMaterial(toolName, args)) {
+    if (typeof guard.noteToolCall === "function") {
+      guard.noteToolCall(state, toolName, args, thresholds?.stuck);
+    }
+  }
+
+  if (failed && typeof guard.fundsError === "function" && guard.fundsError(failureText) && !state.fundsPending) {
+    const label = payload.modelName ? String(payload.modelName) : null;
+    state.fundsPending = true;
+    state.fundsNotice = guard.fundsText(label, `tool:${toolName}`);
+    logGuardEvent(ctx, {
+      kind: "funds",
+      sessionID: sid,
+      model: label,
+      source: `tool:${toolName}`,
+    });
+  }
+
+  if (typeof guard.noteToolResult === "function") {
+    const resNote = guard.noteToolResult(state, toolName, args, !failed, failureText, thresholds?.stuck);
+    if (resNote.firstFlag) {
+      logGuardEvent(ctx, {
+        kind: "failure",
+        sessionID: sid,
+        tool: toolName,
+        count: resNote.count,
+        keyHash: resNote.keyHash,
+      });
+    }
+  }
+
+  // Clear fundsPending only if a non-error tool succeeded after recovery, never here on error;
+  // check state directory exists check handled inside saveSessionState.
+  void f;
+  saveSessionState(ctx, state);
+  return {};
+}
+
+function handlePreInvocation(payload, ctx) {
+  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod } = ctx;
+  if (isChildSession(ctx)) return {};
+
+  if (leaseLib) {
+    try {
+      leaseLib.touchLease(repoRoot, sid, { pid: agyPid, runtime: "agy" });
+    } catch {
+      /* best-effort */
+    }
+  }
+  writeHeartbeat(ctx, "pre-invocation");
+
+  if (!guard) return {};
+  const state = loadSessionState(ctx);
+  if (!state) return {};
+  const thresholds = loadThresholds(ctx);
+  const f = fsMod || fs;
+
+  const hasInvFields = payload && (payload.invocationNum != null || payload.initialNumSteps != null);
+  const turnId = hasInvFields
+    ? `inv:${payload.initialNumSteps ?? "x"}:${payload.invocationNum ?? "x"}`
+    : `turn:${state.turns + 1}`;
+  const tokens = readLatestTranscriptTokens(payload && payload.transcriptPath, f);
+  const note = guard.noteAssistant(state, { id: turnId, tokens }, thresholds);
+
+  if (note.bandChanged && note.band) {
+    logGuardEvent(ctx, { kind: "band", sessionID: sid, band: note.band, turn: note.turns });
+  }
+  if (note.requestChanged && note.requestLevel) {
+    logGuardEvent(ctx, {
+      kind: "request",
+      sessionID: sid,
+      level: note.requestLevel,
+      tokens: note.requestTokens,
+    });
+  }
+  if (note.noStateChanged) {
+    logGuardEvent(ctx, {
+      kind: "no_state",
+      sessionID: sid,
+      turn: note.turns,
+      noStateTurns: note.noStateTurns,
+    });
+  }
+
+  const activeLevel =
+    (guard.shouldWriteContextResume(note.band) && note.band) ||
+    (guard.shouldWriteContextResume(note.requestLevel) && note.requestLevel) ||
+    (guard.shouldWriteContextResume(state.band) && state.band) ||
+    (guard.shouldWriteContextResume(state.requestLevel) && state.requestLevel) ||
+    null;
+
+  if (activeLevel && !state.resumeArmed) {
+    state.resumePending = true;
+    const res = writeAgyContextResume(ctx, state, note.requestTokens);
+    if (res && res.written) {
+      state.resumeArmed = true;
+      state.resumePending = false;
+    }
+  }
+
+  const text = guard.composeGuardText(state, thresholds, { runtime: "agy" });
+  guard.clearOneShot(state);
+
+  const hash = text && typeof guard.shortHash === "function" ? guard.shortHash(text) : text ? "1" : null;
+  const shouldInject = Boolean(text && hash !== state.lastInjectedHash);
+  state.lastInjectedHash = hash;
+  saveSessionState(ctx, state);
+
+  if (!shouldInject) return {};
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: text,
+        },
+      },
+    ],
+  };
 }
 
 function isChildSession(ctx) {
@@ -675,8 +1424,9 @@ function isChildSession(ctx) {
 }
 
 function handleStop(payload, ctx) {
-  const { repoRoot, sid, fsMod, fallback, featureResolver, leaseLib, personaLib, warn } = ctx;
-  if (payload && (payload.fullyIdle === false || payload.continuationActive === true)) {
+  const { repoRoot, sid, fsMod, guard, fallback, featureResolver, leaseLib, personaLib, warn, env } = ctx;
+  const f = fsMod || fs;
+  if (payload && payload.fullyIdle === false) {
     return {};
   }
 
@@ -685,14 +1435,57 @@ function handleStop(payload, ctx) {
       leaseLib.clearLease(repoRoot, sid);
     }
     if (personaLib && typeof personaLib.clearPersonaBinding === "function") {
-      personaLib.clearPersonaBinding(repoRoot, sid, fsMod);
+      personaLib.clearPersonaBinding(repoRoot, sid, f);
     }
     return {};
   }
 
+  const state = loadSessionState(ctx);
+  const thresholds = state ? loadThresholds(ctx) : null;
+  const feature = inferActiveFeature(ctx);
+
+  if (state && guard && typeof guard.shouldContinueOnStop === "function") {
+    const handoffFile = resolveHandoffPath(ctx, feature);
+    const handoffText = readTextSafe(handoffFile, f);
+    const runLoop = handoffText ? getRunLoop(ctx) : null;
+    const hasResumableCheckpoint =
+      runLoop && typeof runLoop.hasResumableCheckpoint === "function"
+        ? runLoop.hasResumableCheckpoint(handoffText)
+        : false;
+    const maxRaw = env && env.AGENT_AGY_STOP_MAX_CONTINUATIONS;
+    const maxContinuations = maxRaw != null && maxRaw !== "" ? Number(maxRaw) : undefined;
+    const cont = guard.shouldContinueOnStop({
+      terminationReason: payload && payload.terminationReason,
+      continuationActive: payload && payload.continuationActive,
+      fullyIdle: payload && payload.fullyIdle,
+      isChild: false,
+      codeModified: state.codeModified,
+      codeModifiedSinceGate: state.codeModifiedSinceGate,
+      hasFeature: Boolean(feature),
+      feature,
+      hasResumableCheckpoint,
+      stopContinuations: state.stopContinuations,
+      maxContinuations,
+      disabled: env && env.AGENT_AGY_STOP_VERIFY === "0",
+      band: typeof guard.pressureBand === "function" ? guard.pressureBand(state, thresholds) : state.band,
+    });
+    if (cont.continue) {
+      state.stopContinuations = (state.stopContinuations || 0) + 1;
+      saveSessionState(ctx, state);
+      logGuardEvent(ctx, {
+        kind: "stop-continue",
+        sessionID: sid,
+        reason: cont.kind,
+        count: state.stopContinuations,
+        feature: feature || null,
+      });
+      return { decision: "continue", reason: cont.reason };
+    }
+  }
+
   // 1. Reap orphaned serves (never kills live-owned serves).
   launchDetached(ctx, "scripts/serve.js", ["reap", "--quiet"]);
-  const liveOwned = ownedRunningServes(repoRoot, sid, fsMod);
+  const liveOwned = ownedRunningServes(repoRoot, sid, f);
   if (liveOwned.length) {
     const notice = `agy-guard: session ${sid} still owns running serve(s): ${liveOwned.join(", ")} — stop them with \`node scripts/serve.js stop-all\` when finished.`;
     if (typeof warn === "function") warn(notice);
@@ -702,7 +1495,6 @@ function handleStop(payload, ctx) {
   // 2. Deterministic fallback checkpoint (F-067): never leave a stopped feature
   // without a resumable checkpoint, and clear the heartbeat on observed stop.
   if (fallback && typeof fallback.writeFallbackCheckpoint === "function") {
-    const feature = inferActiveFeature(ctx);
     if (feature) {
       let handoffPath;
       try {
@@ -721,6 +1513,8 @@ function handleStop(payload, ctx) {
           handoffPath,
           sessionID: sid,
           stopReason,
+          baselineCount: state ? state.baselineCheckpointCount : null,
+          sessionStartedAt: state ? state.startedAt : null,
           filesChanged:
             typeof fallback.gitFilesChanged === "function" ? fallback.gitFilesChanged(repoRoot) : [],
         });
@@ -741,6 +1535,25 @@ function handleStop(payload, ctx) {
       if (typeof fallback.clearHeartbeat === "function") fallback.clearHeartbeat(repoRoot, sid);
     } catch {
       /* best-effort */
+    }
+  }
+
+  // 3. Delayed context-resume arming: if a budget band was crossed before a
+  // checkpoint existed, arm `.agents/context-resume.json` once Stop's
+  // checkpoint (model-written or deterministic fallback) is on disk.
+  if (
+    state &&
+    guard &&
+    !state.resumeArmed &&
+    (state.resumePending ||
+      guard.shouldWriteContextResume(state.band) ||
+      guard.shouldWriteContextResume(state.requestLevel))
+  ) {
+    const res = writeAgyContextResume(ctx, state, state.requestTokens);
+    if (res && res.written) {
+      state.resumeArmed = true;
+      state.resumePending = false;
+      saveSessionState(ctx, state);
     }
   }
 
@@ -813,6 +1626,8 @@ function handleEvent(payload, deps = {}) {
     fallback,
     featureResolver,
     personaLib,
+    runLoop: deps.runLoop,
+    checkpoint: deps.checkpoint,
     fsMod,
     runSync,
     spawnDetached: deps.spawnDetached,
@@ -824,6 +1639,8 @@ function handleEvent(payload, deps = {}) {
   const eventName = String(data.hookEventName || "");
   if (eventName === "SessionStart") return handleSessionStart(data, ctx);
   if (eventName === "PreToolUse") return handlePreToolUse(data, ctx);
+  if (eventName === "PostToolUse") return handlePostToolUse(data, ctx);
+  if (eventName === "PreInvocation") return handlePreInvocation(data, ctx);
   if (eventName === "Stop") return handleStop(data, ctx);
   return {};
 }
@@ -867,4 +1684,6 @@ module.exports = {
   isCredentialCommand,
   isHarnessOwnedEdit,
   sanitizeSessionId,
+  stateFilePath,
+  readLatestTranscriptTokens,
 };

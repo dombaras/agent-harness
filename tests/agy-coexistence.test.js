@@ -660,6 +660,8 @@ test("deploy ships .agents/skills.json and .agents/plugins/agent-harness with ch
   );
   assert.ok(Array.isArray(hooksCfg["agent-harness"].SessionStart));
   assert.ok(Array.isArray(hooksCfg["agent-harness"].PreToolUse));
+  assert.ok(Array.isArray(hooksCfg["agent-harness"].PostToolUse));
+  assert.ok(Array.isArray(hooksCfg["agent-harness"].PreInvocation));
   assert.ok(Array.isArray(hooksCfg["agent-harness"].Stop));
 
   // OpenCode parity gates stay 100% green on the deployed tree.
@@ -913,7 +915,14 @@ test("install-global, doctor, dogfood, and run --agent agy integrate full Antigr
   // agent-harness run --agent agy [--model <alias>]
   const agyInv = h.resolveRunInvocation({ "--agent": "agy", "--model": "fast", "--agy": "/bin/agy" }, {});
   assert.strictEqual(agyInv.agent, "agy");
-  assert.deepStrictEqual(agyInv.argsFor("hello"), ["-p", "hello", "--model", "gemini-4-hydrogen-high"]);
+  assert.deepStrictEqual(agyInv.argsFor("hello"), [
+    "-p",
+    "hello",
+    "--output-format",
+    "stream-json",
+    "--model",
+    "gemini-4-hydrogen-high",
+  ]);
   const ocInv = h.resolveRunInvocation({ "--opencode": "/bin/opencode" }, {});
   assert.strictEqual(ocInv.agent, "opencode");
   assert.deepStrictEqual(ocInv.argsFor("hello"), ["run", "hello"]);
