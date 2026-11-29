@@ -59,6 +59,9 @@ function parseArgs(argv) {
     else if (a === "--heal-dir") args.healDir = argv[++i];
     else if (a.startsWith("--since=")) args.since = a.slice(8);
     else if (a === "--since") args.since = argv[++i];
+    else if (a.startsWith("--runtime=")) args.runtime = a.slice(10);
+    else if (a === "--runtime") args.runtime = argv[++i];
+    else if (a === "--no-telemetry") args.noTelemetry = true;
     else if (a.startsWith("--")) args[a.slice(2)] = true;
     else args._.push(a);
   }
@@ -122,7 +125,7 @@ function metricsFromSamples(samples, opts = {}) {
     const at = Date.parse(s.at);
     if (!Number.isFinite(at) || typeof s.value !== "number") continue;
     if (at >= currentStart && at <= now) {
-      if (!(s.name in current) || at > (currentAt[s.name] || 0)) {
+      if (!(s.name in current) || at >= (currentAt[s.name] || 0)) {
         current[s.name] = s.value;
         currentAt[s.name] = at;
       }
@@ -142,7 +145,19 @@ function buildReport(root, args, opts = {}) {
   const now = opts.now || Date.now();
   const windowDays = policy.window_days || 14;
   const windowMs = parseSince(args.since, windowDays);
-  const { current, baseline } = metricsFromSamples(state.samples, { now, windowMs });
+  const liveTelemetry = opts.skipLiveTelemetry || args.noTelemetry
+    ? []
+    : telemetrySamples(root, {
+        since: args.since || `${Math.max(1, Math.round(windowMs / DAY_MS))}d`,
+        runtime: args.runtime,
+        now,
+        agyRoot: opts.agyRoot || args.agyRoot,
+        agyDbPath: opts.agyDbPath || args.agyDbPath,
+        brainDir: opts.brainDir || args.brainDir,
+        opencodeDb: opts.opencodeDb || args.opencodeDb,
+      });
+  const allSamples = [...(state.samples || []), ...liveTelemetry];
+  const { current, baseline } = metricsFromSamples(allSamples, { now, windowMs });
   const safety = state.safety.length > 0 || healLib.safetyViolation({
     high_risk_auto_lands: Number(current.high_risk_auto_lands || 0),
     unauthorized_writes: Number(current.unauthorized_writes || 0),
@@ -286,8 +301,61 @@ function doctorSamples(root) {
   return out.filter((s) => s.at);
 }
 
+function telemetrySamples(root, opts = {}) {
+  try {
+    const ps = require("./qa/provider-stats.js");
+    const sr = require("./qa/session-recon.js");
+    const since = opts.since || "14d";
+    const runtime = opts.runtime || "all";
+    const collectOpts = {
+      root,
+      since,
+      runtime,
+      now: opts.now,
+      agyRoot: opts.agyRoot,
+      agyDbPath: opts.agyDbPath,
+      brainDir: opts.brainDir,
+      dbPath: opts.opencodeDb,
+    };
+    const stats = ps.collectStats(collectOpts);
+    if (!stats || !Array.isArray(stats.sessions) || stats.sessions.length === 0) return [];
+    const thresholds = ps.readThresholds(root);
+    const tiers = (stats.meta && stats.meta.modelTiers) || ps.readModelTiers(root);
+    const agg = ps.aggregateSessions(stats.sessions, {
+      stuck: (stats.meta && stats.meta.stuck) || thresholds.stuck,
+      softTurnBudget: stats.meta && stats.meta.softTurnBudget,
+      opportunisticModels: tiers.opportunistic,
+      escalationModels: tiers.escalation,
+    });
+    let reconAgg = null;
+    try {
+      const recon = sr.collectRecon(collectOpts);
+      reconAgg = sr.analyze(recon);
+    } catch (_) {
+      reconAgg = null;
+    }
+    const at = new Date(opts.now || Date.now()).toISOString();
+    return kpiLib.extractTelemetrySamples({ providerStats: { aggregates: agg }, reconAgg }, { at });
+  } catch (_) {
+    return [];
+  }
+}
+
 function ingest(root, args) {
-  const samples = [...nightlySamples(root), ...feedbackSamples(root), ...gatesSamples(root), ...doctorSamples(root)];
+  const samples = [
+    ...nightlySamples(root),
+    ...feedbackSamples(root),
+    ...gatesSamples(root),
+    ...doctorSamples(root),
+    ...telemetrySamples(root, {
+      since: args.since,
+      runtime: args.runtime,
+      agyRoot: args.agyRoot,
+      agyDbPath: args.agyDbPath,
+      brainDir: args.brainDir,
+      opencodeDb: args.opencodeDb,
+    }),
+  ];
   const written = [];
   if (!args.dryRun) {
     for (const sample of samples) {
@@ -791,6 +859,7 @@ module.exports = {
   buildReport,
   metricsFromSamples,
   reportMarkdown,
+  telemetrySamples,
   ingest,
   readSourceSignals,
   watchOnce,

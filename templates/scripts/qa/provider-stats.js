@@ -36,9 +36,17 @@ const path = require("path");
 const { execFileSync, spawnSync } = require("child_process");
 const CG = require("./context-guard-core.js");
 const storeLib = require("./store-lib.js");
+const agyStore = require("./agy-store-lib.js");
 
 const SCHEMA = "provider-stats/1";
 const TURN_UNITS = { h: 3600000, d: 86400000, w: 604800000, m: 2592000000 };
+
+function normalizeRuntime(raw, fallback = "all") {
+  if (raw == null || raw === "") return fallback;
+  const r = String(raw).trim().toLowerCase();
+  if (r === "opencode" || r === "agy" || r === "all") return r;
+  throw new Error(`invalid runtime "${raw}" — expected opencode, agy, or all`);
+}
 
 // ---------------------------------------------------------------- pure core
 
@@ -194,13 +202,16 @@ function runDbJson(opencode, sql, opts = {}) {
  * worktree opencode knows about (`project_directory.strategy = git_worktree`).
  * This is what makes a session started inside a feature worktree match. */
 function projectIdsSql(root) {
-  const wtBase = normalizeRoot(path.posix.join(root, "..", ".worktrees", path.posix.basename(root)));
+  const wtMatch = root.match(/^(.+)\/\.worktrees\/([^/]+)\/[^/]+$/);
+  const mainRoot = wtMatch ? `${wtMatch[1]}/${wtMatch[2]}` : root;
+  const wtBase = normalizeRoot(path.posix.join(mainRoot, "..", ".worktrees", path.posix.basename(mainRoot)));
   return (
     "SELECT DISTINCT project_id AS id FROM project_directory " +
-    `WHERE lower(directory) = lower(${sqlString(root)}) ` +
+    `WHERE lower(directory) = lower(${sqlString(mainRoot)}) ` +
     `OR lower(directory) LIKE lower(${sqlString(wtBase + "/")}) || '%' ` +
     "UNION " +
-    `SELECT DISTINCT id FROM project WHERE lower(worktree) = lower(${sqlString(root)})`
+    `SELECT DISTINCT id FROM project WHERE lower(worktree) = lower(${sqlString(mainRoot)}) ` +
+    `OR lower(worktree) LIKE lower(${sqlString(wtBase + "/")}) || '%'`
   );
 }
 
@@ -279,6 +290,7 @@ function mapSessionRow(row) {
   return {
     id: row.id,
     parentId: row.parent_id || null,
+    runtime: "opencode",
     title: row.title || "",
     directory: row.directory || "",
     agent: row.agent || null,
@@ -445,6 +457,8 @@ function aggregateSessions(sessions, opts = {}) {
       const root = byId.get(rootId);
       groups.set(rootId, {
         rootId,
+        runtime: root ? root.runtime || "opencode" : "opencode",
+        costObserved: root ? root.costObserved !== false : true,
         title: root ? root.title : rootId,
         rootModel: root ? root.model : "?",
         cost: 0,
@@ -603,7 +617,9 @@ function aggregateSessions(sessions, opts = {}) {
         turns: g.turns,
       })),
     },
-    groups: Object.fromEntries(groupList.map((g) => [g.rootId, { cost: g.cost, turns: g.turns, totalTurns: g.totalTurns, sessions: g.sessions, tokens: g.tokens, rootModel: g.rootModel, models: g.models }])),
+    groups: Object.fromEntries(groupList.map((g) => [g.rootId, { cost: g.cost, turns: g.turns, totalTurns: g.totalTurns, sessions: g.sessions, tokens: g.tokens, rootModel: g.rootModel, models: g.models, runtime: g.runtime, costObserved: g.costObserved }])),
+    byRuntime: agyStore.summarizeByRuntime(sessions),
+    agyEfficiency: agyStore.summarizeAgyEfficiency(sessions),
   };
 }
 
@@ -626,31 +642,12 @@ function defaultRoot() {
   return normalizeRoot(path.resolve(__dirname, "..", ".."));
 }
 
-/* Collect observed sessions for a project root. Injectable `runDb` keeps this
- * unit-testable without a live opencode install; `opencode` overrides the
- * executable path; `now` fixes relative `--since` values. */
-function collectStats(opts = {}) {
-  const root = normalizeRoot(opts.root || defaultRoot());
-  const since = parseSince(opts.since, opts.now);
-  const thresholds = readThresholds(root);
-  const stuck = opts.stuck || thresholds.stuck;
-  const softTurnBudget = Number.isFinite(opts.softTurnBudget) ? opts.softTurnBudget : thresholds.turns.soft_turn_budget;
-  // The opencode CLI is only needed when the store must be READ through it. A
-  // caller that injects its own `runDb`/`query` (fixtures, unit tests) does not
-  // need opencode installed — demanding it turned a store-only test into a false
-  // CI failure on every runner without the CLI (opencode is not installed in CI).
+function collectOpencodeStats(opts, root, since, stuck, softTurnBudget) {
   const external = Boolean(opts.runDb || opts.query);
   const opencode = external ? opts.opencode || null : opts.opencode || resolveOpencode();
   if (!external && !opencode) {
     throw new Error("opencode CLI not found — install it, or set OPENCODE_BIN / pass --opencode <path>");
   }
-  // Table generation + engine. An explicit `store` (fixtures / advanced callers)
-  // wins; otherwise DETECT the generation through whatever `runDb` we have. A
-  // runtime caller that builds its own `runDb` (session-recon) must still see the
-  // live V2 tables — the old "any runDb implies V1" shortcut made the recon read
-  // the frozen `part` mirror on a V2 store (F-15). A test stub that does not
-  // answer the detection query falls back to V1, preserving the injected-shape
-  // contract (tests assert the V1 SQL).
   const store = opts.store
     ? opts.store
     : opts.runDb
@@ -659,46 +656,95 @@ function collectStats(opts = {}) {
   const runDb = opts.runDb || (opts.query ? (sql) => opts.query(sql) : (sql) => runDbJson(opencode, sql, { ...opts, dbPath: store.dbPath }));
 
   const projectIds = runDb(projectIdsSql(root)).map((r) => r.id).filter(Boolean);
-  // `--root` may be a linked feature worktree that no `project`/`project_directory`
-  // row matches, so the requested session (which belongs to the MAIN project) is
-  // invisible and the tool reports "store not reachable from this machine". The
-  // session id is the global join key: widen the scan to the session's own
-  // project id so `--session` works from any linked worktree.
   if (opts.session) {
     const owner = runDb(`SELECT project_id AS id FROM ${store.sessions} WHERE id = ${sqlString(opts.session)}`)
       .map((r) => r.id)
       .filter(Boolean);
     for (const id of owner) if (!projectIds.includes(id)) projectIds.push(id);
   }
-  const meta = {
-    schema: SCHEMA,
-    generatedAt: new Date(opts.now || Date.now()).toISOString(),
-    root,
-    since: since ? { arg: String(opts.since), fromMs: since } : null,
-    projectIds,
-    scope: null,
-    stuck,
-    softTurnBudget,
-    store: { flavour: store.flavour, sessions: store.sessions, db: opts.runDb ? null : store.dbPath },
-    modelTiers: readModelTiers(root),
-  };
-  if (projectIds.length === 0) return { meta: { ...meta, note: "no opencode project matches this root" }, sessions: [] };
-
+  const storeMeta = { flavour: store.flavour, sessions: store.sessions, db: opts.runDb ? null : store.dbPath };
+  if (projectIds.length === 0) {
+    return { available: true, projectIds, store: storeMeta, scope: null, note: "no opencode project matches this root", sessions: [] };
+  }
   let sessions = runDb(sessionsSql(projectIds, since, store.sessions)).map(mapSessionRow);
+  let scope = null;
   if (opts.session) {
     const allById = new Map(sessions.map((s) => [s.id, s]));
     const requested = allById.get(opts.session);
     if (!requested) {
-      return { meta: { ...meta, scope: { session: opts.session, rootId: null } }, sessions: [] };
+      return { available: true, projectIds, store: storeMeta, scope: { session: opts.session, rootId: null }, sessions: [] };
     }
     const rootId = rootIdOf(requested, allById);
     sessions = filterDescendants(sessions, rootId);
-    meta.scope = { session: opts.session, rootId };
+    scope = { session: opts.session, rootId };
   }
-
   const ids = sessions.map((s) => s.id);
   enrichTurns(sessions, ids.length ? queryChunked(runDb, ids, (chunk) => turnsSql(chunk, store.flavour)) : []);
   enrichLoops(sessions, ids.length ? queryChunked(runDb, ids, (chunk) => toolPartsSql(chunk, store.flavour)) : [], stuck);
+  return { available: true, projectIds, store: storeMeta, scope, sessions };
+}
+
+/* Collect observed sessions for a project root across opencode, agy, or both.
+ * Callers passing injected opencode hooks without `runtime` default to
+ * "opencode" so hermetic unit tests never read host agy state. */
+function collectStats(opts = {}) {
+  const root = normalizeRoot(opts.root || defaultRoot());
+  const since = parseSince(opts.since, opts.now);
+  const thresholds = readThresholds(root);
+  const stuck = opts.stuck || thresholds.stuck;
+  const softTurnBudget = Number.isFinite(opts.softTurnBudget) ? opts.softTurnBudget : thresholds.turns.soft_turn_budget;
+  const hasInjected = Boolean(opts.runDb || opts.query || opts.opencode || opts.store);
+  const runtime = opts.runtime != null ? normalizeRuntime(opts.runtime) : (hasInjected ? "opencode" : "all");
+  const isAgySess = Boolean(opts.session && /^agy[:_]/i.test(opts.session));
+
+  let oc = { available: false, projectIds: [], store: null, scope: null, sessions: [], note: null };
+  let ocErr = null;
+  if (runtime === "opencode" || (runtime === "all" && !isAgySess)) {
+    try {
+      oc = collectOpencodeStats(opts, root, since, stuck, softTurnBudget);
+    } catch (e) {
+      if (runtime === "opencode") throw e;
+      ocErr = e;
+      oc = { available: false, projectIds: [], store: null, scope: null, sessions: [], note: e.message };
+    }
+  }
+
+  let agy = { available: false, meta: null, sessions: [] };
+  if (runtime === "agy" || runtime === "all") {
+    agy = agyStore.collectAgyStats({ ...opts, root, sinceMs: since, stuck, strict: runtime === "agy" });
+  }
+  if (runtime === "all" && !oc.available && !agy.available && !isAgySess) {
+    throw ocErr || new Error("no opencode or agy session store available");
+  }
+
+  const sessions = [...oc.sessions, ...agy.sessions].sort((a, b) => (a.timeCreated || 0) - (b.timeCreated || 0));
+  let scope = oc.scope;
+  if (opts.session && (!scope || scope.rootId == null) && agy.sessions.length) {
+    const reqId = agyStore.normalizeAgySessionId(opts.session);
+    const match = agy.sessions.find((s) => s.id === reqId) || agy.sessions[0];
+    scope = { session: opts.session, rootId: match.parentId || match.id };
+  } else if (opts.session && runtime === "agy" && !agy.sessions.length) {
+    scope = { session: opts.session, rootId: null };
+  }
+
+  const meta = {
+    schema: SCHEMA,
+    generatedAt: new Date(opts.now || Date.now()).toISOString(),
+    root,
+    runtime,
+    since: since ? { arg: String(opts.since), fromMs: since } : null,
+    projectIds: oc.projectIds,
+    scope,
+    stuck,
+    softTurnBudget,
+    store: oc.store,
+    runtimes: {
+      opencode: { available: oc.available, sessions: oc.sessions.length, note: oc.note || undefined },
+      agy: { available: agy.available, sessions: agy.sessions.length, ...(agy.meta || {}) },
+    },
+    modelTiers: readModelTiers(root),
+  };
+  if (sessions.length === 0 && oc.note && runtime === "opencode") meta.note = oc.note;
   return { meta, sessions };
 }
 
@@ -719,7 +765,7 @@ function writeFixture(file, stats) {
 // ---------------------------------------------------------------- CLI
 
 function parseArgs(argv) {
-  const out = { json: false, since: null, session: null, exportFile: null, fixture: null, opencode: null, root: null, help: false };
+  const out = { json: false, since: null, session: null, exportFile: null, fixture: null, opencode: null, root: null, runtime: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") out.json = true;
@@ -731,6 +777,8 @@ function parseArgs(argv) {
     else if (a === "--fixture") out.fixture = argv[++i];
     else if (a === "--opencode") out.opencode = argv[++i];
     else if (a === "--root") out.root = argv[++i];
+    else if (a === "--runtime") out.runtime = argv[++i];
+    else if (a.startsWith("--runtime=")) out.runtime = a.slice("--runtime=".length);
   }
   return out;
 }
@@ -765,6 +813,20 @@ function printHuman(stats, agg) {
     `Primary sessions over ${agg.sessionsOverTurnBudget.threshold} turns: ${agg.sessionsOverTurnBudget.count}` +
       ` · identical-call loops (>= ${agg.loopCandidates.threshold}x): ${agg.loopCandidates.count}`
   );
+  if (agg.byRuntime && Object.keys(agg.byRuntime).length) {
+    console.log("\nBy runtime:");
+    for (const [rt, r] of Object.entries(agg.byRuntime)) {
+      const costText = rt === "agy" && r.costObservedSessions === 0 ? "subscription" : money(r.cost);
+      console.log(`  ${rt.padEnd(10)} ${String(r.sessions).padStart(4)} sessions (${r.primarySessions}p+${r.subagentSessions}s)  ${String(r.turns).padStart(5)} turns  ${costText}`);
+    }
+  }
+  if (agg.agyEfficiency && agg.agyEfficiency.sessions > 0) {
+    const e = agg.agyEfficiency;
+    const hr = e.handoffRatio == null ? "n/a" : (e.handoffRatio * 100).toFixed(1) + "%";
+    const dr = e.personaDispatchRate == null ? "n/a" : (e.personaDispatchRate * 100).toFixed(1) + "%";
+    const hd = e.hookDenialRate == null ? "n/a" : (e.hookDenialRate * 100).toFixed(1) + "%";
+    console.log(`Agy efficiency: orchestrator ${e.orchestratorSessions}/${e.sessions} · handoff ${hr} · persona dispatch ${dr} · hook denials ${e.hookDenials} (${hd})`);
+  }
 
   console.log("\nModel mix (all sessions):");
   for (const m of agg.modelMix) {
@@ -806,21 +868,21 @@ function printHuman(stats, agg) {
       console.log(`  ${String(l.count).padStart(3)}x  ${l.tool || "?"} #${l.hash || "?"}  ${l.id}  ${l.title.slice(0, 60)}`);
     }
   }
-  console.log("\nAll values are observed provider data (opencode store). Nothing is inferred from text length.");
+  console.log("\nAll values are observed provider data (opencode / agy stores). Nothing is inferred from text length.");
 }
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(
-      "Usage: node scripts/qa/provider-stats.js [--since=14d] [--session <id>] [--json]\n" +
+      "Usage: node scripts/qa/provider-stats.js [--since=14d] [--session <id>] [--runtime opencode|agy|all] [--json]\n" +
         "       [--export <file>] [--fixture <file>] [--root <dir>] [--opencode <path>]"
     );
     return;
   }
   const stats = args.fixture
     ? readFixture(args.fixture)
-    : collectStats({ root: args.root || defaultRoot(), since: args.since, session: args.session, opencode: args.opencode });
+    : collectStats({ root: args.root || defaultRoot(), since: args.since, session: args.session, opencode: args.opencode, runtime: args.runtime });
   const thresholds = readThresholds(stats.meta.root || defaultRoot());
   const tiers = stats.meta.modelTiers || readModelTiers(stats.meta.root || defaultRoot());
   const agg = aggregateSessions(stats.sessions, {
@@ -848,6 +910,7 @@ if (require.main === module) {
 
 module.exports = {
   SCHEMA,
+  normalizeRuntime,
   parseSince,
   parseModelCell,
   percentile,

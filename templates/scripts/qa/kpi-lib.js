@@ -61,6 +61,9 @@ const KPI_CATALOG = [
   { id: "doctor_pass_rate", label: "Doctor pass rate", unit: "ratio", direction: "up", target: 0.98, source: "doctor" },
   { id: "drift_count", label: "Harness-owned drift count", unit: "count", direction: "down", target: 0, source: "doctor" },
   { id: "update_success_rate", label: "Update success rate", unit: "ratio", direction: "up", target: 0.95, source: "doctor" },
+  { id: "orchestrator_handoff_ratio", label: "Orchestrator handoff ratio", unit: "ratio", direction: "up", target: 0.6, source: "agent-report" },
+  { id: "persona_dispatch_rate", label: "Persona dispatch rate", unit: "ratio", direction: "up", target: 0.3, source: "agent-report" },
+  { id: "hook_denial_rate", label: "Hook denial rate", unit: "ratio", direction: "down", target: 0.05, source: "agent-report" },
 ];
 
 /* HHI dimension weights from the research brief (§6.7). */
@@ -76,8 +79,8 @@ const HHI_WEIGHTS = {
 const HHI_DIMENSIONS = {
   reliability: ["gate_pass_rate", "ci_first_attempt", "change_failure_rate", "mttr_min", "rollback_rate", "reopen_rate", "flake_rate", "test_integrity_blocked"],
   delivery: ["queue_time_min", "fix_throughput", "wip", "auto_fix_acceptance"],
-  quality: ["task_success_rate", "pass_k", "dispatch_success", "tool_error_rate", "wrong_tool_rate", "escalation_rate", "retries_per_success"],
-  cost: ["cost_per_feature_usd", "cost_per_signal_usd", "wasted_spend_ratio"],
+  quality: ["task_success_rate", "pass_k", "dispatch_success", "tool_error_rate", "wrong_tool_rate", "escalation_rate", "retries_per_success", "persona_dispatch_rate", "hook_denial_rate"],
+  cost: ["cost_per_feature_usd", "cost_per_signal_usd", "wasted_spend_ratio", "orchestrator_handoff_ratio"],
   learning: ["recurrence_rate", "playbook_hit_rate", "eval_coverage", "improvement_acceptance"],
   deployed_health: ["version_skew", "doctor_pass_rate", "drift_count", "update_success_rate"],
 };
@@ -274,6 +277,58 @@ function summarize(current = {}, baseline = {}, opts = {}) {
   };
 }
 
+function extractTelemetrySamples(telemetry = {}, opts = {}) {
+  const at = opts.at || new Date().toISOString();
+  const out = [];
+  const push = (name, value, unit) => {
+    if (isNum(value)) out.push({ at, source: "telemetry", name, value, unit });
+  };
+
+  const ps = telemetry.providerStats;
+  const agg = ps && (ps.aggregates || ps);
+  if (agg && agg.totals) {
+    push("cache_hit_rate", agg.totals.cacheReadShare, "ratio");
+    const primaries = agg.totals.primarySessions;
+    if (isNum(primaries) && primaries > 0) {
+      if (agg.escalation && isNum(agg.escalation.count)) {
+        push("escalation_rate", ratio(agg.escalation.count, primaries), "ratio");
+      }
+      if (agg.resumes && isNum(agg.resumes.count)) {
+        push("context_resets", ratio(agg.resumes.count, primaries), "count");
+      }
+    }
+  }
+
+  const agyEff = agg && agg.agyEfficiency;
+  if (agyEff && isNum(agyEff.sessions) && agyEff.sessions > 0) {
+    push("orchestrator_handoff_ratio", agyEff.handoffRatio, "ratio");
+    push("persona_dispatch_rate", agyEff.personaDispatchRate, "ratio");
+    push("hook_denial_rate", agyEff.hookDenialRate, "ratio");
+  }
+
+  const habits = telemetry.reconAgg && telemetry.reconAgg.habits;
+  const hookDenialAlready = out.some((s) => s.name === "hook_denial_rate");
+  if (habits) {
+    if (!hookDenialAlready && isNum(habits.hookDenials) && isNum(habits.totalParts) && habits.totalParts > 0) {
+      push("hook_denial_rate", ratio(habits.hookDenials, habits.totalParts), "ratio");
+    }
+    if (isNum(habits.toolErrors) && isNum(habits.totalParts) && habits.totalParts > 0) {
+      push("tool_error_rate", ratio(habits.toolErrors, habits.totalParts), "ratio");
+    } else if (agyEff && isNum(agyEff.toolErrorRate)) {
+      push("tool_error_rate", agyEff.toolErrorRate, "ratio");
+    }
+    push("wrong_tool_rate", habits.inspectShare, "ratio");
+  } else if (agyEff && isNum(agyEff.toolErrorRate)) {
+    push("tool_error_rate", agyEff.toolErrorRate, "ratio");
+  }
+
+  const join = telemetry.agentReport && telemetry.agentReport.provider && telemetry.agentReport.provider.join;
+  if (join) {
+    push("cost_per_feature_usd", join.costPerShippedFeature, "usd");
+  }
+  return out;
+}
+
 module.exports = {
   DAY_MS,
   KPI_CATALOG,
@@ -293,4 +348,5 @@ module.exports = {
   buildRows,
   topBurnDriver,
   summarize,
+  extractTelemetrySamples,
 };

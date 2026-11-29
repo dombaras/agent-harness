@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.3 — 2026-11-29
+
+- Unified runtime Phase 3 (cross-CLI telemetry & model optimization): added `scripts/qa/agy-store-lib.js` reading `~/.gemini/antigravity-cli/conversation_summaries.db` and `brain/*/transcript.jsonl` into the normalized `provider-stats/1` schema (including linked worktree URI matching, JSON-encoded tool arg decoding, `Orchestrator (Neon)`/`Carbon` planner/executor handoff ratios, strict `[HARNESS_PERSONA_GRANT:...]` detection, and hook-denial counting); unified `scripts/qa/provider-stats.js`, `scripts/qa/session-recon.js`, and `scripts/agent-report.js` across `--runtime opencode|agy|all` with `agy:<uuid>` handoff joins, `agy` tool-habit classification, `byRuntime` summaries, and `agyEfficiency` reporting while keeping OpenCode-only `runDb`/fixture callers unchanged; and added `orchestrator_handoff_ratio`, `persona_dispatch_rate`, and `hook_denial_rate` plus `extractTelemetrySamples()` to `scripts/qa/kpi-lib.js` wired into `scripts/heal.js` `ingest` and `buildReport` while preserving `unobserved: true` on empty projects. (F-090)
+
 ## 0.8.2 — 2026-11-29
 
 - Fixed `agy` persona-guard false-positive lockouts in `scripts/qa/agy-persona-lib.js`: `readTranscriptInitialPrompt()` and `extractGrantId()` now parse JSONL entries and inspect only the initial `USER_INPUT` prompt (ignoring tool outputs, file reads, model activity, and later user turns), and `GRANT_TAG_RE` matches only the strict anchored `[HARNESS_PERSONA_GRANT:<slug>-<12hex>]` dispatcher header so primary sessions are not locked out when reading files or discussing grant markers.

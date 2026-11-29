@@ -37,6 +37,7 @@ function parseArgs(argv) {
     fixture: null,
     exportFile: null,
     opencode: null,
+    runtime: null,
     root,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -48,6 +49,8 @@ function parseArgs(argv) {
     else if (a === "--fixture") out.fixture = argv[++i];
     else if (a === "--export") out.exportFile = argv[++i];
     else if (a === "--opencode") out.opencode = argv[++i];
+    else if (a === "--runtime") out.runtime = argv[++i];
+    else if (a.startsWith("--runtime=")) out.runtime = a.slice("--runtime=".length);
     else if (a === "--root") out.root = argv[++i];
   }
   return out;
@@ -74,8 +77,9 @@ function handoffFiles() {
         files.push(abs);
     }
   };
-  collect(path.join(root, ".agents", "handoffs"));
-  const legacy = path.join(root, ".agents", "memory", "handoff.md");
+  const reportRoot = args.root || root;
+  collect(path.join(reportRoot, ".agents", "handoffs"));
+  const legacy = path.join(reportRoot, ".agents", "memory", "handoff.md");
   if (fs.existsSync(legacy)) files.push(legacy);
   return files.sort();
 }
@@ -295,15 +299,32 @@ function escalationEvidenceOf(f) {
   return null;
 }
 
+function findProviderSession(byId, sid) {
+  if (!sid) return null;
+  if (byId.has(sid)) return byId.get(sid);
+  const s = String(sid).trim();
+  if (/^agy_/i.test(s)) {
+    const colon = "agy:" + s.slice(4);
+    if (byId.has(colon)) return byId.get(colon);
+  } else if (/^agy:/i.test(s)) {
+    const under = "agy_" + s.slice(4);
+    if (byId.has(under)) return byId.get(under);
+  } else if (/^[0-9a-f-]{16,}$/i.test(s)) {
+    if (byId.has("agy:" + s)) return byId.get("agy:" + s);
+  }
+  return null;
+}
+
 function providerJoin(features, providerStats, escalationIds) {
   const byId = new Map(providerStats.sessions.map((s) => [s.id, s]));
   const groups = providerStats.aggregates.groups || {};
   const byFeature = {};
+  const matchedSessions = new Set();
   let matched = 0;
   for (const [feature, f] of Object.entries(features)) {
     const sid = f.meta.session;
     if (!sid) continue;
-    const s = byId.get(sid);
+    const s = findProviderSession(byId, sid);
     if (!s) {
       byFeature[feature] = { session: sid, status: "not in provider window" };
       continue;
@@ -314,10 +335,14 @@ function providerJoin(features, providerStats, escalationIds) {
       seen.add(cur.id);
       cur = byId.get(cur.parentId);
     }
-    const g = groups[cur.id] || { cost: s.cost, turns: s.turns, totalTurns: s.turns, sessions: 1 };
+    const g = groups[cur.id] || { cost: s.cost, turns: s.turns, totalTurns: s.turns, sessions: 1, runtime: s.runtime, costObserved: s.costObserved };
+    const runtime = g.runtime || s.runtime || (String(cur.id).startsWith("agy:") ? "agy" : "opencode");
+    const costObserved = g.costObserved !== false && s.costObserved !== false && runtime !== "agy";
     byFeature[feature] = {
       session: sid,
       rootId: cur.id,
+      runtime,
+      costObserved,
       rootModel: g.rootModel || s.model || null,
       cost: g.cost,
       turns: g.turns,
@@ -327,14 +352,20 @@ function providerJoin(features, providerStats, escalationIds) {
       escalated: !!escalationIds && escalationIds.has(cur.id),
       escalationEvidence: escalationEvidenceOf(f),
     };
+    matchedSessions.add(s.id);
+    matchedSessions.add(cur.id);
     matched += 1;
   }
   const entries = Object.values(byFeature);
   const successful = entries.filter(
-    (h) => typeof h.cost === "number" && (h.outcome === "shipped" || h.outcome === "resolved")
+    (h) => !h.status && typeof h.cost === "number" && (h.outcome === "shipped" || h.outcome === "resolved")
   );
-  const shippedCost = successful.reduce((a, h) => a + h.cost, 0);
-  const matchedSessions = new Set(entries.map((h) => h.session));
+  const costedSuccess = successful.filter((h) => h.costObserved !== false);
+  const shippedCost = costedSuccess.reduce((a, h) => a + h.cost, 0);
+  const shippedByRuntime = {};
+  for (const h of successful) {
+    shippedByRuntime[h.runtime] = (shippedByRuntime[h.runtime] || 0) + 1;
+  }
   const roots = providerStats.sessions.filter((s) => !s.parentId || !byId.has(s.parentId));
 
   const escalated = Object.entries(byFeature).filter(([, h]) => h.escalated && !h.status);
@@ -362,8 +393,9 @@ function providerJoin(features, providerStats, escalationIds) {
     unmatchedHandoffs: entries.filter((h) => h.status).length,
     unmatchedSessions: roots.filter((s) => !matchedSessions.has(s.id)).length,
     shippedCount: successful.length,
+    shippedByRuntime,
     shippedCost,
-    costPerShippedFeature: successful.length ? shippedCost / successful.length : null,
+    costPerShippedFeature: costedSuccess.length ? shippedCost / costedSuccess.length : null,
     escalation,
     byFeature,
   };
@@ -380,7 +412,7 @@ if (args.cost) {
   const ps = require("./qa/provider-stats.js");
   const stats = args.fixture
     ? ps.readFixture(args.fixture)
-    : ps.collectStats({ root: args.root, since: args.since, opencode: args.opencode });
+    : ps.collectStats({ root: args.root, since: args.since, opencode: args.opencode, runtime: args.runtime });
   const thresholds = ps.readThresholds(args.root);
   const tiers = stats.meta.modelTiers || ps.readModelTiers(args.root);
   const aggregates = ps.aggregateSessions(stats.sessions, {
@@ -480,6 +512,24 @@ if (json) {
         `  Primary sessions over ${provider.aggregates.sessionsOverTurnBudget.threshold} turns: ${provider.aggregates.sessionsOverTurnBudget.count}` +
           ` · identical-call loops (>= ${provider.aggregates.loopCandidates.threshold}x): ${provider.aggregates.loopCandidates.count}`
       );
+      if (provider.aggregates.byRuntime && Object.keys(provider.aggregates.byRuntime).length) {
+        console.log("  By runtime:");
+        for (const [rt, r] of Object.entries(provider.aggregates.byRuntime)) {
+          const costLabel = rt === "agy" && r.costObservedSessions === 0 ? "subscription" : "$" + r.cost.toFixed(4);
+          console.log(
+            `    ${rt.padEnd(10)} ${String(r.sessions).padStart(4)} sessions (${r.primarySessions}p+${r.subagentSessions}s)  ${String(r.turns).padStart(5)} turns  ${costLabel}`
+          );
+        }
+      }
+      if (provider.aggregates.agyEfficiency && provider.aggregates.agyEfficiency.sessions > 0) {
+        const e = provider.aggregates.agyEfficiency;
+        const hr = e.handoffRatio == null ? "n/a" : (e.handoffRatio * 100).toFixed(1) + "%";
+        const dr = e.personaDispatchRate == null ? "n/a" : (e.personaDispatchRate * 100).toFixed(1) + "%";
+        const hd = e.hookDenialRate == null ? "n/a" : (e.hookDenialRate * 100).toFixed(1) + "%";
+        console.log(
+          `  Agy efficiency: orchestrator ${e.orchestratorSessions}/${e.sessions} · handoff ${hr} · persona dispatch ${dr} · hook denials ${e.hookDenials} (${hd})`
+        );
+      }
       if (provider.aggregates.resumes) {
         const r = provider.aggregates.resumes;
         const sample = r.sessions.slice(0, 3).map((s) => s.title.slice(0, 40)).join("; ");
@@ -511,7 +561,7 @@ if (json) {
       console.log(
         `  Cost per shipped feature: ${
           j.costPerShippedFeature == null
-            ? "n/a (no shipped/resolved handoff with a session)"
+            ? "n/a (no costed shipped/resolved handoff with a session)"
             : "$" + j.costPerShippedFeature.toFixed(4) + " (" + j.shippedCount + " feature(s))"
         }`
       );
@@ -532,7 +582,7 @@ if (json) {
     provider
       ? "\nNote: dispatch intent and session metadata are recorded verbatim (absent = not counted,\n" +
           "distinct from `unknown`, which is counted). Cost/token/turn numbers above are observed\n" +
-          "provider data from the opencode store — never inferred from text length."
+          "provider data from the opencode / agy stores — never inferred from text length."
       : "\nNote: token/cost is not fabricated here — the handoff records dispatch intent and\n" +
           "session metadata, not per-token telemetry. Run with --cost to join observed provider\n" +
           "data via the handoff `session:` metadata. Recorded values are verbatim; absent metadata\n" +

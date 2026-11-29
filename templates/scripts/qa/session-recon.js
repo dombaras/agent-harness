@@ -28,10 +28,11 @@ const fs = require("fs");
 const path = require("path");
 const PS = require("./provider-stats.js");
 const CG = require("./context-guard-core.js");
+const agyStore = require("./agy-store-lib.js");
 
 const SCHEMA = "session-recon/1";
 const LARGE_OUTPUT_BYTES = 30000;
-const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch"]);
+const EDIT_TOOLS = new Set(["edit", "write", "patch", "multiedit", "apply_patch", "edit_file", "write_file"]);
 
 /* Tools that count as "real work started" for the orientation-depth metric: the
  * first edit/write or dispatch marks the end of the orientation prologue. A
@@ -46,8 +47,13 @@ const WORK_TOOLS = new Set([
   "patch",
   "multiedit",
   "apply_patch",
+  "edit_file",
+  "write_file",
   "task",
   "subagent",
+  "run_workflow",
+  "invoke_subagent",
+  "exit_plan_mode",
   "artifact",
   "automation",
   "image-generate",
@@ -110,6 +116,11 @@ function analyzeTools(parts) {
   let sleeps = 0;
   let polls = 0;
   let editErrors = 0;
+  let toolErrors = 0;
+  let hookDenials = 0;
+  let exitPlanMode = 0;
+  let workflowDispatches = 0;
+  let subagentDispatches = 0;
   const pollKinds = new Map();
   const gateRuns = new Map();
   const readSeen = new Map(); // session_id -> Set(filePath)
@@ -117,15 +128,19 @@ function analyzeTools(parts) {
   for (const row of parts) {
     const tool = String(row.tool || "?");
     tools.set(tool, (tools.get(tool) || 0) + 1);
+    if (String(row.status || "") === "error") toolErrors += 1;
+    if (row.hookDenied === true) hookDenials += 1;
+    if (tool === "exit_plan_mode") exitPlanMode += 1;
     const day = dayOf(row.time_created);
     if (!perDay.has(day)) perDay.set(day, { bash: 0, inspect: 0, cdWrapped: 0 });
     const d = perDay.get(day);
 
-    if (tool === "bash" || tool === "shell") {
+    if (tool === "bash" || tool === "shell" || tool === "run_command") {
       bash += 1;
       d.bash += 1;
       const input = parseInput(row.input);
-      const { inspect: ins, cdWrapped: cd, dump, poll, gate } = classifyBashCommand(input.command);
+      const command = String(input.command ?? input.CommandLine ?? "");
+      const { inspect: ins, cdWrapped: cd, dump, poll, gate } = classifyBashCommand(command);
       if (ins) {
         inspectTotal += 1;
         d.inspect += 1;
@@ -142,29 +157,40 @@ function analyzeTools(parts) {
       }
       if (gate) gateRuns.set(gate, (gateRuns.get(gate) || 0) + 1);
       if (Number(row.outputLen) >= LARGE_OUTPUT_BYTES) bashLarge += 1;
-      const command = String(input.command || "");
       if (/gh\s+(run watch|run view|pr checks|pr view)\b/.test(command) || /for .*\bgh\b/.test(command)) {
         ghPolling += 1;
       }
       if (/\bsleep\b/.test(command)) sleeps += 1;
-    } else if (tool === "read") {
+    } else if (tool === "read" || tool === "read_file") {
       readTotal += 1;
       const input = parseInput(row.input);
-      const ranged = input.offset != null || input.limit != null;
+      const ranged = input.offset != null || input.limit != null || input.StartLine != null || input.EndLine != null;
       if (!ranged) readWhole += 1;
       if (Number(row.outputLen) >= LARGE_OUTPUT_BYTES) readLarge += 1;
       if (String(row.status || "") === "error") readErrors += 1;
-      const fp = String(input.filePath || "");
+      const fp = String(input.filePath || input.Path || "");
       if (fp) {
         const seen = readSeen.get(row.session_id) || new Set();
         if (seen.has(fp)) readRereads += 1;
         seen.add(fp);
         readSeen.set(row.session_id, seen);
       }
-    } else if (tool === "task" || tool === "subagent") {
+    } else if (tool === "task" || tool === "subagent" || tool === "run_workflow" || tool === "invoke_subagent") {
       taskCount += 1;
+      if (tool === "run_workflow") workflowDispatches += 1;
+      else if (tool === "invoke_subagent") subagentDispatches += 1;
       const input = parseInput(row.input);
-      const bytes = typeof input.prompt === "string" ? input.prompt.length : 0;
+      const promptText =
+        typeof input.prompt === "string"
+          ? input.prompt
+          : typeof input.Prompt === "string"
+            ? input.Prompt
+            : typeof input.Description === "string"
+              ? input.Description
+              : input.Args != null
+                ? (typeof input.Args === "string" ? input.Args : JSON.stringify(input.Args))
+                : "";
+      const bytes = promptText.length;
       taskPromptBytes += bytes;
       if (bytes > taskPromptMax) taskPromptMax = bytes;
     } else if (EDIT_TOOLS.has(tool)) {
@@ -185,6 +211,7 @@ function analyzeTools(parts) {
 
   return {
     tools: toolList,
+    totalParts: parts.length,
     bash,
     inspect: inspectList,
     inspectTotal,
@@ -193,6 +220,9 @@ function analyzeTools(parts) {
     dumps,
     bashLarge,
     editErrors,
+    toolErrors,
+    hookDenials,
+    agy: { exitPlanMode, workflowDispatches, subagentDispatches, hookDenials },
     orientation,
     read: {
       total: readTotal,
@@ -202,7 +232,6 @@ function analyzeTools(parts) {
       rereads: readRereads,
       wholeShare: readTotal ? readWhole / readTotal : null,
     },
-    editErrors,
     task: {
       count: taskCount,
       promptBytesTotal: taskPromptBytes,
@@ -289,9 +318,12 @@ function analyzeTurnBands(sessions) {
 function summarizeGuardEvents(events) {
   const kinds = new Map();
   const perDay = new Map();
+  const byRuntime = new Map();
   for (const e of events) {
     const kind = String(e.kind || "?");
     kinds.set(kind, (kinds.get(kind) || 0) + 1);
+    const rt = String(e.runtime || "opencode");
+    byRuntime.set(rt, (byRuntime.get(rt) || 0) + 1);
     const day = String(e.ts || "").slice(0, 10) || "unknown";
     if (!perDay.has(day)) perDay.set(day, new Map());
     const d = perDay.get(day);
@@ -300,6 +332,7 @@ function summarizeGuardEvents(events) {
   return {
     total: events.length,
     kinds: [...kinds.entries()].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count),
+    byRuntime: Object.fromEntries([...byRuntime.entries()].sort((a, b) => a[0].localeCompare(b[0]))),
     perDay: [...perDay.entries()].map(([date, m]) => ({ date, kinds: Object.fromEntries(m) })).sort((a, b) => a.date.localeCompare(b.date)),
   };
 }
@@ -345,22 +378,58 @@ function readGuardEvents(root) {
   }
 }
 
-/* Collect observed sessions + tool parts for one project root. Injectable `runDb`
- * keeps it unit-testable without a live opencode install. */
+/* Collect observed sessions + tool parts for one project root across opencode,
+ * agy, or both. Injectable `runDb` keeps it unit-testable without a live
+ * opencode install and defaults to "opencode" when `runtime` is omitted. */
 function collectRecon(opts = {}) {
   const root = opts.root ? PS.normalizeRoot(opts.root) : PS.defaultRoot();
-  const opencode = opts.runDb ? opts.opencode || "opencode" : opts.opencode || PS.resolveOpencode();
-  if (!opts.runDb && !opencode) {
-    throw new Error("opencode CLI not found — install it, or set OPENCODE_BIN / pass --opencode <path>");
-  }
-  const runDb = opts.runDb || ((sql) => PS.runDbJson(opencode, sql));
+  const hasInjected = Boolean(opts.runDb || opts.query || opts.opencode || opts.store);
+  const runtime = opts.runtime != null ? PS.normalizeRuntime(opts.runtime) : (hasInjected ? "opencode" : "all");
+  const sinceMs = PS.parseSince(opts.since, opts.now);
 
-  const stats = PS.collectStats({ root, since: opts.since, opencode, runDb, now: opts.now, store: opts.store });
-  const ids = stats.sessions.map((s) => s.id);
-  const flavour = (stats.meta && stats.meta.store && stats.meta.store.flavour) || "v1";
-  const parts = ids.length ? PS.queryChunked(runDb, ids, (chunk) => readReconPartsSql(chunk, flavour)) : [];
+  let ocStats = { meta: { store: null, runtimes: {} }, sessions: [] };
+  let ocParts = [];
+  let ocErr = null;
+  if (runtime === "opencode" || runtime === "all") {
+    try {
+      const opencode = opts.runDb ? opts.opencode || "opencode" : opts.opencode || PS.resolveOpencode();
+      if (!opts.runDb && !opts.query && !opencode) {
+        throw new Error("opencode CLI not found — install it, or set OPENCODE_BIN / pass --opencode <path>");
+      }
+      const runDb = opts.runDb || (opts.query ? (sql) => opts.query(sql) : (sql) => PS.runDbJson(opencode, sql, opts));
+      ocStats = PS.collectStats({ ...opts, root, since: opts.since, opencode, runDb, runtime: "opencode" });
+      const ids = ocStats.sessions.map((s) => s.id);
+      const flavour = (ocStats.meta && ocStats.meta.store && ocStats.meta.store.flavour) || "v1";
+      ocParts = ids.length ? PS.queryChunked(runDb, ids, (chunk) => readReconPartsSql(chunk, flavour)) : [];
+    } catch (e) {
+      if (runtime === "opencode") throw e;
+      ocErr = e;
+    }
+  }
+
+  let agyRes = { available: false, meta: null, sessions: [], parts: [] };
+  if (runtime === "agy" || runtime === "all") {
+    agyRes = agyStore.collectAgyStats({ ...opts, root, sinceMs, strict: runtime === "agy" });
+  }
+  if (runtime === "all" && ocErr && !agyRes.available) {
+    throw ocErr;
+  }
+
+  const sessions = [...ocStats.sessions, ...agyRes.sessions];
+  const parts = [...ocParts, ...agyRes.parts];
   const guardEvents = opts.guardEvents != null ? opts.guardEvents : readGuardEvents(root);
-  return { meta: { ...stats.meta, schema: SCHEMA, root }, sessions: stats.sessions, parts, guardEvents };
+  const meta = {
+    ...ocStats.meta,
+    schema: SCHEMA,
+    root,
+    runtime,
+    since: sinceMs ? { arg: String(opts.since), fromMs: sinceMs } : ocStats.meta.since || null,
+    runtimes: {
+      opencode: { available: !ocErr && runtime !== "agy", sessions: ocStats.sessions.length, parts: ocParts.length, ...(ocErr ? { note: ocErr.message } : {}) },
+      agy: { available: agyRes.available, sessions: agyRes.sessions.length, parts: agyRes.parts.length, ...(agyRes.meta || {}) },
+    },
+  };
+  return { meta, sessions, parts, guardEvents };
 }
 
 function readFixture(file) {
@@ -392,7 +461,7 @@ function writeFixture(file, stats) {
 // ---------------------------------------------------------------- CLI
 
 function parseArgs(argv) {
-  const out = { json: false, since: null, exportFile: null, fixture: null, opencode: null, root: null, guardEvents: null, help: false };
+  const out = { json: false, since: null, exportFile: null, fixture: null, opencode: null, root: null, runtime: null, guardEvents: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") out.json = true;
@@ -403,6 +472,8 @@ function parseArgs(argv) {
     else if (a === "--fixture") out.fixture = argv[++i];
     else if (a === "--opencode") out.opencode = argv[++i];
     else if (a === "--root") out.root = argv[++i];
+    else if (a === "--runtime") out.runtime = argv[++i];
+    else if (a.startsWith("--runtime=")) out.runtime = a.slice("--runtime=".length);
     else if (a === "--guard-events") out.guardEvents = parseGuardEvents(fs.readFileSync(argv[++i], "utf8"));
   }
   return out;
@@ -417,7 +488,7 @@ function printHuman(stats, agg) {
   const since = meta.since ? meta.since.arg : "all time";
   console.log(`Session recon — ${meta.root} (${since})\n`);
   const h = agg.habits;
-  if (!h.bash && !h.read.total) {
+  if (!h.bash && !h.read.total && !h.totalParts) {
     console.log(meta.note ? `No sessions: ${meta.note}` : "No tool activity in this window.");
     return;
   }
@@ -452,6 +523,13 @@ function printHuman(stats, agg) {
     );
   }
 
+  if (h.agy && (h.agy.exitPlanMode || h.agy.workflowDispatches || h.agy.subagentDispatches || h.agy.hookDenials)) {
+    console.log(
+      `Agy habits: exit_plan_mode ${h.agy.exitPlanMode} · run_workflow ${h.agy.workflowDispatches} · ` +
+        `invoke_subagent ${h.agy.subagentDispatches} · hook denials ${h.agy.hookDenials}`
+    );
+  }
+
   console.log("\nTurn bands (primary sessions):");
   for (const b of agg.turnBands) {
     if (!b.sessions) continue;
@@ -461,23 +539,24 @@ function printHuman(stats, agg) {
   }
 
   if (agg.guard.total) {
-    console.log(`\nGuard events: ${agg.guard.total} — ${agg.guard.kinds.map((k) => k.kind + " " + k.count).join(", ")}`);
+    const rtBits = agg.guard.byRuntime ? Object.entries(agg.guard.byRuntime).map(([k, v]) => `${k}:${v}`).join(", ") : "";
+    console.log(`\nGuard events: ${agg.guard.total}${rtBits ? ` (${rtBits})` : ""} — ${agg.guard.kinds.map((k) => k.kind + " " + k.count).join(", ")}`);
   }
-  console.log("\nAll counts are observed opencode-store rows.");
+  console.log("\nAll counts are observed opencode / agy store rows.");
 }
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(
-      "Usage: node scripts/qa/session-recon.js [--since=14d] [--json]\n" +
+      "Usage: node scripts/qa/session-recon.js [--since=14d] [--runtime opencode|agy|all] [--json]\n" +
         "       [--export <file>] [--fixture <file>] [--root <dir>] [--opencode <path>] [--guard-events <file>]"
     );
     return;
   }
   const stats = args.fixture
     ? readFixture(args.fixture)
-    : collectRecon({ root: args.root || PS.defaultRoot(), since: args.since, opencode: args.opencode, guardEvents: args.guardEvents });
+    : collectRecon({ root: args.root || PS.defaultRoot(), since: args.since, opencode: args.opencode, runtime: args.runtime, guardEvents: args.guardEvents });
   const agg = analyze(stats);
   if (args.exportFile) {
     const file = writeFixture(args.exportFile, stats);
