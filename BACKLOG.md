@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
 | F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | ? (worktree: ../.worktrees/agent-harness/f-080; branch: f-080) |
+| F-093 | unified-runtime | Optimize agy token usage: fix Context Guard band re-injection oscillation and add agy /compact guidance, then tune agy default model and persona routing | .agents/handoffs/F-093.md (worktree: ../.worktrees/agent-harness/f-093; branch: f-093) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-093 | P1 | unified-runtime | Optimize agy token usage: fix Context Guard band re-injection oscillation and add agy /compact guidance, then tune agy default model and persona routing | ? | ? |
 | F-069 | P2 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | .agents/features/feedback-loop/plan.md §Phase 4; phase4-plan.md | ? |
 | F-073 | P2 | parallel-orchestration | Parallel orchestrator Phases 2-4: read-only scout parallelism, second builder on disjoint contracts (trial merge + schema lock), adaptive AIMD admission, coalesced UAT deploy, orchestrate report + 5-feature pilot | .agents/features/parallel-feature-orchestrator/plan.md §Phase 2-4; F-068 Phases 0+1 shipped as 0.6.3 | ? |
 | F-079 | P2 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | docs/self-healing.md §What comes next; board row F-078 (Phases 2-5 split after Phase 2 landed) | ? |
