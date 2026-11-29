@@ -31,6 +31,11 @@ const healLib = require("./qa/heal-lib.js");
 const kpiLib = require("./qa/kpi-lib.js");
 const store = require("./qa/heal-store.js");
 const healAct = require("./qa/heal-act.js");
+const healSources = require("./qa/heal-sources.js");
+const healInit = require("./qa/heal-init.js");
+
+const { inspectSources, runsRoot, formatSourcesResult } = healSources;
+const { repoSlug, renderHealUnits, acquireRunLock, releaseRunLock } = healInit;
 
 const POLICY_REL = path.join(".agents", "heal.json");
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -45,8 +50,19 @@ function parseArgs(argv) {
     else if (a === "--no-board") args.noBoard = true;
     else if (a === "--no-repair") args.noRepair = true;
     else if (a === "--once") args.once = true;
+    else if (a === "--allow-planned-sources") args.allowPlannedSources = true;
+    else if (a === "--no-systemctl") args.noSystemctl = true;
+    else if (a === "--with-nightly") args.withNightly = true;
+    else if (a === "--force") args.force = true;
+    else if (a === "--uninstall") args.uninstall = true;
     else if (a.startsWith("--interval=")) args.interval = a.slice(11);
     else if (a === "--interval") args.interval = argv[++i];
+    else if (a.startsWith("--doctor-interval=")) args.doctorInterval = a.slice(18);
+    else if (a === "--doctor-interval") args.doctorInterval = argv[++i];
+    else if (a.startsWith("--nightly-time=")) args.nightlyTime = a.slice(15);
+    else if (a === "--nightly-time") args.nightlyTime = argv[++i];
+    else if (a.startsWith("--unit-dir=")) args.unitDir = a.slice(11);
+    else if (a === "--unit-dir") args.unitDir = argv[++i];
     else if (a.startsWith("--max-polls=")) args.maxPolls = a.slice(12);
     else if (a === "--max-polls") args.maxPolls = argv[++i];
     else if (a.startsWith("--board-root=")) args.boardRoot = a.slice(13);
@@ -78,16 +94,21 @@ function storeOpts(args) {
 
 /* Read the project policy. No file means `mode: off` (scope §Backward
  * compatible); an invalid file refuses (exit 2) instead of guessing. */
-function loadPolicy(root) {
+function loadPolicy(root, opts = {}) {
   const file = path.join(root, POLICY_REL);
   let doc = null;
   try {
     doc = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (e) {
-    if (e.code === "ENOENT") return { policy: { ...healLib.DEFAULT_POLICY, mode: "off" }, file, exists: false };
+    if (e.code === "ENOENT") return { policy: { ...healLib.DEFAULT_POLICY, mode: "off" }, file, exists: false, warnings: [] };
     throw new Error(`${POLICY_REL} is not valid JSON: ${e.message}`);
   }
-  return { policy: healLib.validatePolicy(doc), file, exists: true };
+  const warnings = [];
+  const policy = healLib.validatePolicy(doc, {
+    allowPlannedSources: opts.allowPlannedSources === true,
+    warnings,
+  });
+  return { policy, file, exists: true, warnings };
 }
 
 function savePolicy(root, policy) {
@@ -140,7 +161,7 @@ function metricsFromSamples(samples, opts = {}) {
 }
 
 function buildReport(root, args, opts = {}) {
-  const { policy } = loadPolicy(root);
+  const { policy } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
   const state = store.readState(root, storeOpts(args));
   const now = opts.now || Date.now();
   const windowDays = policy.window_days || 14;
@@ -384,7 +405,7 @@ function parseInterval(value, fallbackSec) {
  * malformed artifact is "no signal", never a crash and never a fabricated red. */
 function readSourceSignals(root, policy) {
   const sources = new Set(Array.isArray(policy.sources) ? policy.sources : []);
-  const runs = path.join(root, ".agents", "qa-runs");
+  const runs = runsRoot(root);
   const out = [];
   if (sources.has("nightly")) {
     const latest = readJson(path.join(runs, "nightly", "latest.json"));
@@ -588,75 +609,112 @@ async function repairPass(root, policy, args, now = Date.now()) {
 }
 
 async function cmdWatch(root, args) {
-  const loaded = loadPolicy(root);
+  const loaded = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
   if (loaded.policy.kill_switch) return { code: 2, out: "heal watch refused: kill switch is engaged" };
   if (loaded.policy.mode === "off") return { code: 2, out: "heal watch refused: mode is off (add .agents/heal.json or `heal resume`)" };
-  const interval = parseInterval(args.interval, loaded.policy.poll_interval_sec);
-  const polls = args.once ? 1 : Math.max(1, Number(args.maxPolls) || Math.max(1, Math.ceil((60 * 60 * 1000) / interval)));
-  const events = [];
-  let needsWork = false;
-  let refused = null;
-  for (let i = 0; i < polls; i += 1) {
-    const current = loadPolicy(root).policy;
-    if (current.kill_switch) {
-      events.push({ poll: i + 1, refused: "kill switch engaged mid-watch", items: [], created: 0, board: [] });
-      needsWork = true;
-      refused = "kill switch engaged mid-watch";
-      break;
+  for (const w of loaded.warnings || []) console.warn(`heal warning: ${w}`);
+  const lockFile = acquireRunLock(root, storeOpts(args));
+  try {
+    const interval = parseInterval(args.interval, loaded.policy.poll_interval_sec);
+    const polls = args.once ? 1 : Math.max(1, Number(args.maxPolls) || Math.max(1, Math.ceil((60 * 60 * 1000) / interval)));
+    const events = [];
+    let needsWork = false;
+    let refused = null;
+    for (let i = 0; i < polls; i += 1) {
+      const current = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources }).policy;
+      if (current.kill_switch) {
+        events.push({ poll: i + 1, refused: "kill switch engaged mid-watch", items: [], created: 0, board: [] });
+        needsWork = true;
+        refused = "kill switch engaged mid-watch";
+        break;
+      }
+      const pass = watchOnce(root, current, args, Date.now());
+      const repair = pass.refused ? { status: "refused", reason: pass.refused } : await repairPass(root, current, args, Date.now());
+      events.push({ poll: i + 1, ...pass, repair });
+      if (pass.items.length) needsWork = true;
+      if (repair.status === "attempted" && repair.outcome !== "resolved") needsWork = true;
+      if (repair.status === "refused" || repair.outcome === "aborted") {
+        needsWork = true;
+        refused = repair.reason || repair.outcome;
+        break;
+      }
+      if (i + 1 < polls) spawnSync(process.execPath, ["-e", `setTimeout(()=>{},${interval})`], { timeout: interval + 5000 });
     }
-    const pass = watchOnce(root, current, args, Date.now());
-    const repair = pass.refused ? { status: "refused", reason: pass.refused } : await repairPass(root, current, args, Date.now());
-    events.push({ poll: i + 1, ...pass, repair });
-    if (pass.items.length) needsWork = true;
-    if (repair.status === "attempted" && repair.outcome !== "resolved") needsWork = true;
-    if (repair.status === "refused" || repair.outcome === "aborted") {
-      needsWork = true;
-      refused = repair.reason || repair.outcome;
-      break;
+    const summary = {
+      schema: "heal-watch/1",
+      mode: loaded.policy.mode,
+      polls: events.length,
+      signals: events.reduce((n, e) => n + (e.items || []).length, 0),
+      created: events.reduce((n, e) => n + (e.created || 0), 0),
+      events,
+    };
+    if (args.json) return { code: needsWork ? 1 : 0, out: JSON.stringify(summary, null, 2) };
+    const lines = [`heal watch — ${loaded.policy.mode}${events.length === 1 ? " (one pass)" : ""}`];
+    for (const event of events) {
+      if (event.refused) lines.push(`  poll ${event.poll}: refused — ${event.refused}`);
+      else {
+        lines.push(`  poll ${event.poll}: ${event.items.length} signal(s), ${event.created} new`);
+        for (const item of event.items) lines.push(`    ${item.id} [${item.tier}] ${item.playbook} — ${item.title}`);
+        for (const b of event.board) if (b.action !== "link") lines.push(`    board: ${b.action} ${b.id || ""} ${b.ok ? "ok" : "FAILED"}`);
+      }
     }
-    if (i + 1 < polls) spawnSync(process.execPath, ["-e", `setTimeout(()=>{},${interval})`], { timeout: interval + 5000 });
+    return { code: needsWork ? 1 : 0, out: lines.join("\n") };
+  } finally {
+    releaseRunLock(lockFile);
   }
-  const summary = {
-    schema: "heal-watch/1",
-    mode: loaded.policy.mode,
-    polls: events.length,
-    signals: events.reduce((n, e) => n + (e.items || []).length, 0),
-    created: events.reduce((n, e) => n + (e.created || 0), 0),
-    events,
-  };
-  if (args.json) return { code: needsWork ? 1 : 0, out: JSON.stringify(summary, null, 2) };
-  const lines = [`heal watch — ${loaded.policy.mode}${events.length === 1 ? " (one pass)" : ""}`];
-  for (const event of events) {
-    if (event.refused) lines.push(`  poll ${event.poll}: refused — ${event.refused}`);
-    else {
-      lines.push(`  poll ${event.poll}: ${event.items.length} signal(s), ${event.created} new`);
-      for (const item of event.items) lines.push(`    ${item.id} [${item.tier}] ${item.playbook} — ${item.title}`);
-      for (const b of event.board) if (b.action !== "link") lines.push(`    board: ${b.action} ${b.id || ""} ${b.ok ? "ok" : "FAILED"}`);
-    }
-  }
-  return { code: needsWork ? 1 : 0, out: lines.join("\n") };
 }
 
 /* ------------------------------------------------------------- commands */
 
+function statusSnapshot(root, opts = {}) {
+  const { policy, exists, warnings } = loadPolicy(root, { allowPlannedSources: opts.allowPlannedSources });
+  const state = store.readState(root, { healDir: opts.healDir });
+  const latest = store.readLatest(root, { healDir: opts.healDir });
+  const report = latest ? store.readJson(path.join(store.storePaths(root, { healDir: opts.healDir }).dir, latest.report), null) : null;
+  const sourceHealth = inspectSources(root, policy, state, { now: opts.now });
+  const status = healLib.statusSummary(state, policy, {
+    report,
+    sourceHealth,
+    at: new Date(opts.now || Date.now()).toISOString(),
+  });
+  const line = healLib.statusLine(status);
+  return { status, line, policy, exists, warnings, sourceHealth };
+}
+
 function cmdStatus(root, args) {
-  const { policy, exists } = loadPolicy(root);
-  const state = store.readState(root, storeOpts(args));
-  const latest = store.readLatest(root, storeOpts(args));
-  const report = latest ? store.readJson(path.join(store.storePaths(root, storeOpts(args)).dir, latest.report), null) : null;
-  let status;
+  let snap;
   try {
-    status = healLib.statusSummary(state, policy, { report, at: new Date().toISOString() });
+    snap = statusSnapshot(root, { allowPlannedSources: args.allowPlannedSources, healDir: args.healDir });
   } catch (e) {
     return { code: 2, out: `heal status refused: ${e.message}` };
   }
-  const line = healLib.statusLine(status);
-  if (args.json) return { code: status.healthy === false ? 1 : 0, out: JSON.stringify({ ...status, policy_exists: exists, line }, null, 2) };
+  const { status, line, exists, warnings } = snap;
+  for (const w of warnings || []) console.warn(`heal warning: ${w}`);
+  const unhealthy = status.mode !== "off" && status.healthy !== true;
+  if (args.json) {
+    return {
+      code: unhealthy ? 1 : 0,
+      out: JSON.stringify({ ...status, policy_exists: exists, warnings, line }, null, 2),
+    };
+  }
   const lines = [line];
-  if (!exists) lines.push("  (no .agents/heal.json — loop is off; run `heal resume` or add a policy to observe)");
+  if (!exists) lines.push("  (no .agents/heal.json — loop is off; run `heal init` or add a policy to observe)");
+  if (status.mode !== "off") {
+    if (!status.observed) lines.push("  observed: false (no source artifacts have produced a valid observation yet)");
+    else if (status.last_observation_at) lines.push(`  last observation: ${status.last_observation_at}`);
+    if (status.stale_sources && status.stale_sources.length) lines.push(`  stale: ${status.stale_sources.join(", ")}`);
+    if (status.invalid_sources && status.invalid_sources.length) lines.push(`  invalid: ${status.invalid_sources.join(", ")}`);
+    if (status.unobserved_sources && status.unobserved_sources.length) lines.push(`  unobserved sources: ${status.unobserved_sources.join(", ")}`);
+  }
   if (status.red.length) lines.push(`  red: ${status.red.map((r) => `${r.source}:${r.title} [${r.tier}]`).join("; ")}`);
   if (status.blocked_items.length) lines.push(`  blocked: ${status.blocked_items.map((b) => `${b.title} (${b.reason})`).join("; ")}`);
-  return { code: status.healthy === false ? 1 : 0, out: lines.join("\n") };
+  return { code: unhealthy ? 1 : 0, out: lines.join("\n") };
+}
+
+function cmdSources(root, args) {
+  const { policy, exists, warnings } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
+  const state = store.readState(root, storeOpts(args));
+  return formatSourcesResult(root, policy, exists, warnings, state, args);
 }
 
 function cmdKpi(root, args) {
@@ -686,53 +744,63 @@ function cmdReport(root, args) {
 }
 
 async function cmdRun(root, args) {
-  const { policy } = loadPolicy(root);
-  const ingestResult = ingest(root, args);
-  const detected = watchOnce(root, policy, args);
-  const repair = await repairPass(root, policy, args, Date.now());
-  const state = store.readState(root, storeOpts(args));
-  const pruned = args.dryRun ? null : store.prune(root, policy, storeOpts(args));
-  const report = buildReport(root, { ...args, since: args.since });
-  const out = {
-    schema: "heal-run-pass/1",
-    mode: policy.mode,
-    dry_run: args.dryRun === true,
-    samples_seen: ingestResult.samples.length,
-    samples_written: ingestResult.written.length,
-    signals_detected: detected.items.length,
-    signals_new: detected.created,
-    detection: detected.refused || (args.dryRun ? "dry-run" : "ok"),
-    board_rows: (detected.board || []).filter((b) => b.action === "add" && b.ok).length,
-    items_open: state.items.filter((it) => !["closed", "quarantined"].includes(it.state)).length,
-    pruned,
-    hhi: report.hhi,
-    top_driver: report.top_driver,
-    repair,
-  };
-  const code = repair.status === "refused" ? 2 : repair.status === "attempted" && repair.outcome !== "resolved" ? 1 : 0;
-  if (args.json) return { code, out: JSON.stringify(out, null, 2) };
-  const repairLine = repair.status === "attempted"
-    ? `  repair: ${repair.action} ${repair.outcome} (exit ${repair.exit_code}, ${repair.duration_ms}ms)`
-    : repair.status === "prepared"
-      ? `  repair: T1 prepared — ${repair.worktree || repair.error}`
-      : repair.status === "quarantined"
-        ? `  repair: quarantined ${repair.item}`
-        : `  repair: ${repair.status} — ${repair.reason || ""}`;
-  return {
-    code,
-    out: [
-      `heal run — ${policy.mode}${args.dryRun ? " (dry-run)" : ""}`,
-      `  samples: ${out.samples_written}/${out.samples_seen} written`,
-      `  signals: ${out.signals_detected} detected, ${out.signals_new} new${out.detection !== "ok" ? ` (${out.detection})` : ""}`,
-      `  open signals: ${out.items_open}`,
-      `  HHI: ${out.hhi == null ? "unobserved" : out.hhi}${out.top_driver ? ` · top driver: ${out.top_driver.label} (${out.top_driver.infinite ? "∞" : out.top_driver.burn + "×"})` : ""}`,
-      repairLine,
-    ].join("\n"),
-  };
+  const { policy, warnings } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
+  for (const w of warnings || []) console.warn(`heal warning: ${w}`);
+  const lockFile = acquireRunLock(root, storeOpts(args));
+  try {
+    const ingestResult = ingest(root, args);
+    const detected = watchOnce(root, policy, args);
+    const repair = await repairPass(root, policy, args, Date.now());
+    const state = store.readState(root, storeOpts(args));
+    const pruned = args.dryRun ? null : store.prune(root, policy, storeOpts(args));
+    const report = buildReport(root, { ...args, since: args.since });
+    if (!args.dryRun && !args.noWrite && report.sample_count > 0) {
+      report.markdown = reportMarkdown(report);
+      store.writeReport(root, report, storeOpts(args));
+    }
+    const out = {
+      schema: "heal-run-pass/1",
+      mode: policy.mode,
+      dry_run: args.dryRun === true,
+      samples_seen: ingestResult.samples.length,
+      samples_written: ingestResult.written.length,
+      signals_detected: detected.items.length,
+      signals_new: detected.created,
+      detection: detected.refused || (args.dryRun ? "dry-run" : "ok"),
+      board_rows: (detected.board || []).filter((b) => b.action === "add" && b.ok).length,
+      items_open: state.items.filter((it) => !["closed", "quarantined"].includes(it.state)).length,
+      pruned,
+      hhi: report.hhi,
+      top_driver: report.top_driver,
+      repair,
+    };
+    const code = repair.status === "refused" ? 2 : repair.status === "attempted" && repair.outcome !== "resolved" ? 1 : 0;
+    if (args.json) return { code, out: JSON.stringify(out, null, 2) };
+    const repairLine = repair.status === "attempted"
+      ? `  repair: ${repair.action} ${repair.outcome} (exit ${repair.exit_code}, ${repair.duration_ms}ms)`
+      : repair.status === "prepared"
+        ? `  repair: T1 prepared — ${repair.worktree || repair.error}`
+        : repair.status === "quarantined"
+          ? `  repair: quarantined ${repair.item}`
+          : `  repair: ${repair.status} — ${repair.reason || ""}`;
+    return {
+      code,
+      out: [
+        `heal run — ${policy.mode}${args.dryRun ? " (dry-run)" : ""}`,
+        `  samples: ${out.samples_written}/${out.samples_seen} written`,
+        `  signals: ${out.signals_detected} detected, ${out.signals_new} new${out.detection !== "ok" ? ` (${out.detection})` : ""}`,
+        `  open signals: ${out.items_open}`,
+        `  HHI: ${out.hhi == null ? "unobserved" : out.hhi}${out.top_driver ? ` · top driver: ${out.top_driver.label} (${out.top_driver.infinite ? "∞" : out.top_driver.burn + "×"})` : ""}`,
+        repairLine,
+      ].join("\n"),
+    };
+  } finally {
+    releaseRunLock(lockFile);
+  }
 }
 
 function cmdPlan(root, args) {
-  const { policy } = loadPolicy(root);
+  const { policy } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
   const state = store.readState(root, storeOpts(args));
   const books = healAct.loadPlaybooks(root, policy);
   const open = state.items.filter((it) => !["closed", "quarantined"].includes(it.state));
@@ -757,7 +825,7 @@ function cmdPlan(root, args) {
 }
 
 function setKillSwitch(root, args, value) {
-  const loaded = loadPolicy(root);
+  const loaded = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
   const policy = { ...loaded.policy, kill_switch: value };
   const file = savePolicy(root, policy);
   store.appendAudit(root, { kind: value ? "pause" : "resume", actor: "cli", policy: file }, storeOpts(args));
@@ -765,7 +833,7 @@ function setKillSwitch(root, args, value) {
 }
 
 function cmdPlaybook(root, args) {
-  const { policy } = loadPolicy(root);
+  const { policy } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
   const loaded = healAct.loadPlaybooks(root, policy);
   const sub = args._[1] || "list";
   if (sub === "validate") {
@@ -790,14 +858,20 @@ function cmdPlaybook(root, args) {
   return { code: loaded.errors.length ? 2 : 0, out: lines.join("\n") };
 }
 
+function cmdInit(root, args) {
+  return healInit.initHealRepo(root, args, { loadPolicy, savePolicy, parseInterval, policyRel: POLICY_REL });
+}
+
 function help() {
   return [
-    "heal — harness self-healing loop (F-076)",
+    "heal — harness self-healing loop (F-076 / F-080)",
     "",
     "Usage: node scripts/heal.js <command> [flags]",
     "",
     "Commands:",
-    "  status     one bounded health answer (read-only)",
+    "  status     one bounded health answer (read-only; unobserved != healthy)",
+    "  sources    per-source reader, producer, artifact & signal freshness",
+    "  init       seed policy & install per-repo systemd --user timers",
     "  kpi        KPI rows vs a 14-day baseline (read-only)",
     "  report     write a local KPI report under .agents/qa-runs/heal/reports/",
     "  run        one bounded pass: ingest KPIs + detect & route signals",
@@ -812,19 +886,22 @@ function help() {
     "Not yet implemented (documented refusal): improve (phase 4).",
     "Flags: --json --dry-run --no-write --no-repair --once --interval=5m --max-polls=N",
     "       --no-board --board-root <dir> --root <dir> --heal-dir <dir> --since=14d",
+    "       --allow-planned-sources --unit-dir <dir> --with-nightly --no-systemctl",
     "Exit: 0 handled/healthy, 1 needs work, 2 invalid/refused.",
   ].join("\n");
 }
 
 async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  if (args.version) return { code: 0, out: "heal 0.2.0 (phase 2)" };
+  if (args.version) return { code: 0, out: "heal 0.3.0 (F-080)" };
   if (args.help || !args._.length) return { code: args._.length ? 0 : 2, out: help() };
   const command = args._[0];
   const root = projectRoot(args);
   try {
     switch (command) {
       case "status": return cmdStatus(root, args);
+      case "sources": return cmdSources(root, args);
+      case "init": return cmdInit(root, args);
       case "kpi": return cmdKpi(root, args);
       case "report": return cmdReport(root, args);
       case "run": return await cmdRun(root, args);
@@ -862,6 +939,10 @@ module.exports = {
   telemetrySamples,
   ingest,
   readSourceSignals,
+  inspectSources,
+  statusSnapshot,
+  renderHealUnits,
+  repoSlug,
   watchOnce,
   repairPass,
   burnFreeze,

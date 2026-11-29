@@ -147,9 +147,9 @@ function assertNoTemplateHandoffs() {
  * segment), so `.agents/skills/features/SKILL.md` stays harness-owned. */
 function isProjectScaffold(rel) {
   const key = relKey(rel);
-  // `.agents/nightly.json` is the project-owned nightly-cycle config (phases,
-  // quiesce window, seed command): seeded once, never overwritten.
-  if (key === ".agents/nightly.json") return true;
+  // `.agents/{nightly,heal,feedback}.json` are project-owned policy/cycle
+  // configs: seeded once, never overwritten or flagged as harness drift.
+  if (key === ".agents/nightly.json" || key === ".agents/heal.json" || key === ".agents/feedback.json") return true;
   const parts = rel.split(path.sep);
   const idx = parts.indexOf(".agents");
   if (idx === -1) return false;
@@ -612,6 +612,7 @@ const HARNESS_SCRIPTS = {
   "test:product": "node scripts/qa/check-product.js",
   "test:docs": "node scripts/qa/check-docs.js",
   "test:feedback": "node scripts/qa/check-feedback.js",
+  "test:sources": "node scripts/qa/check-heal-sources.js",
   "test:concurrency": "node scripts/qa/check-concurrency.js",
   "test:integrate": "node scripts/qa/check-integrate.js",
   "test:quality": "node scripts/qa/check-quality.js",
@@ -632,6 +633,8 @@ const HARNESS_SCRIPTS = {
   "report:recon": "node scripts/qa/session-recon.js --since=14d",
   nightly: "node scripts/nightly.js",
   "report:nightly": "node scripts/nightly.js report",
+  heal: "node scripts/heal.js",
+  "doctor:check": "node scripts/qa/doctor-artifact.js",
   checkpoint: "node scripts/checkpoint.js",
   orient: "node scripts/orient.js",
   wait: "node scripts/wait-for.js",
@@ -1837,7 +1840,8 @@ function printUsage() {
       `  that did not land. --dry-run prints the phase plan.\n` +
       `\n` +
       `  agent-harness list\n` +
-      `  agent-harness doctor [--target <dir>]   # readiness of the ship/deploy cycle\n` +
+      `  agent-harness doctor [--target <dir>] [--json] [--write]  # readiness + optional doctor/latest.json write\n` +
+      `  agent-harness heal <cmd> [--target <dir>] [args]           # run scripts/heal.js (init/status/sources/run)\n` +
       `  agent-harness install-global [--dry-run] [--force] [--dir <dir>] [--no-agy] [--agy-model <id|alias>] [--agy-settings <path>] [--agy-plugins-dir <dir>] [--no-agy-statusline]\n` +
       `                     # link contrib/global-plugins/* into ~/.config/opencode/plugins/,\n` +
       `                     # link contrib/agy-global/agent-harness-freshness into ~/.gemini/config/plugins/,\n` +
@@ -2131,13 +2135,13 @@ function staleRuntimeWarning(target) {
  * infrastructure is a `warn` (a project may not use that tier yet); missing
  * prerequisites for the cycle the harness promises are `fail`. */
 
-function doctor(target) {
+function doctor(target, opts = {}) {
   const results = [];
   const add = (level, label, detail) => results.push({ level, label, detail });
 
   if (!isGitRepo(target)) {
     add("fail", "git repository", "not a git repo — run this in a project checkout");
-    return reportDoctor(results);
+    return reportDoctor(results, { target, ...opts });
   }
   const git = whichBin("git");
   add(git.ok ? "ok" : "fail", "git", git.ok ? git.out : "git not on PATH");
@@ -2602,10 +2606,39 @@ function doctor(target) {
     );
   }
 
-  // Nightly E2E cycle: the orchestrator + config, whether a systemd --user
-  // timer is installed, and the last verdict (advisory — the day loop still
-  // ships on cheap gates; nightly is the full-E2E authority).
+  // Nightly E2E cycle + self-healing loop scheduling & drift: the orchestrator
+  // + config, whether systemd --user timers are installed, and the last verdict
+  // (advisory when heal is off; required when `.agents/heal.json` is active).
+  let driftInfo = { drifted: [], version: config.version || null };
   {
+    let healPolicy = null;
+    const healPath = path.join(target, ".agents", "heal.json");
+    if (fs.existsSync(healPath)) {
+      try {
+        const healLib = require(path.join(TEMPLATES_DIR, "scripts", "qa", "heal-lib.js"));
+        healPolicy = healLib.validatePolicy(JSON.parse(fs.readFileSync(healPath, "utf8")), { allowPlannedSources: true });
+      } catch (e) {
+        add("fail", "heal policy", e && e.message ? e.message : "invalid .agents/heal.json");
+      }
+    }
+    const healActive = !!(healPolicy && healPolicy.mode !== "off" && !healPolicy.kill_switch);
+    const healSources = new Set(healPolicy && Array.isArray(healPolicy.sources) ? healPolicy.sources : []);
+
+    try {
+      const doctorArtifact = require(path.join(TEMPLATES_DIR, "scripts", "qa", "doctor-artifact.js"));
+      const d = doctorArtifact.computeManifestDrift(target);
+      driftInfo = d;
+      if (d.present && !d.error) {
+        add(
+          d.drifted.length === 0 ? "ok" : "warn",
+          "harness drift",
+          d.drifted.length === 0 ? "0 drifted file(s)" : `${d.drifted.length} drifted file(s): ${d.drifted.slice(0, 5).join(", ")}`
+        );
+      }
+    } catch (_) {
+      /* drift check best-effort */
+    }
+
     const hasScript = fs.existsSync(path.join(target, "scripts", "nightly.js"));
     add(
       hasScript ? "ok" : "warn",
@@ -2614,17 +2647,37 @@ function doctor(target) {
     );
     const cfg = fs.existsSync(path.join(target, ".agents", "nightly.json"));
     add(cfg ? "ok" : "warn", "nightly config", cfg ? ".agents/nightly.json present" : "missing — run `agent-harness update`");
-    const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "systemd", "user");
-    let timer = null;
+    const unitDir = path.resolve(
+      opts.unitDir ||
+        process.env.AGENT_HEAL_UNIT_DIR ||
+        process.env.AGENT_NIGHTLY_UNIT_DIR ||
+        path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "systemd", "user")
+    );
+    const slug = slugify(path.basename(path.resolve(target)));
+    let nightlyTimer = null;
+    let healTimer = null;
     try {
-      timer = fs.readdirSync(unitDir).find((f) => /^agent-nightly-.*\.timer$/.test(f)) || null;
+      const entries = fs.readdirSync(unitDir);
+      nightlyTimer =
+        entries.find((f) => f === `agent-nightly-${slug}.timer`) ||
+        entries.find((f) => /^agent-nightly-.*\.timer$/.test(f)) ||
+        null;
+      healTimer = entries.find((f) => f === `agent-heal-${slug}.timer`) || null;
     } catch (_) {
-      timer = null;
+      nightlyTimer = null;
+      healTimer = null;
+    }
+    if (healActive) {
+      add(
+        healTimer ? "ok" : "fail",
+        "heal timer",
+        healTimer ? `${healTimer} installed` : `not installed — run \`node scripts/heal.js init --with-nightly\``
+      );
     }
     add(
-      timer ? "ok" : "warn",
+      nightlyTimer ? "ok" : healActive && healSources.has("nightly") ? "fail" : "warn",
       "nightly timer",
-      timer ? `${timer} installed` : "not installed — run `agent-harness install-nightly --target .`"
+      nightlyTimer ? `${nightlyTimer} installed` : "not installed — run `agent-harness install-nightly --target .`"
     );
     const latestPath = path.join(target, ".agents", "qa-runs", "nightly", "latest.json");
     if (fs.existsSync(latestPath)) {
@@ -2632,16 +2685,30 @@ function doctor(target) {
         const doc = JSON.parse(fs.readFileSync(latestPath, "utf8"));
         const failed = Array.isArray(doc.failures) ? doc.failures.length : 0;
         const reopened = Array.isArray(doc.reconcile) ? doc.reconcile.filter((a) => a.kind === "reopen").length : 0;
+        const ts = doc.stamp || doc.generated_at || doc.at || doc.finishedAt || doc.startedAt;
+        const ms = ts ? Date.parse(ts) : NaN;
+        const maxAgeSec = (healPolicy && healPolicy.source_freshness_sec && healPolicy.source_freshness_sec.nightly) || 48 * 3600;
+        const stale = healActive && healSources.has("nightly") && (!Number.isFinite(ms) || (Date.now() - ms) / 1000 > maxAgeSec);
         add(
-          doc.verdict === "pass" ? "ok" : "warn",
+          stale ? "fail" : doc.verdict === "pass" ? "ok" : "warn",
           "last nightly",
-          `${doc.verdict || "?"} @ ${doc.stamp || "?"} — ${failed} failing, ${reopened} reopened`
+          stale
+            ? `stale (${Number.isFinite(ms) ? Math.round((Date.now() - ms) / 3600000) + "h old" : "invalid timestamp"}) — run \`npm run nightly -- run\``
+            : `${doc.verdict || "?"} @ ${doc.stamp || "?"} — ${failed} failing, ${reopened} reopened`
         );
       } catch (_) {
-        add("warn", "last nightly", "report unreadable");
+        add(healActive && healSources.has("nightly") ? "fail" : "warn", "last nightly", "report unreadable");
       }
     } else {
-      add("warn", "last nightly", "no run recorded — `npm run nightly -- run`");
+      add(healActive && healSources.has("nightly") ? "fail" : "warn", "last nightly", "no run recorded — `npm run nightly -- run`");
+    }
+    if (healActive && healSources.has("doctor")) {
+      const docArtifactPath = path.join(target, ".agents", "qa-runs", "doctor", "latest.json");
+      if (!fs.existsSync(docArtifactPath)) {
+        add("warn", "doctor artifact", "missing — run `node scripts/qa/doctor-artifact.js`");
+      } else {
+        add("ok", "doctor artifact", ".agents/qa-runs/doctor/latest.json present");
+      }
     }
   }
 
@@ -2732,17 +2799,52 @@ function doctor(target) {
     add("ok", "ci budget", `not read (${err && err.message ? err.message : "unavailable"})`);
   }
 
-  return reportDoctor(results);
+  return reportDoctor(results, { target, driftInfo, ...opts });
 }
 
-function reportDoctor(results) {
+function reportDoctor(results, opts = {}) {
+  const failsList = results.filter((r) => r.level === "fail");
+  const warnsList = results.filter((r) => r.level === "warn");
+  const fails = failsList.length;
+  const warns = warnsList.length;
+  const driftInfo = opts.driftInfo || { drifted: [], version: null };
+  const payload = {
+    schema: "doctor-latest/1",
+    at: new Date().toISOString(),
+    ok: fails === 0,
+    failures: fails,
+    warnings: warns,
+    drift: Array.isArray(driftInfo.drifted) ? driftInfo.drifted.length : 0,
+    drifted_files: Array.isArray(driftInfo.drifted) ? driftInfo.drifted : [],
+    version: driftInfo.version || null,
+    error: failsList.length ? `${failsList[0].label}: ${failsList[0].detail}` : null,
+    reportRel: ".agents/qa-runs/doctor/latest.json",
+    checks: results,
+  };
+  if (opts.write && opts.target) {
+    try {
+      const doctorArtifact = require(path.join(TEMPLATES_DIR, "scripts", "qa", "doctor-artifact.js"));
+      const mainRoot = isGitRepo(opts.target)
+        ? (runGit(opts.target, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).out || "").replace(/[\\/]+$/, "")
+        : "";
+      const resolvedRoot = mainRoot
+        ? path.basename(mainRoot) === ".git"
+          ? path.dirname(mainRoot)
+          : mainRoot
+        : opts.target;
+      doctorArtifact.writeDoctorArtifact(resolvedRoot, payload);
+    } catch (_) {
+      /* ignore artifact write failure when target unreadable */
+    }
+  }
+  if (opts.json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return fails;
+  }
   console.log("agent-harness doctor\n");
   const icon = { ok: "ok  ", warn: "warn", fail: "FAIL" };
   for (const r of results) console.log(`  [${icon[r.level]}] ${r.label}: ${r.detail}`);
-  const fails = results.filter((r) => r.level === "fail").length;
-  const warns = results.filter((r) => r.level === "warn").length;
   console.log(`\n  ${fails} failure(s), ${warns} warning(s).`);
-  process.exitCode = fails > 0 ? 1 : 0;
   return fails;
 }
 
@@ -3559,6 +3661,7 @@ function parseArgs(argv) {
     "--agy-model",
     "--agy-settings",
     "--agy-plugins-dir",
+    "--unit-dir",
   ]);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -3570,7 +3673,9 @@ function parseArgs(argv) {
       a === "--force" ||
       a === "--feedback" ||
       a === "--no-agy" ||
-      a === "--no-agy-statusline"
+      a === "--no-agy-statusline" ||
+      a === "--json" ||
+      a === "--write"
     )
       flags[a] = true;
     else if (a === "--remove") flags[a] = true;
@@ -4014,9 +4119,27 @@ function main() {
       else explain(name);
       break;
     }
-    case "doctor":
-      doctor(target);
+    case "doctor": {
+      const fails = doctor(target, { json: Boolean(flags["--json"]), write: Boolean(flags["--write"]), unitDir: flags["--unit-dir"] });
+      process.exitCode = fails > 0 ? 1 : 0;
       break;
+    }
+    case "heal": {
+      const deployed = path.join(target, "scripts", "heal.js");
+      const script = fs.existsSync(deployed) ? deployed : path.join(TEMPLATES_DIR, "scripts", "heal.js");
+      const rest = args.slice(1);
+      const hasRoot = rest.some((a) => a === "--root" || a.startsWith("--root="));
+      const clean = [];
+      for (let i = 0; i < rest.length; i += 1) {
+        if (rest[i] === "--target") { i += 1; continue; }
+        if (rest[i].startsWith("--target=")) continue;
+        clean.push(rest[i]);
+      }
+      if (!hasRoot) clean.push("--root", target);
+      const r = spawnSync(process.execPath, [script, ...clean], { cwd: target, stdio: "inherit" });
+      process.exitCode = r.status == null ? 1 : r.status;
+      break;
+    }
     case "install-global":
       installGlobal(flags);
       break;

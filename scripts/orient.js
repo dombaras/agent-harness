@@ -266,6 +266,26 @@ function feedbackState(root) {
   }
 }
 
+/* Self-healing loop status (F-076 / F-080). Read-only and bounded: never
+ * reports `healthy` without a fresh observation, and degrades cleanly on older
+ * deploys without scripts/heal.js. */
+function healState(root) {
+  try {
+    const heal = require("./heal.js");
+    const snap = heal.statusSnapshot(root);
+    if (!snap || !snap.exists || snap.status.mode === "off") return null;
+    return {
+      ...snap.status,
+      line: snap.line,
+    };
+  } catch (e) {
+    if (fs.existsSync(path.join(root, ".agents", "heal.json"))) {
+      return { unavailable: true, line: `heal invalid (${e && e.message ? e.message : String(e)})` };
+    }
+    return null;
+  }
+}
+
 /* The last nightly E2E cycle verdict, from `.agents/qa-runs/nightly/latest.json`
  * (written by scripts/nightly.js). This is the morning signal: a red nightly has
  * already reconciled the board (validated fixes / reopened rows / new rows). */
@@ -857,6 +877,7 @@ function collectOrient(opts = {}) {
     lastE2e: lastE2eRun(root),
     nightly: latestNightly(root),
     feedback: feedbackState(root),
+    heal: healState(root),
     harnessVersion: harnessVer,
     harnessUpdate: harnessUpdateCheck(root),
     harnessRestart: harnessRestart(root),
@@ -973,6 +994,9 @@ function printHuman(o) {
   } else {
     lines.push("feedback: unavailable");
   }
+  if (o.heal && o.heal.line) {
+    lines.push(`heal:    ${o.heal.line}`);
+  }
   const mem = renderMemoryDigest(o.memory);
   if (mem.length) {
     lines.push("memory digest (session-start reads — open a file only for detail):");
@@ -1040,6 +1064,7 @@ function printBrief(o) {
   lines.push(...renderPersonasBlock(o.personas, PERSONA_BRIEF_MAX));
   if (o.lastE2e) lines.push(`last e2e ${o.lastE2e.failed || 0} failed / ${o.lastE2e.total != null ? o.lastE2e.total : "?"}`);
   if (o.nightly) lines.push(`nightly ${(o.nightly.verdict || "?").toUpperCase()} — ${o.nightly.failed} failing, ${o.nightly.reopened} reopened, ${o.nightly.added} new`);
+  if (o.heal && o.heal.line) lines.push(`heal     ${o.heal.line}`);
   const mem = renderMemoryDigest(o.memory);
   if (mem.length) {
     lines.push("memory digest (open a file only for detail):");
@@ -1135,6 +1160,7 @@ module.exports = {
   PERSONA_BRIEF_MAX,
   lastE2eRun,
   latestNightly,
+  healState,
   boardSnapshot,
   parseHandoffCell,
   boardTaskFor,

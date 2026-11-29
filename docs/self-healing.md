@@ -5,30 +5,50 @@ turns a red signal into one deduped, classified, reproducible work item, and —
 only where policy and evidence allow — performs a bounded repair:
 
 ```sh
-node scripts/heal.js status          # healthy? what is red / fixing / blocked
+node scripts/heal.js status          # observed? healthy / stale / red / blocked
+node scripts/heal.js sources         # per-source reader, producer & artifact freshness
+node scripts/heal.js init --with-nightly # seed policy + per-repo systemd --user timers
 node scripts/heal.js watch --once    # detect & route red signals (one pass)
 node scripts/heal.js watch           # resident loop (one pass every poll)
-node scripts/heal.js run             # ingest KPIs + one repair pass
+node scripts/heal.js run             # ingest KPIs + detect/route + one repair pass
 node scripts/heal.js run --no-repair # ingest + detect only
 node scripts/heal.js report          # 14-day baseline, HHI, top burn driver
 node scripts/heal.js plan            # the one permitted action per open signal
 node scripts/heal.js playbook list|validate|show
 node scripts/heal.js pause|resume    # kill switch
+node scripts/qa/doctor-artifact.js   # write .agents/qa-runs/doctor/latest.json
+npm run test:sources                 # verify policy sources match readers & producers
 ```
 
 ## What exists now
 
+- **Truthful health & source freshness (F-080).** `heal status` (and `orient`)
+  never report `healthy` without at least one fresh, valid source artifact: an
+  empty or missing-artifact repo reports `unobserved`, and expired artifacts
+  report `stale`. `heal sources` lists every configured source with its reader,
+  producer script, artifact timestamp, and last signal timestamp.
+- **Implemented sources & producers.** `templates/.agents/heal.json` enables
+  only the four sources backed by live producers and readers, enforced by
+  `npm run test:sources`:
+  - `nightly` — `scripts/nightly.js` → `.agents/qa-runs/nightly/latest.json`
+  - `gate` — `scripts/qa/run-gates.js` → `.agents/qa-runs/gates/ledger.jsonl`
+  - `doctor` — `scripts/qa/doctor-artifact.js` (or `agent-harness doctor --write`) → `.agents/qa-runs/doctor/latest.json`
+  - `drift` — `scripts/qa/doctor-artifact.js` → `.agents/qa-runs/doctor/latest.json` (`drift > 0` → T0 `resync`)
+- **Per-repo scheduling.** `node scripts/heal.js init [--with-nightly]` installs
+  repo-scoped `systemd --user` oneshot timers (`agent-heal-<slug>.timer`,
+  `agent-doctor-<slug>.timer`, and `agent-nightly-<slug>.timer`) running
+  `heal run` (ingest + detect + bounded repair) with a non-overlapping run lock.
 - A local, append-only ledger under `.agents/qa-runs/heal/` in the main
   checkout (shared by worktrees). It stores KPI samples and repair items. A
   corrupt line is quarantined; retention never deletes the audit log.
 - A pure decision core (`scripts/qa/heal-lib.js`, `scripts/qa/kpi-lib.js`) with
   policy validation, deterministic risk tiers T0–T3, eligibility budgets,
   breaker/error-budget freezes, the state machine, and the geometric-mean HHI.
-- **Detect & route (Phase 1).** `watch` reads the configured sources (nightly
-  report, gate ledger, doctor/drift), normalizes and dedupes by
-  `(source, environment, signature)`, classifies the signal, selects one
-  deterministic playbook or `escalate`, and writes a bounded reproduce-first
-  prompt. A repeated observation updates the same item; it never adds a second.
+- **Detect & route (Phase 1).** `watch` reads the configured sources,
+  normalizes and dedupes by `(source, environment, signature)`, classifies the
+  signal, selects one deterministic playbook or `escalate`, and writes a bounded
+  reproduce-first prompt. A repeated observation updates the same item; it never
+  adds a second.
 - **One board row per signature.** The row carries a stable marker
   `[heal:<source>:<sig8>]`; a repeat links to it, and an archived signature is
   reopened rather than duplicated. `--no-board` keeps the loop ledger-only.
@@ -44,15 +64,23 @@ node scripts/heal.js pause|resume    # kill switch
   and interruption (`templates/scripts/qa/heal-lib.js`,
   `templates/scripts/qa/heal-act.js`).
 
-## Policy
+## Policy & planned sources
 
-`.agents/heal.json` is project-owned: missing means `mode: off`; invalid JSON or
-an unsafe value (for example `auto_merge_tiers` outside `auto_tiers`) refuses
-with exit 2. `templates/.agents/heal.json` is the seeded default.
+`.agents/heal.json` is project-owned: missing means `mode: off`; invalid JSON,
+an unsafe value (for example `auto_merge_tiers` outside `auto_tiers`), or an
+unimplemented source in `sources` refuses with exit 2 (unless
+`--allow-planned-sources` is passed explicitly). `templates/.agents/heal.json`
+is the seeded default.
+
+Sources not yet wired with live readers/producers are listed under
+`planned_sources` (never silently enabled in `sources`):
+- `ci` (planned: F-079 Phase 3 — CI workflow signal ingestion)
+- `uat` (planned: F-079 Phase 3 — UAT deploy/health signal ingestion)
+- `session` (planned: F-080 Phase F — privacy-preserving derived session metrics)
 
 ## What comes next
 
-The remaining phases are deployed-repo observe/drift repair, continuous
-improvement, and fleet governance. The loop keeps earning trust in order:
-bounded repair first, then broader deployment and learning; no auto-land or
-telemetry before the evidence exists.
+The remaining phases are deployed-repo observe/drift repair, CI/UAT/session
+signal ingestion, continuous improvement, and fleet governance. The loop keeps
+earning trust in order: bounded repair first, then broader deployment and
+learning; no auto-land or telemetry before the evidence exists.

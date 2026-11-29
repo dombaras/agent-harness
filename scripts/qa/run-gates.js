@@ -48,6 +48,7 @@ const PHASES = {
     ["test:product"],
     ["test:docs"],
     ["test:feedback"],
+    ["test:sources"],
     ["test:prefix"],
     ["test:quality"],
   ],
@@ -93,6 +94,8 @@ function parseArgs(argv) {
     cont: false,
     json: false,
     list: false,
+    noLedger: false,
+    ledger: null,
     root: null,
     help: false,
   };
@@ -105,11 +108,91 @@ function parseArgs(argv) {
     else if (a === "--continue") out.cont = true;
     else if (a === "--json") out.json = true;
     else if (a === "--list") out.list = true;
+    else if (a === "--no-ledger") out.noLedger = true;
+    else if (a === "--ledger") out.ledger = argv[++i];
+    else if (a.startsWith("--ledger=")) out.ledger = a.slice("--ledger=".length);
     else if (a === "--root") out.root = argv[++i];
     else if (a.startsWith("--root=")) out.root = a.slice("--root=".length);
     else if (a === "--help" || a === "-h") out.help = true;
   }
   return out;
+}
+
+function resolveMainRoot(root) {
+  try {
+    const r = spawnSync("git", ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    });
+    if (r.status === 0 && r.stdout) {
+      const clean = r.stdout.trim().replace(/[\\/]+$/, "");
+      if (clean) return path.basename(clean) === ".git" ? path.dirname(clean) : clean;
+    }
+  } catch (_) {
+    /* non-git directory */
+  }
+  return root;
+}
+
+function currentSha(root) {
+  try {
+    const r = spawnSync("git", ["-C", root, "rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    });
+    return r.status === 0 && r.stdout ? r.stdout.trim() || null : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/* Append one compact JSONL event per run to `.agents/qa-runs/gates/ledger.jsonl`
+ * in the main checkout so the self-healing loop observes real gate results. */
+function appendGateLedger(root, phase, outcome, opts = {}) {
+  if (opts.noLedger) return null;
+  const results = Array.isArray(outcome && outcome.results) ? outcome.results : [];
+  const ran = results.filter((r) => r.status === "pass" || r.status === "fail");
+  if (!ran.length) return null;
+  const target =
+    opts.ledgerPath ||
+    process.env.AGENT_HARNESS_GATE_LEDGER ||
+    path.join(resolveMainRoot(root), ".agents", "qa-runs", "gates", "ledger.jsonl");
+  const failedResults = results.filter((r) => r.status === "fail");
+  let error = null;
+  if (failedResults.length) {
+    const first = failedResults[0];
+    const lines = String(first.output || "")
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const tail = lines.length ? lines[lines.length - 1] : `exit ${first.code != null ? first.code : 1}`;
+    error = `${first.script}: ${tail}`.slice(0, 400);
+  }
+  const event = {
+    schema: "gate-event/1",
+    at: opts.at || new Date().toISOString(),
+    phase,
+    result: outcome.failed ? "fail" : "pass",
+    passed: outcome.passed || 0,
+    failed: failedResults.length,
+    skipped: outcome.skipped || 0,
+    failed_gates: failedResults.map((r) => r.script),
+    error,
+    log: null,
+    environment: opts.environment || "local",
+    sha: currentSha(root),
+  };
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.appendFileSync(target, JSON.stringify(event) + "\n", "utf8");
+    return { path: target, event };
+  } catch (e) {
+    console.warn(`gates: warning — could not write gate ledger (${e && e.message ? e.message : e})`);
+    return null;
+  }
 }
 
 function npmBin() {
@@ -197,6 +280,7 @@ function main() {
     return;
   }
   const outcome = runGates(root, gates, { cont: args.cont });
+  appendGateLedger(root, args.phase, outcome, { noLedger: args.noLedger, ledgerPath: args.ledger });
   if (args.json) {
     console.log(JSON.stringify({ schema: "gates/1", phase: args.phase, base: args.base, ...outcome }, null, 2));
   } else {
@@ -214,4 +298,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { PHASES, resolveGates, parseArgs, readScripts, runGates, defaultRunner };
+module.exports = { PHASES, resolveGates, parseArgs, readScripts, runGates, defaultRunner, resolveMainRoot, appendGateLedger };

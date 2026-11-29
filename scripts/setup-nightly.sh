@@ -28,6 +28,7 @@ UNIT_NAME="${AGENT_NIGHTLY_UNIT:-agent-nightly-${SLUG}}"
 UNIT_DIR="${AGENT_NIGHTLY_UNIT_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user}"
 TIME="02:00"
 DRY_RUN="${AGENT_NIGHTLY_DRY_RUN:-0}"
+SKIP_SYSTEMCTL="${AGENT_NIGHTLY_SKIP_SYSTEMCTL:-0}"
 
 ACTION=""
 WANT_TIME=""
@@ -37,6 +38,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
   a="${args[$i]}"
   case "$a" in
     --dry-run) DRY_RUN=1 ;;
+    --no-systemctl) SKIP_SYSTEMCTL=1 ;;
     --time) WANT_TIME="${args[$((i + 1))]:-}"; i=$((i + 1)) ;;
     --time=*) WANT_TIME="${a#--time=}" ;;
     --force) FORCE=1 ;;
@@ -125,7 +127,7 @@ enable_linger() {
 
 cmd_install() {
   validate_time || return 1
-  if ! have systemd; then
+  if [ "$SKIP_SYSTEMCTL" != "1" ] && ! have_systemd; then
     echo "setup-nightly: no systemd --user bus on this host — install the cron fallback instead:"
     echo "  $TIME daily: cd $ROOT && node scripts/nightly.js run --root $ROOT"
     return 1
@@ -134,6 +136,10 @@ cmd_install() {
     echo "setup-nightly: $UNIT_NAME.timer already installed (pass --force to rewrite)."
   fi
   write_units
+  if [ "$SKIP_SYSTEMCTL" = "1" ]; then
+    echo "setup-nightly: wrote $UNIT_NAME.{service,timer} (systemctl skipped)."
+    return 0
+  fi
   enable_linger
   run systemctl --user daemon-reload
   run systemctl --user enable --now "$UNIT_NAME.timer"
@@ -144,11 +150,11 @@ cmd_install() {
 }
 
 cmd_uninstall() {
-  if have systemd; then
+  if [ "$SKIP_SYSTEMCTL" != "1" ] && have_systemd; then
     run systemctl --user disable --now "$UNIT_NAME.timer" 2>/dev/null || true
   fi
   remove_units
-  if have systemd; then
+  if [ "$SKIP_SYSTEMCTL" != "1" ] && have_systemd; then
     run systemctl --user daemon-reload
   fi
   echo "setup-nightly: uninstalled $UNIT_NAME."
@@ -160,7 +166,7 @@ cmd_status() {
   else
     echo "timer:     not installed"
   fi
-  if have systemd; then
+  if have_systemd; then
     systemctl --user is-enabled "$UNIT_NAME.timer" 2>/dev/null | sed 's/^/enabled:   /' || true
     systemctl --user list-timers "$UNIT_NAME.timer" --no-pager 2>/dev/null | sed 's/^/  /' || true
   fi

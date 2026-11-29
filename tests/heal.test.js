@@ -56,8 +56,14 @@ test("policy validation: defaults merge, unknown enums refuse, auto_merge ⊆ au
   assert.equal(p.mode, "assist");
   assert.deepEqual(p.risk.auto_tiers, ["T0"]);
   assert.equal(p.landing.require_ci, true);
+  assert.deepEqual(p.sources, LIB.IMPLEMENTED_SOURCES);
 
   assert.throws(() => LIB.validatePolicy({ mode: "yolo" }), /mode must be one of/);
+  assert.throws(() => LIB.validatePolicy({ sources: ["ci"] }), /unimplemented source "ci"/);
+  const warnings = [];
+  const plannedOk = LIB.validatePolicy({ sources: ["gate", "ci"] }, { allowPlannedSources: true, warnings });
+  assert.deepEqual(plannedOk.sources, ["gate", "ci"]);
+  assert.equal(warnings.length, 1);
   assert.throws(() => LIB.validatePolicy({ landing: { auto_merge_tiers: ["T1"] } }), /subset of risk\.auto_tiers/);
   assert.throws(() => LIB.validatePolicy({ telemetry: { publish: "git", opt_in: false } }), /opt_in/);
   assert.throws(() => LIB.validatePolicy({ telemetry: { include_paths: true } }), /include_paths/);
@@ -329,5 +335,90 @@ test("missing policy means off; invalid policy refuses with exit 2", () => {
     assert.match(bad.stdout, /refused/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("status is unobserved before producers run and stale/invalid when artifacts expire or corrupt (F-080)", () => {
+  const ctx = tempProject({ mode: "observe", sources: ["gate", "doctor"] });
+  try {
+    const unobs = runCli(ctx, ["status", "--json"]);
+    assert.equal(unobs.status, 1);
+    const unobsJson = JSON.parse(unobs.stdout);
+    assert.equal(unobsJson.observed, false);
+    assert.equal(unobsJson.healthy, false);
+    assert.equal(unobsJson.health_state, "unobserved");
+    assert.match(unobsJson.line, /unobserved/);
+
+    // Pure evaluateSourceHealth checks stale and future-dated artifacts deterministically.
+    const freshGate = {
+      source: "gate",
+      artifact_exists: true,
+      artifact_valid: true,
+      last_artifact_at: new Date(NOW - 60 * 1000).toISOString(),
+      last_signal_at: null,
+    };
+    const staleDoctor = {
+      source: "doctor",
+      artifact_exists: true,
+      artifact_valid: true,
+      last_artifact_at: new Date(NOW - 48 * 3600 * 1000).toISOString(),
+      last_signal_at: null,
+    };
+    const shStale = LIB.evaluateSourceHealth([freshGate, staleDoctor], LIB.DEFAULT_POLICY, NOW);
+    assert.deepEqual(shStale.stale_sources, ["doctor"]);
+    const sumStale = LIB.statusSummary({ items: [] }, LIB.DEFAULT_POLICY, { sourceHealth: shStale, at: new Date(NOW).toISOString() });
+    assert.equal(sumStale.healthy, false);
+    assert.equal(sumStale.health_state, "stale");
+    assert.match(LIB.statusLine(sumStale), /stale \(doctor\)/);
+
+    const futureGate = {
+      source: "gate",
+      artifact_exists: true,
+      artifact_valid: true,
+      last_artifact_at: new Date(NOW + 2 * 3600 * 1000).toISOString(),
+      last_signal_at: null,
+    };
+    const shFuture = LIB.evaluateSourceHealth([futureGate], LIB.DEFAULT_POLICY, NOW);
+    assert.deepEqual(shFuture.invalid_sources, ["gate"]);
+    assert.equal(shFuture.sources[0].artifact_error, "future-dated artifact");
+    const sumFuture = LIB.statusSummary({ items: [] }, LIB.DEFAULT_POLICY, { sourceHealth: shFuture, at: new Date(NOW).toISOString() });
+    assert.equal(sumFuture.healthy, false);
+    assert.equal(sumFuture.health_state, "invalid");
+
+    // Malformed doctor artifact on disk -> invalid/unobserved, never healthy.
+    fs.mkdirSync(path.join(ctx.root, ".agents", "qa-runs", "doctor"), { recursive: true });
+    fs.writeFileSync(path.join(ctx.root, ".agents", "qa-runs", "doctor", "latest.json"), "{broken");
+    const malformed = runCli(ctx, ["status", "--json"]);
+    assert.equal(malformed.status, 1);
+    const malJson = JSON.parse(malformed.stdout);
+    assert.equal(malJson.healthy, false);
+    assert.equal(malJson.observed, false);
+    assert.deepEqual(malJson.invalid_sources, ["doctor"]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("heal sources lists implemented readers/producers/timestamps and orient surfaces unobserved", () => {
+  const ctx = tempProject({ mode: "observe" });
+  try {
+    const srcRes = runCli(ctx, ["sources", "--json"]);
+    assert.equal(srcRes.status, 1);
+    const src = JSON.parse(srcRes.stdout);
+    assert.equal(src.schema, "heal-sources/1");
+    assert.deepEqual(src.configured.map((s) => s.source), ["nightly", "gate", "doctor", "drift"]);
+    assert.ok(src.configured.every((s) => s.implemented && s.reader && s.producer));
+    assert.deepEqual(src.planned.map((p) => p.source), ["ci", "uat", "session"]);
+
+    const orient = require("../templates/scripts/orient.js");
+    const o = orient.collectOrient({ root: ctx.root, git: () => null });
+    assert.ok(o.heal);
+    assert.equal(o.heal.observed, false);
+    assert.equal(o.heal.healthy, false);
+    assert.match(o.heal.line, /unobserved/);
+    assert.match(orient.printHuman(o), /heal:\s+heal observe · unobserved/);
+    assert.match(orient.printBrief(o), /heal\s+heal observe · unobserved/);
+  } finally {
+    ctx.cleanup();
   }
 });

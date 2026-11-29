@@ -28,6 +28,15 @@ const {
   playbookHash,
   parsePlaybook,
 } = require("./heal-playbook.js");
+const {
+  IMPLEMENTED_SOURCES,
+  PLANNED_SOURCES,
+  SOURCE_REGISTRY,
+  evaluateSourceHealth,
+  nightlySignals,
+  gateSignals,
+  doctorSignals,
+} = require("./heal-sources.js");
 
 const SCHEMA = "heal/1";
 const POLICY_SCHEMA = "heal/1";
@@ -75,7 +84,14 @@ const TRANSITIONS = {
 const DEFAULT_POLICY = {
   schema: POLICY_SCHEMA,
   mode: "observe",
-  sources: ["ci", "nightly", "uat", "gate", "doctor", "drift", "session"],
+  sources: ["nightly", "gate", "doctor", "drift"],
+  planned_sources: ["ci", "uat", "session"],
+  source_freshness_sec: {
+    nightly: 48 * 3600,
+    gate: 7 * 86400,
+    doctor: 24 * 3600,
+    drift: 24 * 3600,
+  },
   poll_interval_sec: 300,
   window_days: 14,
   slo: {
@@ -183,15 +199,44 @@ function mergeDeep(base, override) {
  * the CLI can refuse safely (exit 2) instead of guessing defaults. Unknown keys
  * are preserved (forward-compatible), but every known value is type/enum
  * checked. */
-function validatePolicy(doc) {
+function validatePolicy(doc, opts = {}) {
   if (doc != null && !isPlainObject(doc)) throw new Error("heal policy must be a JSON object");
   const p = mergeDeep(DEFAULT_POLICY, doc || {});
   const errors = [];
+  const warnings = Array.isArray(opts.warnings) ? opts.warnings : null;
 
   if (p.schema !== POLICY_SCHEMA) errors.push(`schema must be "${POLICY_SCHEMA}"`);
   if (!MODES.includes(p.mode)) errors.push(`mode must be one of ${MODES.join(", ")}`);
   if (!Array.isArray(p.sources) || p.sources.some((s) => !HEAL_SOURCES.includes(s))) {
     errors.push(`sources must be a subset of ${HEAL_SOURCES.join(", ")}`);
+  } else {
+    const allowPlanned = opts.allowPlannedSources === true || p.allow_planned_sources === true;
+    for (const s of p.sources) {
+      const reg = SOURCE_REGISTRY[s];
+      if (!reg || !reg.implemented) {
+        if (allowPlanned) {
+          if (warnings) warnings.push(`source "${s}" is unimplemented (${reg ? reg.reason : "unknown"})`);
+        } else {
+          errors.push(`unimplemented source "${s}" in sources (remove it to planned_sources or pass --allow-planned-sources)`);
+        }
+      }
+    }
+  }
+  if (p.planned_sources != null) {
+    if (!Array.isArray(p.planned_sources) || p.planned_sources.some((s) => typeof s !== "string" || !HEAL_SOURCES.includes(s))) {
+      errors.push(`planned_sources must be a subset of ${HEAL_SOURCES.join(", ")}`);
+    }
+  }
+  if (p.source_freshness_sec != null) {
+    if (!isPlainObject(p.source_freshness_sec)) {
+      errors.push("source_freshness_sec must be an object");
+    } else {
+      for (const [k, v] of Object.entries(p.source_freshness_sec)) {
+        if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+          errors.push(`source_freshness_sec.${k} must be a positive finite number`);
+        }
+      }
+    }
   }
   if (!isPlainObject(p.slo)) errors.push("slo must be an object");
   if (!isPlainObject(p.error_budget)) errors.push("error_budget must be an object");
@@ -420,116 +465,6 @@ function normalizeSignals(raws, opts = {}) {
     items.push(routeItem(item, policy));
   }
   return items;
-}
-
-/* One nightly report -> the failing journeys/phases. `failures[]` is the
- * nightly.js report shape; a report that only carries per-phase `ok` flags is
- * still read defensively. */
-function nightlySignals(report, opts = {}) {
-  if (!report || typeof report !== "object") return [];
-  const at = report.stamp || report.generated_at || opts.at || null;
-  const pointer = opts.pointer || report.reportRel || null;
-  const out = [];
-  const failures = Array.isArray(report.failures) ? report.failures : [];
-  for (const failure of failures) {
-    if (!failure) continue;
-    const name = failure.flow || failure.name || failure.phase;
-    if (!name) continue;
-    const harness = String(failure.side || "").toLowerCase() === "harness";
-    out.push({
-      source: "nightly",
-      environment: "nightly",
-      kind: harness ? "infra" : "journey",
-      title: `${name} ${failure.phase || "e2e"} failed`.slice(0, 200),
-      error: failure.reason || `${name} failed`,
-      test: name,
-      journey: name,
-      side: failure.side || null,
-      verdict: harness ? "infra-block" : undefined,
-      observed_at: failure.at || at,
-      evidence_pointer: pointer,
-    });
-  }
-  if (!out.length) {
-    const list = Array.isArray(report.journeys) ? report.journeys : Array.isArray(report.phases) ? report.phases : [];
-    for (const phase of list) {
-      if (!phase || phase.ok !== false) continue;
-      const name = phase.name || phase.flow || phase.phase;
-      if (!name) continue;
-      out.push({
-        source: "nightly",
-        environment: "nightly",
-        kind: "journey",
-        title: `${name} failed`.slice(0, 200),
-        error: phase.reason || `${name} failed`,
-        test: name,
-        observed_at: phase.at || at,
-        evidence_pointer: pointer,
-      });
-    }
-  }
-  return out;
-}
-
-/* The gates ledger is append-only, so only the newest observation per phase is
- * a live signal; an older red run must not replay forever after a green run. */
-function gateSignals(events, opts = {}) {
-  const latest = new Map();
-  for (const event of Array.isArray(events) ? events : []) {
-    if (!event || !event.phase) continue;
-    const at = Date.parse(event.at || event.generated_at || "");
-    const prev = latest.get(event.phase);
-    if (!prev || !Number.isFinite(at) || at >= prev.at) latest.set(event.phase, { event, at: Number.isFinite(at) ? at : 0 });
-  }
-  const out = [];
-  for (const [phase, { event }] of latest) {
-    const failed = event.result === "fail" || event.ok === false || event.status === "fail";
-    if (!failed) continue;
-    out.push({
-      source: "gate",
-      environment: event.environment || "local",
-      kind: "gate",
-      title: `gate ${phase} failed`.slice(0, 200),
-      error: event.error || event.reason || `${phase} gate failed`,
-      test: `gate:${phase}`,
-      observed_at: event.at || null,
-      evidence_pointer: event.log || event.pointer || opts.pointer || null,
-    });
-  }
-  return out;
-}
-
-/* Doctor facts: a failed run and harness-owned drift are separate T0/T2
- * signals, because drift repair (template re-apply) is not a code fix. */
-function doctorSignals(latest, opts = {}) {
-  if (!latest || typeof latest !== "object") return [];
-  const at = latest.at || latest.generated_at || opts.at || null;
-  const out = [];
-  if (latest.ok === false) {
-    out.push({
-      source: "doctor",
-      environment: "local",
-      kind: "doctor",
-      title: "doctor readiness failed".slice(0, 200),
-      error: latest.error || latest.reason || "doctor reported not ready",
-      test: "doctor",
-      observed_at: at,
-      evidence_pointer: latest.reportRel || null,
-    });
-  }
-  if (Number(latest.drift) > 0) {
-    out.push({
-      source: "doctor",
-      environment: "local",
-      kind: "drift",
-      title: `harness drift: ${latest.drift} file(s)`.slice(0, 200),
-      error: `harness-owned files differ from the manifest (${latest.drift})`,
-      test: "drift",
-      observed_at: at,
-      evidence_pointer: latest.reportRel || null,
-    });
-  }
-  return out;
 }
 
 /* The board decision for one item. Pure: the caller supplies the whole-board
@@ -848,20 +783,96 @@ function healthScore(metrics = {}, policy = DEFAULT_POLICY) {
   });
 }
 
+function newestLedgerObservationAt(state = {}) {
+  let newestMs = null;
+  for (const s of Array.isArray(state.samples) ? state.samples : []) {
+    const ms = Date.parse(s && s.at ? s.at : "");
+    if (Number.isFinite(ms) && (newestMs == null || ms > newestMs)) newestMs = ms;
+  }
+  for (const it of Array.isArray(state.items) ? state.items : []) {
+    const ms = Date.parse(it && (it.last_seen || it.first_seen) ? it.last_seen || it.first_seen : "");
+    if (Number.isFinite(ms) && (newestMs == null || ms > newestMs)) newestMs = ms;
+  }
+  return newestMs != null ? new Date(newestMs).toISOString() : null;
+}
+
 /* One bounded answer: healthy / what is red / what is being fixed / what is
- * blocked. Phase 0 never invents a value; an empty ledger is "no signals". */
+ * blocked. Never invents a pass: an unobserved or stale repo is never healthy. */
 function statusSummary(state = {}, policy = DEFAULT_POLICY, opts = {}) {
   const items = Array.isArray(state.items) ? state.items : [];
   const active = items.filter((it) => ["attempting", "verified", "landed", "observing"].includes(it.state));
   const red = items.filter((it) => !["closed", "quarantined"].includes(it.state));
   const blocked = red.filter((it) => it.state === "escalated" || (it.tier && !tierAllowed(it.tier, policy)));
   const report = opts.report || null;
-  const healthy = policy.mode === "off" ? null : red.length === 0;
+  const sh = opts.sourceHealth || null;
+
+  let observed;
+  let fresh_sources;
+  let stale_sources;
+  let unobserved_sources;
+  let invalid_sources;
+  let last_observation_at;
+
+  if (sh) {
+    observed = sh.observed === true;
+    fresh_sources = Array.isArray(sh.fresh_sources) ? sh.fresh_sources.slice() : [];
+    stale_sources = Array.isArray(sh.stale_sources) ? sh.stale_sources.slice() : [];
+    unobserved_sources = Array.isArray(sh.unobserved_sources) ? sh.unobserved_sources.slice() : [];
+    invalid_sources = Array.isArray(sh.invalid_sources) ? sh.invalid_sources.slice() : [];
+    last_observation_at = sh.last_observation_at || null;
+  } else {
+    last_observation_at = newestLedgerObservationAt(state);
+    observed = Boolean(last_observation_at);
+    fresh_sources = observed ? ["ledger"] : [];
+    stale_sources = [];
+    unobserved_sources = observed ? [] : Array.isArray(policy.sources) ? policy.sources.slice() : [];
+    invalid_sources = [];
+  }
+
+  let healthy;
+  let health_state;
+  if (policy.mode === "off") {
+    healthy = null;
+    health_state = "off";
+  } else if (red.length > 0) {
+    healthy = false;
+    health_state = "red";
+  } else if (invalid_sources.length > 0) {
+    healthy = false;
+    health_state = "invalid";
+  } else if (!observed) {
+    healthy = false;
+    health_state = "unobserved";
+  } else if (stale_sources.length > 0) {
+    healthy = false;
+    health_state = "stale";
+  } else if (fresh_sources.length === 0) {
+    healthy = false;
+    health_state = "unobserved";
+  } else {
+    healthy = true;
+    health_state = "healthy";
+  }
+
+  let next_action = "none";
+  if (policy.mode === "off") next_action = "none";
+  else if (red.length > 0) next_action = policy.mode === "observe" ? "review with `heal report`" : "run `heal plan`";
+  else if (invalid_sources.length > 0) next_action = `repair invalid source artifact(s): ${invalid_sources.join(", ")}`;
+  else if (!observed) next_action = "run producers (gates/doctor/nightly) then `heal run`";
+  else if (stale_sources.length > 0) next_action = `check stale producer(s): ${stale_sources.join(", ")}`;
+
   return {
     schema: STATUS_SCHEMA,
     mode: policy.mode,
     kill_switch: policy.kill_switch === true,
     healthy,
+    health_state,
+    observed,
+    fresh_sources,
+    stale_sources,
+    unobserved_sources,
+    invalid_sources,
+    last_observation_at,
     open: red.length,
     fixing: active.length,
     blocked: blocked.length,
@@ -877,7 +888,7 @@ function statusSummary(state = {}, policy = DEFAULT_POLICY, opts = {}) {
     blocked_items: blocked.slice(0, 5).map((it) => ({ id: it.id, title: it.title, reason: it.risk_reason || "escalated" })),
     hhi: report ? report.hhi : null,
     hhi_trend: report ? report.trend || null : null,
-    next_action: healthy === true ? "none" : policy.mode === "observe" ? "review with `heal report`" : "run `heal plan`",
+    next_action,
     generated_at: opts.at || null,
   };
 }
@@ -888,7 +899,19 @@ function statusLine(status) {
   if (status.mode === "off") return "heal off";
   const parts = [`heal ${status.mode}`];
   if (status.kill_switch) parts.push("KILL SWITCH");
-  parts.push(status.healthy === null ? "unobserved" : status.healthy ? "healthy" : `${status.open} open`);
+  if (status.open > 0) {
+    parts.push(`${status.open} open`);
+  } else if (status.health_state === "invalid" || (status.invalid_sources && status.invalid_sources.length)) {
+    parts.push(`invalid (${(status.invalid_sources || []).join(",")})`);
+  } else if (status.health_state === "unobserved" || status.observed === false) {
+    parts.push("unobserved");
+  } else if (status.health_state === "stale" || (status.stale_sources && status.stale_sources.length)) {
+    parts.push(`stale (${(status.stale_sources || []).join(",")})`);
+  } else if (status.healthy === true) {
+    parts.push("healthy");
+  } else {
+    parts.push("unobserved");
+  }
   if (status.fixing) parts.push(`${status.fixing} fixing`);
   if (status.blocked) parts.push(`${status.blocked} blocked`);
   if (status.hhi != null) parts.push(`HHI ${status.hhi}`);
@@ -902,6 +925,9 @@ module.exports = {
   STATUS_SCHEMA,
   MODES,
   HEAL_SOURCES,
+  IMPLEMENTED_SOURCES,
+  PLANNED_SOURCES,
+  SOURCE_REGISTRY,
   RISK_TIERS,
   CLASSES,
   STATES,
@@ -938,6 +964,7 @@ module.exports = {
   transition,
   safetyViolation,
   healthScore,
+  evaluateSourceHealth,
   statusSummary,
   statusLine,
   mergeDeep,
