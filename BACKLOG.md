@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | ? |
+| F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | ? (worktree: ../.worktrees/agent-harness/f-080; branch: f-080) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
