@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.2 — 2026-11-29
+
+- Fixed `agy` persona-guard false-positive lockouts in `scripts/qa/agy-persona-lib.js`: `readTranscriptInitialPrompt()` and `extractGrantId()` now parse JSONL entries and inspect only the initial `USER_INPUT` prompt (ignoring tool outputs, file reads, model activity, and later user turns), and `GRANT_TAG_RE` matches only the strict anchored `[HARNESS_PERSONA_GRANT:<slug>-<12hex>]` dispatcher header so primary sessions are not locked out when reading files or discussing grant markers.
+
 ## 0.8.1 — 2026-11-28
 
 - Auto-resume now arms at the turn-band checkpoint, new-context, and hard stops (60/80/100 turns), not only at the 120K/160K request-token thresholds: a compliant session that stops at turn 60 below 120K tokens no longer waits for a manual `/resume`. The resume marker also carries the exact `handoff` stem (`marker.handoff`), so batch programs (`F-373-390.md`) seed, write fallback checkpoints, and resume with `--feature F-373-390` in both the TUI and `agent-harness run` instead of stopping on an archived prefix feature (`F-373.md`). (F-082)

@@ -20,8 +20,11 @@ const dispatchLog = require("./dispatch-log.js");
 const capacityLib = require("./capacity-lib.js");
 const leaseLib = require("./lease-lib.js");
 
-const GRANT_TAG_RE = /\[HARNESS_PERSONA_GRANT:([A-Za-z0-9._-]+)\]/;
+const DISPATCH_GRANT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,23}-[0-9a-f]{12}$/;
+const GRANT_TAG_RE =
+  /^\s*(?:<USER_REQUEST>\s*)?\[HARNESS_PERSONA_GRANT:([a-z0-9][a-z0-9_-]{0,23}-[0-9a-f]{12})\][ \t]*(?:<\/USER_REQUEST>[ \t]*)?(?:\r?\n|$)/;
 const VALID_GRANT_ID_RE = /^[A-Za-z0-9._-]+$/;
+const TRANSCRIPT_HEAD_BYTES = 262144;
 const DEFAULT_GRANT_TTL_MS = 2 * 60 * 60 * 1000;
 const ALWAYS_DENIED_WRITES = [".serve/**", ".harness.json", "opencode.json", ".opencode/**"];
 
@@ -57,10 +60,12 @@ function bindingFilePath(root, sid) {
 }
 
 function generateGrantId(persona) {
-  const slug = String(persona || "persona")
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .slice(0, 24);
+  const slug =
+    String(persona || "persona")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[^a-z0-9]+/, "")
+      .slice(0, 24) || "persona";
   return `${slug}-${crypto.randomBytes(6).toString("hex")}`;
 }
 
@@ -158,21 +163,79 @@ function activeGrants(root, opts = {}) {
   return out;
 }
 
-function readTranscriptHead(transcriptPath, fsMod) {
+function matchGrantTag(text) {
+  if (typeof text !== "string" || !text) return null;
+  const m = text.match(GRANT_TAG_RE);
+  return m ? m[1] : null;
+}
+
+function isInitialUserEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (typeof entry.type === "string") {
+    if (entry.type !== "USER_INPUT") return false;
+    if (typeof entry.source === "string" && (entry.source === "MODEL" || entry.source === "SYSTEM_SDK")) {
+      return false;
+    }
+    return true;
+  }
+  return entry.role === "user";
+}
+
+function isNonInitialActivityEntry(entry) {
+  if (!entry || typeof entry !== "object") return false;
+  if (entry.source === "MODEL") return true;
+  if (
+    entry.type === "PLANNER_RESPONSE" ||
+    entry.type === "GENERIC" ||
+    entry.type === "TOOL_RESULT" ||
+    entry.type === "TOOL_CALL"
+  ) {
+    return true;
+  }
+  return entry.role === "assistant" || entry.role === "tool";
+}
+
+function readTranscriptInitialPrompt(transcriptPath, fsMod) {
   const f = fsMod || fs;
-  if (!transcriptPath || !f.existsSync(transcriptPath)) return "";
+  if (!transcriptPath || !f.existsSync(transcriptPath)) {
+    return { found: false, text: "", sawActivity: false };
+  }
+  let raw = "";
   try {
     const fd = f.openSync(transcriptPath, "r");
     try {
-      const buf = Buffer.alloc(65536);
+      const buf = Buffer.alloc(TRANSCRIPT_HEAD_BYTES);
       const bytes = f.readSync(fd, buf, 0, buf.length, 0);
-      return buf.slice(0, bytes).toString("utf8");
+      raw = buf.slice(0, bytes).toString("utf8");
     } finally {
       f.closeSync(fd);
     }
   } catch {
-    return "";
+    return { found: false, text: "", sawActivity: false };
   }
+  let sawActivity = false;
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let entry;
+    try {
+      entry = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    if (isInitialUserEntry(entry)) {
+      return {
+        found: true,
+        text: typeof entry.content === "string" ? entry.content : "",
+        sawActivity,
+      };
+    }
+    if (isNonInitialActivityEntry(entry)) {
+      sawActivity = true;
+      break;
+    }
+  }
+  return { found: false, text: "", sawActivity };
 }
 
 function extractGrantId(payload, env, fsMod) {
@@ -180,16 +243,18 @@ function extractGrantId(payload, env, fsMod) {
   if (e && isValidGrantId(e.HARNESS_PERSONA_GRANT)) {
     return String(e.HARNESS_PERSONA_GRANT).trim();
   }
-  const lastInput = payload && typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
-  const m1 = lastInput.match(GRANT_TAG_RE);
-  if (m1) return m1[1];
   const transcriptPath = payload && typeof payload.transcriptPath === "string" ? payload.transcriptPath : "";
   if (transcriptPath) {
-    const head = readTranscriptHead(transcriptPath, fsMod);
-    const m2 = head.match(GRANT_TAG_RE);
-    if (m2) return m2[1];
+    const initial = readTranscriptInitialPrompt(transcriptPath, fsMod);
+    if (initial.found) {
+      return matchGrantTag(initial.text);
+    }
+    if (initial.sawActivity) {
+      return null;
+    }
   }
-  return null;
+  const lastInput = payload && typeof payload.lastUserInput === "string" ? payload.lastUserInput : "";
+  return matchGrantTag(lastInput);
 }
 
 function resolvePersonaBinding(root, sid, payload, opts = {}) {
@@ -637,6 +702,7 @@ function main() {
 }
 
 module.exports = {
+  DISPATCH_GRANT_ID_RE,
   GRANT_TAG_RE,
   DEFAULT_GRANT_TTL_MS,
   ALWAYS_DENIED_WRITES,
@@ -649,6 +715,8 @@ module.exports = {
   readGrant,
   removeGrant,
   activeGrants,
+  matchGrantTag,
+  readTranscriptInitialPrompt,
   extractGrantId,
   resolvePersonaBinding,
   clearPersonaBinding,
