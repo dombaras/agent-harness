@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | ? (worktree: ../.worktrees/agent-harness/f-080; branch: f-080) |
 | F-093 | unified-runtime | Optimize agy token usage: fix Context Guard band re-injection oscillation and add agy /compact guidance, then tune agy default model and persona routing | .agents/handoffs/F-093.md (worktree: ../.worktrees/agent-harness/f-093; branch: f-093) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
@@ -178,6 +177,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-082 | ? | Auto-resume at the turn-band checkpoint: arm the context-resume marker when the soft turn budget (60) fires, and carry the exact handoff file (batch handoffs like F-373-390) in the marker so the TUI/runner seeds from it instead of a shipped per-feature handoff. | shipped |
 | F-090 | unified-runtime | Unified runtime Phase 3 (cross-CLI telemetry & model optimization): add scripts/qa/agy-store-lib.js reading ~/.gemini/antigravity-cli/{conversation_summaries.db,brain/*/transcript.jsonl} and unify provider-stats.js, session-recon.js, report.js, and kpi-lib.js across OpenCode and agy (--runtime opencode/agy/all) including Orchestrator (Neon) and persona efficiency metrics. | shipped |
 | F-091 | unified-runtime | Unified runtime Phase 4 (agy runtime governance & bounded-context auto-resume): add PreToolUse overwrite worktree reroot, PostToolUse/PreInvocation loop/no-state/turn-band tracking writing .agents/context-resume.json (aligned with F-082), bounded Stop-hook inner verification continuation, and stream-json parsing in agent-harness run --agent agy. | shipped |
+| F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
