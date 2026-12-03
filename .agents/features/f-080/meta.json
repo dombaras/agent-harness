@@ -1,0 +1,7 @@
+{
+  "id": "F-080",
+  "slug": "self-healing-loop-closure",
+  "kind": "feature",
+  "requiresDiagnosis": false,
+  "risk": "medium"
+}
