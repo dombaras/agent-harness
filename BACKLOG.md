@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | ? |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -69,7 +70,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-069 | P2 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | .agents/features/feedback-loop/plan.md §Phase 4; phase4-plan.md | ? |
 | F-073 | P2 | parallel-orchestration | Parallel orchestrator Phases 2-4: read-only scout parallelism, second builder on disjoint contracts (trial merge + schema lock), adaptive AIMD admission, coalesced UAT deploy, orchestrate report + 5-feature pilot | .agents/features/parallel-feature-orchestrator/plan.md §Phase 2-4; F-068 Phases 0+1 shipped as 0.6.3 | ? |
 | F-079 | P2 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | docs/self-healing.md §What comes next; board row F-078 (Phases 2-5 split after Phase 2 landed) | ? |
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
