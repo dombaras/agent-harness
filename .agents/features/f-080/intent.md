@@ -19,7 +19,7 @@ configured source is backed by a real producer and reader; a real red gate or
 drift event becomes exactly one board row (deduped, not replayed after green);
 and a per-repo timer install keeps the loop running without hand-written units.
 
-## Acceptance
+## Acceptance criteria
 
 - `heal status` reports `unobserved` / `stale` / `invalid` instead of a vacuous
   `healthy`, and `orient` surfaces the same truth.
