@@ -104,6 +104,13 @@ const BAND_TEXT = Object.freeze({
     "CONTEXT GUARD — hard safety ceiling reached: stop starting new work, checkpoint once, and finish. A running tool call still completes — never kill it mid-operation. FINALIZATION CARVE-OUT: if only the finalization tail remains, run `npm run finalize -- --feature <id>` once and allow it to finish — it archives, commits, lands the branch directly on main, and confirms green CI. A landed change is a completed one; a red or unconfirmed CI is the blocker to record.",
 });
 
+const AGY_BAND_TEXT = Object.freeze({
+  checkpoint:
+    "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then at this phase boundary either STOP so a fresh bounded context resumes from the checkpoint OR ask the user to run `/compact` with focus instructions before continuing (auto-resume skips when sharing `main`, so do NOT cross 200K raw context uncompacted). Do not begin the next phase without compacting or handing off cleanly, and do not write a second checkpoint before then. FINALIZATION CARVE-OUT: if implementation + verification are complete and only the finalization tail remains (docs/CHANGELOG, archive, commit, land, confirm CI), do NOT stop — run `npm run finalize -- --feature <id>` ONCE and let it run to completion; that single call archives, commits, lands the branch directly on main, and confirms green CI (the deploy runs after CI).",
+  "new-context":
+    "CONTEXT GUARD — strong new-context preference (approaching 200K long-context cost cliff): do not keep growing this transcript. Checkpoint once now to `.agents/handoffs/<feature-id>.md`, then ask the user to run `/compact` (preserving goal, edited files, decisions, and next step) or start a fresh `agy` session reading only the checkpoint — never keep compounding stale tool outputs. If only the finalization tail remains, run `npm run finalize -- --feature <id>` once instead of stopping — it archives, commits, lands directly on main, and confirms CI.",
+});
+
 /* Provenance banner prepended to every injected block. The guard is delivered as
  * a synthetic user-role message (the only shape opencode forwards from the
  * messages transform), so without an explicit banner the model can mistake the
@@ -281,8 +288,52 @@ function normalizeRuntime(opts) {
   return String(r || "").toLowerCase() === "agy" ? "agy" : "opencode";
 }
 
-function bandText(band) {
+function bandText(band, opts) {
+  if (normalizeRuntime(opts) === "agy" && AGY_BAND_TEXT[band]) return AGY_BAND_TEXT[band];
   return BAND_TEXT[band] || null;
+}
+
+/* The ordered guard entries a request carries, tagged with whether each entry
+ * is persistent across turns (bands, funds, failure, noState, loop) or a
+ * one-shot advisory cleared after injection. */
+function guardEntries(state, thresholds, opts) {
+  const isAgy = normalizeRuntime(opts) === "agy";
+  const readTexts = isAgy ? AGY_READ_TEXTS : READ_TEXTS;
+  const todoTexts = isAgy ? AGY_TODO_TEXTS : TODO_TEXTS;
+  const entries = [];
+  const band = pressureBand(state, thresholds);
+  if (band) {
+    const text = bandText(band, opts);
+    if (text) entries.push({ key: `band:${band}`, persistent: true, text });
+  }
+  if (state?.fundsPending) {
+    const text = state.fundsNotice || FUNDS_TEXT;
+    entries.push({ key: `funds:${state.fundsNotice ? shortHash(text) : "default"}`, persistent: true, text });
+  }
+  if (state?.failurePending) entries.push({ key: "failure", persistent: true, text: FAILURE_TEXT });
+  if (state?.noStatePending) entries.push({ key: "noState", persistent: true, text: NO_STATE_TEXT });
+  if (state?.loopPending) entries.push({ key: "loop", persistent: true, text: LOOP_TEXT });
+  if (state?.inspectPending) {
+    entries.push({ key: "inspect", persistent: false, text: isAgy ? AGY_INSPECT_TEXT : INSPECT_TEXT });
+  }
+  if (state?.readPending && readTexts[state.readPending]) {
+    entries.push({ key: `read:${state.readPending}`, persistent: false, text: readTexts[state.readPending] });
+  }
+  if (state?.dumpPending) entries.push({ key: "dump", persistent: false, text: DUMP_TEXT });
+  if (state?.editMissPending) {
+    entries.push({ key: "editMiss", persistent: false, text: isAgy ? AGY_EDIT_MISS_TEXT : EDIT_MISS_TEXT });
+  }
+  if (state?.gateRerunPending) entries.push({ key: "gateRerun", persistent: false, text: GATE_RERUN_TEXT });
+  if (state?.todoPending && todoTexts[state.todoPending]) {
+    entries.push({ key: `todo:${state.todoPending}`, persistent: false, text: todoTexts[state.todoPending] });
+  }
+  if (state?.waitPending) {
+    entries.push({ key: "wait", persistent: false, text: isAgy ? AGY_WAIT_TEXT : WAIT_TEXT });
+  }
+  if (state?.personaHintPending) {
+    entries.push({ key: "personaHint", persistent: false, text: personaHintText(state.personaHintPending) });
+  }
+  return entries;
 }
 
 /* The ordered guard texts a request should carry: the highest reached turn band,
@@ -290,28 +341,7 @@ function bandText(band) {
  * thin IO layer and the composition is unit-testable. Returns [] when there is
  * nothing to say. */
 function guardTexts(state, thresholds, opts) {
-  const isAgy = normalizeRuntime(opts) === "agy";
-  const readTexts = isAgy ? AGY_READ_TEXTS : READ_TEXTS;
-  const todoTexts = isAgy ? AGY_TODO_TEXTS : TODO_TEXTS;
-  const texts = [];
-  const band = pressureBand(state, thresholds);
-  if (band) {
-    const text = bandText(band);
-    if (text) texts.push(text);
-  }
-  if (state?.fundsPending) texts.push(state.fundsNotice || FUNDS_TEXT);
-  if (state?.failurePending) texts.push(FAILURE_TEXT);
-  if (state?.noStatePending) texts.push(NO_STATE_TEXT);
-  if (state?.loopPending) texts.push(LOOP_TEXT);
-  if (state?.inspectPending) texts.push(isAgy ? AGY_INSPECT_TEXT : INSPECT_TEXT);
-  if (state?.readPending && readTexts[state.readPending]) texts.push(readTexts[state.readPending]);
-  if (state?.dumpPending) texts.push(DUMP_TEXT);
-  if (state?.editMissPending) texts.push(isAgy ? AGY_EDIT_MISS_TEXT : EDIT_MISS_TEXT);
-  if (state?.gateRerunPending) texts.push(GATE_RERUN_TEXT);
-  if (state?.todoPending && todoTexts[state.todoPending]) texts.push(todoTexts[state.todoPending]);
-  if (state?.waitPending) texts.push(isAgy ? AGY_WAIT_TEXT : WAIT_TEXT);
-  if (state?.personaHintPending) texts.push(personaHintText(state.personaHintPending));
-  return texts;
+  return guardEntries(state, thresholds, opts).map((e) => e.text);
 }
 
 /* The single block injected into the conversation TAIL (never the system prompt,
@@ -321,6 +351,31 @@ function guardTexts(state, thresholds, opts) {
 function composeGuardText(state, thresholds, opts) {
   const texts = guardTexts(state, thresholds, opts);
   return texts.length ? [GUARD_PROVENANCE, ...texts].join("\n\n") : null;
+}
+
+/* Delta composition for agy's append-only transcript: PreInvocation injections
+ * stay in history permanently, so each persistent band/stuck key emits once
+ * per active episode rather than re-injecting on every one-shot hash change. */
+function composeAgyDeltaGuardText(state, thresholds, opts) {
+  const entries = guardEntries(state, thresholds, { ...(opts || {}), runtime: "agy" });
+  const prev =
+    state?.injectedPersistentKeys instanceof Set
+      ? state.injectedPersistentKeys
+      : new Set(Array.isArray(state?.injectedPersistentKeys) ? state.injectedPersistentKeys : []);
+  const activePersistent = new Set();
+  const emit = [];
+  for (const entry of entries) {
+    if (entry.persistent) {
+      activePersistent.add(entry.key);
+      if (!prev.has(entry.key)) emit.push(entry.text);
+    } else {
+      emit.push(entry.text);
+    }
+  }
+  if (state && typeof state === "object") {
+    state.injectedPersistentKeys = activePersistent;
+  }
+  return emit.length ? [GUARD_PROVENANCE, ...emit].join("\n\n") : null;
 }
 
 /* ------------------------------------------------- persona hint (F-025 S6)
@@ -535,6 +590,7 @@ function createSessionState() {
     resumePending: false,
     resumeArmed: false,
     lastInjectedHash: null,
+    injectedPersistentKeys: new Set(),
   };
 }
 
@@ -616,6 +672,7 @@ function serializeSessionState(state) {
     resumePending: Boolean(s.resumePending),
     resumeArmed: Boolean(s.resumeArmed),
     lastInjectedHash: s.lastInjectedHash || null,
+    injectedPersistentKeys: setToArr(s.injectedPersistentKeys),
   };
 }
 
@@ -708,6 +765,7 @@ function deserializeSessionState(raw) {
   base.resumePending = Boolean(raw.resumePending);
   base.resumeArmed = Boolean(raw.resumeArmed);
   base.lastInjectedHash = typeof raw.lastInjectedHash === "string" ? raw.lastInjectedHash : null;
+  base.injectedPersistentKeys = toSet(raw.injectedPersistentKeys);
 
   return base;
 }
@@ -2269,6 +2327,7 @@ module.exports = {
   TODO_NOCURRENT_TEXT,
   TODO_CLOSE_TEXT,
   BAND_TEXT,
+  AGY_BAND_TEXT,
   GUARD_PROVENANCE,
   NO_STATE_TEXT,
   FAILURE_TEXT,
@@ -2287,8 +2346,10 @@ module.exports = {
   pressureBand,
   bandText,
   normalizeRuntime,
+  guardEntries,
   guardTexts,
   composeGuardText,
+  composeAgyDeltaGuardText,
   PERSONA_HINTS,
   personaHintFor,
   personaHintText,

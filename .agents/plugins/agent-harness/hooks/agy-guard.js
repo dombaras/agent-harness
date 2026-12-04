@@ -1387,11 +1387,17 @@ function handlePreInvocation(payload, ctx) {
     }
   }
 
-  const text = guard.composeGuardText(state, thresholds, { runtime: "agy" });
+  // Delta composition dedupes persistent entries itself; the hash fallback keeps
+  // older deployed cores (without composeAgyDeltaGuardText) from re-injecting the
+  // same block on every turn.
+  const deltaCompose = typeof guard.composeAgyDeltaGuardText === "function";
+  const text = deltaCompose
+    ? guard.composeAgyDeltaGuardText(state, thresholds, { runtime: "agy" })
+    : guard.composeGuardText(state, thresholds, { runtime: "agy" });
   guard.clearOneShot(state);
 
   const hash = text && typeof guard.shortHash === "function" ? guard.shortHash(text) : text ? "1" : null;
-  const shouldInject = Boolean(text && hash !== state.lastInjectedHash);
+  const shouldInject = deltaCompose ? Boolean(text) : Boolean(text && hash !== state.lastInjectedHash);
   state.lastInjectedHash = hash;
   saveSessionState(ctx, state);
 
