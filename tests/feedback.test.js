@@ -21,6 +21,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const LIB = require("../templates/scripts/qa/feedback-lib.js");
+const PLAYBOOK = require("../templates/scripts/qa/feedback-playbook.js");
+const EVAL = require("../templates/scripts/qa/feedback-eval.js");
 
 const ROOT = path.join(__dirname, "..");
 const CLI = path.join(ROOT, "templates", "scripts", "feedback.js");
@@ -62,6 +64,25 @@ function runCli(ctx, args) {
 function parseCli(result) {
   assert.equal(result.stderr, "", `CLI wrote to stderr: ${result.stderr}`);
   return JSON.parse(result.stdout);
+}
+
+/* Phase 4: every successful resolve/verify needs a real regression test for a
+ * product item, so temp projects create one before passing the lesson flags. */
+function writeRegressionTest(ctx, rel = path.join("tests", "regression.test.js")) {
+  const file = path.join(ctx.root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "// regression guard for the resolved feedback item\n");
+  return rel.split(path.sep).join("/");
+}
+
+function lessonFlags(ctx) {
+  const test = writeRegressionTest(ctx);
+  return [
+    "--cause", "the health handler returned 500 after the contract drifted",
+    "--fix", "guard the health handler with the shipped contract",
+    "--guard", test,
+    "--regression-test", test,
+  ];
 }
 
 /* ------------------------------------------------------------ truth table */
@@ -281,9 +302,14 @@ test("CLI: capture -> next -> attempt -> verify closes the loop with a diagnosis
       "a pass outcome must walk the declared diagnosis path, not shortcut to verifying"
     );
 
-    const verified = runCli(ctx, ["verify", item.id, "--signal", "ci", "--result", "pass", "--evidence", "CI run 123 green", "--json"]);
-    assert.equal(verified.status, 0);
-    assert.equal(parseCli(verified).item.state, "resolved");
+    const verified = runCli(ctx, [
+      "verify", item.id, "--signal", "ci", "--result", "pass", "--evidence", "CI run 123 green", "--json", ...lessonFlags(ctx),
+    ]);
+    assert.equal(verified.status, 0, verified.stderr);
+    const closed = parseCli(verified).item;
+    assert.equal(closed.state, "resolved");
+    assert.equal(closed.lesson.guard, "tests/regression.test.js");
+    assert.equal(closed.lesson.regression_test, "tests/regression.test.js");
 
     const listed = runCli(ctx, ["list", "--json"]);
     assert.equal(parseCli(listed).items.length, 1);
@@ -359,17 +385,23 @@ test("CLI: report counts observations and cost", () => {
   const ctx = tempProject();
   try {
     const item = parseCli(
-      runCli(ctx, ["add", "--source", "ci", "--title", "API tests failed", "--test", "tests/api.test.js", "--error", "AssertionError: expected 200 but got 500", "--json"])
+      runCli(ctx, ["add", "--source", "ci", "--title", "API tests failed", "--test", "tests/api.test.js", "--error", "AssertionError: expected 200 but got 500", "--repro", "npm run test:api", "--json"])
     ).item;
     runCli(ctx, ["attempt", item.id, "--start", "--strategy", "guard the handler", "--json"]);
     runCli(ctx, ["attempt", item.id, "--end", "--outcome", "pass", "--cost", "1.5", "--json"]);
-    runCli(ctx, ["verify", item.id, "--result", "pass", "--json"]);
+    runCli(ctx, ["verify", item.id, "--result", "pass", "--json", ...lessonFlags(ctx)]);
     const report = parseCli(runCli(ctx, ["report", "--json"]));
     assert.equal(report.total, 1);
     assert.equal(report.resolved, 1);
     assert.equal(report.open, 0);
     assert.equal(report.attempts, 1);
     assert.equal(report.cost_usd, 1.5);
+    assert.equal(report.cost_per_fix, 1.5);
+    assert.equal(report.lessons, 1);
+    assert.equal(report.playbook_ready, 0, "one occurrence is not playbook-ready without a reviewer");
+    assert.equal(report.auto_fix_rate, 100);
+    assert.equal(report.false_fix_rate, 0);
+    assert.equal(report.capture_rate, 100);
   } finally {
     ctx.cleanup();
   }
@@ -770,9 +802,10 @@ test("CLI: approve records the high-risk artifact and unblocks resolve", () => {
     assert.equal(artifact.approval.by, "ronen");
     assert.equal(artifact.approval.diff_sha256.length, 16);
 
-    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "CI run 123 green", "--json"]);
+    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "CI run 123 green", "--json", ...lessonFlags(ctx)]);
     assert.equal(resolved.status, 0, resolved.stderr);
     assert.equal(parseCli(resolved).item.state, "resolved");
+    assert.equal(parseCli(resolved).item.lesson.guard, "tests/regression.test.js");
 
     const low = parseCli(
       runCli(ctx, ["add", "--source", "ci", "--title", "API tests failed", "--test", "tests/api.test.js", "--error", "AssertionError: expected 200 but got 500", "--json"])
@@ -1131,11 +1164,12 @@ test("CLI: a UAT item cannot resolve before its rollback plan is recorded", () =
     assert.match(noApproval.stderr, /approval artifact/, "the rollback gate must pass before approval is checked");
 
     assert.equal(runCli(ctx, ["approve", item.id, "--by", "ronen", "--diff", "diff --git a/app/health b/app/health", "--json"]).status, 0);
-    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "UAT probe green", "--json"]);
+    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "UAT probe green", "--json", ...lessonFlags(ctx)]);
     assert.equal(resolved.status, 0, resolved.stderr);
     const closed = parseCli(resolved).item;
     assert.equal(closed.state, "resolved");
     assert.match(closed.rollback.plan, /previous SHA/);
+    assert.equal(closed.lesson.regression_test, "tests/regression.test.js");
   } finally {
     ctx.cleanup();
   }
@@ -1151,4 +1185,297 @@ test("wiring: the Phase 3 CLI surface and policy keys are exposed", () => {
   for (const key of ["verification_window_min", "no_progress_limit", "auto_max_attempts"]) {
     assert.equal(typeof policy[key], "number", `policy scaffold missing ${key}`);
   }
+});
+
+/* ---------------------------------------------------- Phase 4: learn & measure */
+
+function verifyingProduct(ctx) {
+  const item = parseCli(
+    runCli(ctx, ["add", "--source", "ci", "--title", "API tests failed", "--test", "tests/api.test.js", "--error", "AssertionError: expected 200 but got 500", "--repro", "npm run test:api", "--json"])
+  ).item;
+  assert.equal(runCli(ctx, ["attempt", item.id, "--start", "--strategy", "guard the health handler", "--json"]).status, 0);
+  assert.equal(runCli(ctx, ["attempt", item.id, "--end", "--outcome", "pass", "--json"]).status, 0);
+  return item;
+}
+
+test("lessons: buildLesson rejects incomplete input and flattens injection to one line", () => {
+  const item = productItem();
+  const complete = {
+    cause: "the handler returned 500 after the contract drifted",
+    fix: "guard the handler with the shipped contract",
+    guard: "tests/regression.test.js",
+    regression_test: "tests/regression.test.js",
+    at: NOW,
+  };
+  for (const missing of ["cause", "fix", "guard"]) {
+    const input = { ...complete };
+    delete input[missing];
+    assert.ok(
+      LIB.buildLesson(item, input).errors.some((e) => e.includes(missing)),
+      `a lesson without ${missing} must be rejected`
+    );
+  }
+
+  const built = LIB.buildLesson(item, {
+    ...complete,
+    cause: "request path vanished\n## forged heading\n`rm -rf /` <script>alert(1)</script>",
+  });
+  assert.deepEqual(built.errors, []);
+  assert.doesNotMatch(built.lesson.cause, /[\r\n]/);
+  assert.ok(!built.lesson.cause.includes("##"), "heading markers must be stripped");
+  assert.ok(!built.lesson.cause.includes("<"), "angle brackets must be stripped");
+  assert.ok(!built.lesson.cause.includes("`"), "backticks must be stripped");
+  assert.equal(built.lesson.confidence, "medium");
+  assert.equal(built.lesson.at, NOW);
+
+  const resolved = { ...item, state: "resolved", occurrences: 1, reopened: 0, lesson: built.lesson };
+  assert.equal(LIB.playbookReady(resolved), false, "one occurrence needs a reviewer");
+  assert.equal(LIB.playbookReady({ ...resolved, occurrences: 2 }), true);
+  assert.equal(LIB.playbookReady({ ...resolved, reopened: 1 }), true);
+});
+
+test("playbook: a lesson round-trips and validation rejects duplicates, missing guards and over-cap docs", () => {
+  const item = productItem();
+  const built = LIB.buildLesson(item, {
+    cause: "the handler returned 500 after the contract drifted",
+    fix: "guard the handler with the shipped contract",
+    guard: "tests/regression.test.js",
+    regression_test: "tests/regression.test.js",
+    at: NOW,
+  });
+  const entry = PLAYBOOK.entryFromLesson(built.lesson, { title: item.title, expiryDays: 180, now: NOW });
+  assert.match(entry.marker, new RegExp(`\\[feedback:ci:${item.sig8}\\]`));
+  assert.equal(entry.fields.guard, "tests/regression.test.js");
+
+  const rendered = PLAYBOOK.upsert(PLAYBOOK.HEADER, entry, { cap: 50, now: NOW });
+  assert.equal(rendered.entries, 1);
+  const parsed = PLAYBOOK.parse(rendered.text);
+  assert.equal(parsed.entries.length, 1);
+  assert.deepEqual(parsed.errors, []);
+  assert.ok(PLAYBOOK.find(parsed, entry.marker), "entries are findable by marker");
+  assert.ok(PLAYBOOK.find(parsed, item.sig8), "entries are findable by signature prefix");
+  assert.deepEqual(PLAYBOOK.validate({ cap: 50, entries: [entry] }), []);
+
+  const duplicate = PLAYBOOK.validate({ cap: 50, entries: [entry, entry] });
+  assert.ok(duplicate.some((e) => /duplicate signature/.test(e)));
+
+  const unguarded = JSON.parse(JSON.stringify(entry));
+  delete unguarded.fields.guard;
+  assert.ok(PLAYBOOK.validate({ cap: 50, entries: [unguarded] }).some((e) => /missing guard/.test(e)));
+
+  const second = JSON.parse(JSON.stringify(entry));
+  second.fields.signature = "b".repeat(16);
+  second.marker = `[feedback:ci:${"b".repeat(8)}]`;
+  assert.ok(PLAYBOOK.validate({ cap: 1, entries: [entry, second] }).some((e) => /exceed the cap/.test(e)));
+
+  const replaced = PLAYBOOK.upsert(rendered.text, { ...entry, fields: { ...entry.fields, fix: "guard the handler differently" } }, { cap: 50, now: NOW });
+  assert.equal(replaced.replaced, true);
+  assert.equal(PLAYBOOK.parse(replaced.text).entries.length, 1, "promotion replaces, never duplicates");
+});
+
+test("CLI: resolve requires a lesson, and a product fix needs an existing regression test", () => {
+  const ctx = tempProject();
+  try {
+    const item = verifyingProduct(ctx);
+    const noLesson = runCli(ctx, ["resolve", item.id, "--evidence", "CI run green"]);
+    assert.equal(noLesson.status, 2);
+    assert.match(noLesson.stderr, /lesson required/);
+
+    const noRegression = runCli(ctx, [
+      "resolve", item.id, "--evidence", "CI run green",
+      "--cause", "the handler returned 500 after the contract drifted",
+      "--fix", "guard the handler with the shipped contract",
+      "--guard", "npm run test:api",
+    ]);
+    assert.equal(noRegression.status, 2);
+    assert.match(noRegression.stderr, /--regression-test/);
+
+    const missing = runCli(ctx, [
+      "resolve", item.id, "--evidence", "CI run green",
+      "--cause", "the handler returned 500 after the contract drifted",
+      "--fix", "guard the handler with the shipped contract",
+      "--guard", "npm run test:api", "--regression-test", "tests/missing.test.js",
+    ]);
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /regression test not found/);
+
+    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "CI run green", "--json", ...lessonFlags(ctx)]);
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const closed = parseCli(resolved).item;
+    assert.equal(closed.state, "resolved");
+    assert.equal(closed.lesson.cause.startsWith("the health handler returned 500"), true);
+    const lines = fs.readFileSync(path.join(ctx.ledger, "lessons.jsonl"), "utf8").trim().split("\n");
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /"guard":"tests\/regression\.test\.js"/);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("CLI: lesson records the artifact early and resolve reuses it without flags", () => {
+  const ctx = tempProject();
+  try {
+    const item = verifyingProduct(ctx);
+    const lesson = runCli(ctx, ["lesson", item.id, "--json", ...lessonFlags(ctx)]);
+    assert.equal(lesson.status, 0, lesson.stderr);
+    const recorded = parseCli(lesson).item;
+    assert.equal(recorded.state, "verifying", "recording a lesson does not resolve the item");
+    assert.equal(recorded.lesson.guard, "tests/regression.test.js");
+
+    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "CI run green", "--json"]);
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const closed = parseCli(resolved).item;
+    assert.equal(closed.state, "resolved");
+    assert.equal(closed.lesson.signature, item.signature);
+    assert.match(closed.next_action, /lesson and guard recorded/);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("CLI: playbook promotion needs a reviewer for one occurrence, then validates and lists", () => {
+  const ctx = tempProject();
+  try {
+    const item = verifyingProduct(ctx);
+    const resolved = runCli(ctx, ["resolve", item.id, "--evidence", "CI run green", "--json", ...lessonFlags(ctx)]);
+    assert.equal(resolved.status, 0, resolved.stderr);
+    const file = path.join(ctx.root, ".agents", "memory", "feedback-playbook.md");
+
+    const refused = runCli(ctx, ["playbook", "promote", item.id]);
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /human reviewer/);
+    assert.equal(fs.existsSync(file), false, "a refused promotion writes nothing");
+
+    const promoted = runCli(ctx, ["playbook", "promote", item.id, "--by", "ronen", "--json"]);
+    assert.equal(promoted.status, 0, promoted.stderr);
+    const doc = parseCli(promoted);
+    assert.equal(doc.entries, 1);
+    assert.equal(doc.entry.fields.reviewed_by, "ronen");
+    const parsed = PLAYBOOK.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(parsed.entries.length, 1);
+    assert.deepEqual(parsed.errors, []);
+
+    const validate = parseCli(runCli(ctx, ["playbook", "validate", "--json"]));
+    assert.deepEqual(validate.errors, []);
+    assert.equal(validate.entries, 1);
+    assert.equal(validate.expired, 0);
+
+    const list = parseCli(runCli(ctx, ["playbook", "list", "--json"]));
+    assert.equal(list.entries.length, 1);
+    assert.equal(list.entries[0].fields.guard, "tests/regression.test.js");
+
+    const again = parseCli(runCli(ctx, ["playbook", "promote", item.id, "--by", "ronen", "--json"]));
+    assert.equal(again.replaced, true);
+    assert.equal(PLAYBOOK.parse(fs.readFileSync(file, "utf8")).entries.length, 1, "promotion replaces, never duplicates");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("eval: the truth table passes and every mutation probe is caught", () => {
+  const doc = fixtureDoc();
+  const result = EVAL.evaluate(doc, LIB, NOW);
+  assert.equal(result.ok, true);
+  assert.equal(result.checked, 8);
+  assert.deepEqual(result.failures, []);
+
+  const probes = EVAL.probes(doc, LIB, NOW);
+  assert.equal(probes.length, 3);
+  for (const probe of probes) assert.equal(probe.caught, true, `${probe.name} must be caught`);
+
+  const regressed = {
+    ...LIB,
+    applyClassification: (item, policy) => ({ ...LIB.applyClassification(item, policy), route: "auto-fix" }),
+  };
+  assert.equal(EVAL.evaluate(doc, regressed, NOW).ok, false, "a triage regression must fail the eval");
+});
+
+test("CLI: eval reports the truth table and caught probes", () => {
+  const ctx = tempProject();
+  try {
+    const result = runCli(ctx, ["eval", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    const doc = parseCli(result);
+    assert.equal(doc.ok, true);
+    assert.equal(doc.checked, 8);
+    assert.equal(doc.probes.length, 3);
+    assert.ok(doc.probes.every((p) => p.caught));
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("health: an empty enabled inbox is healthy, stale work is attention, mode off is off", () => {
+  const policy = autoPolicy();
+  const empty = LIB.feedbackHealth([], policy, NOW);
+  assert.equal(empty.status, "healthy");
+  assert.deepEqual(empty.reasons, []);
+  assert.equal(empty.open, 0);
+
+  const stale = {
+    ...productItem(),
+    state: "queued",
+    first_seen: "2026-11-21T12:00:00.000Z",
+    last_seen: NOW,
+    attempts: [],
+  };
+  const attention = LIB.feedbackHealth([stale], policy, NOW);
+  assert.equal(attention.status, "attention");
+  assert.equal(attention.oldest_open_hours, 96);
+  assert.ok(attention.reasons.length > 0 && attention.reasons.length <= 3);
+  assert.ok(attention.reasons.some((r) => /oldest open 96h/.test(r)));
+
+  const off = LIB.feedbackHealth([stale], autoPolicy({ mode: "off" }), NOW);
+  assert.equal(off.status, "off");
+  assert.ok(off.reasons.includes("loop off"));
+});
+
+test("doctor: the feedback block is bounded and a missing/corrupt ledger is null, never a failure", () => {
+  const doctor = require("../templates/scripts/qa/doctor-artifact.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "feedback-doctor-"));
+  try {
+    assert.equal(doctor.feedbackSnapshot(root, NOW), null, "missing ledger is null");
+
+    const dir = path.join(root, ".agents", "qa-runs", "feedback");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "corrupt.json"), "{not json");
+    assert.equal(doctor.feedbackSnapshot(root, NOW), null, "a corrupt ledger degrades to null");
+
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const item = productItem({ state: "queued", first_seen: "2026-11-21T12:00:00.000Z", last_seen: NOW, attempts: [] });
+    fs.writeFileSync(path.join(dir, `${item.id}.json`), JSON.stringify(item));
+    const snapshot = doctor.feedbackSnapshot(root, NOW);
+    assert.equal(snapshot.status, "attention");
+    assert.equal(snapshot.open, 1);
+    assert.equal(snapshot.oldest_open_hours, 96);
+    assert.ok(snapshot.reasons.length <= 3);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("wiring: orient and doctor expose the bounded Phase 4 health block", () => {
+  const orient = fs.readFileSync(path.join(ROOT, "templates", "scripts", "orient.js"), "utf8");
+  assert.match(orient, /health: lib\.feedbackHealth\(items, policy, now\)/);
+  assert.match(orient, /health \$\{fb\.health\.status\}/);
+  assert.match(orient, /fb\.health\.reasons\.slice\(0, 3\)/);
+
+  const doctor = fs.readFileSync(path.join(ROOT, "templates", "scripts", "qa", "doctor-artifact.js"), "utf8");
+  assert.match(doctor, /feedback: feedbackSnapshot\(mainRoot, at\)/);
+  for (const key of ["status", "mode", "open", "oldest_open_hours", "lessons", "playbook_ready", "reasons"]) {
+    assert.match(doctor, new RegExp(`${key}: health\\.${key}`), `doctor feedback block missing ${key}`);
+  }
+});
+
+test("wiring: the Phase 4 CLI surface and policy defaults are exposed", () => {
+  const usage = spawnSync(process.execPath, [CLI, "--help"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(usage.status, 0);
+  for (const command of ["lesson <id>", "playbook list|show <id>|promote <id>", "eval [--json]"]) {
+    assert.ok(usage.stdout.includes(command), `usage missing "${command}"`);
+  }
+  const defaults = LIB.defaultPolicy();
+  assert.equal(defaults.lesson_required, true);
+  assert.equal(defaults.playbook_cap, 50);
+  assert.equal(defaults.playbook_expiry_days, 180);
 });

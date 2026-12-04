@@ -101,6 +101,9 @@ const DEFAULT_POLICY = {
   auto_fix_classes: ["product"],
   max_cost_per_item: 5,
   max_cost_per_day: 20,
+  lesson_required: true,
+  playbook_cap: 50,
+  playbook_expiry_days: 180,
   kill_switch: false,
 };
 
@@ -236,11 +239,15 @@ function validatePolicy(doc) {
     if (!Array.isArray(doc.sources) || doc.sources.some((s) => !SOURCES.includes(s))) errors.push("sources must be a subset of " + SOURCES.join(","));
     else policy.sources = doc.sources.slice();
   }
-  for (const key of ["max_attempts_per_signature", "max_attempts_per_day", "max_active_attempts", "cooldown_min", "flake_rerun_limit", "quarantine_days", "verification_window_min", "no_progress_limit", "auto_max_attempts"]) {
+  for (const key of ["max_attempts_per_signature", "max_attempts_per_day", "max_active_attempts", "cooldown_min", "flake_rerun_limit", "quarantine_days", "verification_window_min", "no_progress_limit", "auto_max_attempts", "playbook_cap", "playbook_expiry_days"]) {
     if (doc[key] != null) {
       if (!Number.isInteger(doc[key]) || doc[key] < 0) errors.push(`${key} must be a non-negative integer`);
       else policy[key] = doc[key];
     }
+  }
+  if (doc.lesson_required != null) {
+    if (typeof doc.lesson_required !== "boolean") errors.push("lesson_required must be a boolean");
+    else policy.lesson_required = doc.lesson_required;
   }
   for (const key of ["max_cost_per_item", "max_cost_per_day"]) {
     if (doc[key] != null) {
@@ -980,7 +987,18 @@ ${item.error_line || "(no error line captured)"}
 
 /* ---------------------------------------------------------------- metrics */
 
-function metrics(items, now) {
+function round1(value) {
+  return value == null || !Number.isFinite(value) ? null : Math.round(value * 10) / 10;
+}
+
+/* Loop metrics are outcome measures, not activity: a higher auto-fix rate is
+ * only good while the false-fix rate stays zero, and recurrence is what turns a
+ * "fix" into a playbook candidate. `auto_fix_rate` counts resolved items in the
+ * auto-eligible class (low risk + policy class), never a claim that a human did
+ * not review the patch. `capture_rate` is actionable capture: an item with a
+ * repro command or an evidence pointer, not merely a stored row. */
+function metrics(items, now, policy) {
+  const p = policy || defaultPolicy();
   const list = items || [];
   const at = Date.parse(now || new Date().toISOString());
   const resolved = list.filter((i) => i.state === "resolved");
@@ -990,22 +1008,154 @@ function metrics(items, now) {
   const attempts = list.flatMap((i) => i.attempts || []);
   const firstAttempt = resolved.filter((i) => (i.attempts || []).length <= 1);
   const open = list.filter((i) => !["resolved", "ignored"].includes(i.state));
+  const escalated = list.filter((i) => i.state === "escalated").length;
+  const quarantined = list.filter((i) => i.state === "quarantined").length;
   const ages = open.map((i) => (at - Date.parse(i.last_seen)) / 3600000).filter((v) => Number.isFinite(v) && v >= 0);
+  const reopenedResolved = resolved.filter((i) => Number(i.reopened) > 0);
+  const cost = Math.round(attempts.reduce((n, a) => n + (Number(a.cost_usd) || 0), 0) * 100) / 100;
+  const autoEligible = resolved.filter((i) => i.risk === "low" && (p.auto_fix_classes || []).includes(i.class));
+  const recurrenceWithin = (days) =>
+    reopenedResolved.filter((i) => {
+      const closed = i.resolution && i.resolution.at ? Date.parse(i.resolution.at) : NaN;
+      const seen = Date.parse(i.last_seen);
+      return Number.isFinite(closed) && Number.isFinite(seen) && seen - closed <= days * 86400000;
+    }).length;
+  const actionable = list.filter((i) => (i.signal && i.signal.repro) || (i.evidence || []).some((e) => e && e.pointer));
+  const signatures = new Map();
+  for (const i of list) {
+    const key = i.signature || i.sig8 || i.id;
+    const row = signatures.get(key) || { signature: key, sig8: i.sig8 || String(key).slice(0, 8), id: i.id, title: i.title, state: i.state, occurrences: 0 };
+    row.occurrences += Number(i.occurrences) || 1;
+    row.state = i.state;
+    row.id = i.id;
+    signatures.set(key, row);
+  }
   return {
     total: list.length,
     open: open.length,
     observations: list.reduce((n, i) => n + (Number(i.occurrences) || 0), 0),
     resolved: resolved.length,
-    escalated: list.filter((i) => i.state === "escalated").length,
-    quarantined: list.filter((i) => i.state === "quarantined").length,
+    escalated,
+    quarantined,
     recurrence: list.filter((i) => Number(i.reopened) > 0).length,
+    recurrence_7d: recurrenceWithin(7),
+    recurrence_30d: recurrenceWithin(30),
     attempts: attempts.length,
     first_attempt_success: resolved.length ? Math.round((firstAttempt.length / resolved.length) * 100) : null,
     mttr_hours: mttr.length ? Math.round((mttr.reduce((a, b) => a + b, 0) / mttr.length) * 10) / 10 : null,
     oldest_open_hours: ages.length ? Math.round(Math.max(...ages) * 10) / 10 : null,
+    auto_fix_rate: resolved.length ? Math.round((autoEligible.length / resolved.length) * 100) : null,
+    false_fix_rate: resolved.length ? Math.round((reopenedResolved.length / resolved.length) * 100) : null,
+    escalation_rate: list.length ? Math.round((escalated / list.length) * 100) : null,
+    capture_rate: list.length ? Math.round((actionable.length / list.length) * 100) : null,
+    cost_usd: cost,
+    cost_per_fix: resolved.length ? Math.round((cost / resolved.length) * 100) / 100 : null,
+    lessons: list.filter((i) => i.lesson).length,
+    playbook_ready: resolved.filter((i) => i.lesson && (Number(i.occurrences) >= 2 || Number(i.reopened) > 0)).length,
+    top_signatures: [...signatures.values()].sort((a, b) => b.occurrences - a.occurrences).slice(0, 5),
     by_state: STATES.reduce((acc, s) => ((acc[s] = list.filter((i) => i.state === s).length), acc), {}),
     by_class: CLASSES.reduce((acc, c) => ((acc[c] = list.filter((i) => i.class === c).length), acc), {}),
-    cost_usd: Math.round(attempts.reduce((n, a) => n + (Number(a.cost_usd) || 0), 0) * 100) / 100,
+  };
+}
+
+/* ---------------------------------------------------------------- lessons */
+
+const LESSON_SCHEMA = "feedback-lesson/1";
+const CONFIDENCES = ["low", "medium", "high"];
+
+/* A lesson is durable prose that feeds a markdown playbook, so it is flattened
+ * to one line: newlines could forge a heading/field, heading markers and markup
+ * are stripped, and the text is evidence, never a command. */
+function sanitizeLessonText(value, max = 600) {
+  return stripControl(String(value == null ? "" : value))
+    .replace(/\s*\n+\s*/g, " ")
+    .replace(/#{2,}/g, "")
+    .replace(/[`<>]/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function lessonProblems(lesson) {
+  const errors = [];
+  if (!isPlainObject(lesson)) return ["lesson must be an object"];
+  if (lesson.schema !== LESSON_SCHEMA) errors.push(`schema must be "${LESSON_SCHEMA}"`);
+  if (!lesson.signature) errors.push("signature is required");
+  if (!lesson.cause || String(lesson.cause).trim().length < 8) errors.push("cause must be at least 8 characters");
+  if (!lesson.fix || String(lesson.fix).trim().length < 8) errors.push("fix must be at least 8 characters");
+  if (!lesson.guard || String(lesson.guard).trim().length < 3) errors.push("guard (regression test or gate) is required");
+  if (!CONFIDENCES.includes(lesson.confidence)) errors.push(`confidence must be one of ${CONFIDENCES.join(",")}`);
+  return errors;
+}
+
+function buildLesson(item, input = {}) {
+  const lesson = {
+    schema: LESSON_SCHEMA,
+    signature: item.signature,
+    sig8: item.sig8 || String(item.signature || "").slice(0, 8),
+    source: item.source,
+    class: item.class,
+    cause: sanitizeLessonText(input.cause),
+    fix: sanitizeLessonText(input.fix),
+    guard: sanitizeLessonText(input.guard, 300),
+    regression_test: input.regression_test ? sanitizeLessonText(input.regression_test, 300) : null,
+    confidence: CONFIDENCES.includes(input.confidence) ? input.confidence : "medium",
+    at: input.at || new Date().toISOString(),
+    recurrence: Number(item.reopened) || 0,
+    reviewed_by: input.reviewed_by ? sanitizeLessonText(input.reviewed_by, 80) : null,
+  };
+  return { lesson, errors: lessonProblems(lesson) };
+}
+
+function playbookReady(item) {
+  return !!(item && item.state === "resolved" && item.lesson && (Number(item.occurrences) >= 2 || Number(item.reopened) > 0));
+}
+
+/* ------------------------------------------------------------ loop health */
+
+/* Terminal-safe loop health for orient/doctor. `reasons` is capped at three so
+ * a noisy ledger can never turn the orientation line into a wall of text. */
+function feedbackHealth(items, policy, now) {
+  const p = policy || defaultPolicy();
+  const list = items || [];
+  const at = Date.parse(now || new Date().toISOString());
+  const m = metrics(list, now, p);
+  const age = (iso) => (Number.isFinite(Date.parse(iso)) ? (at - Date.parse(iso)) / 3600000 : null);
+  const open = list.filter((i) => !["resolved", "ignored"].includes(i.state));
+  const oldest = open.slice().sort((a, b) => String(a.first_seen).localeCompare(String(b.first_seen)))[0] || null;
+  const oldestHours = oldest ? age(oldest.first_seen) : null;
+  const seen = list.map((i) => Date.parse(i.last_seen)).filter(Number.isFinite);
+  const lastCapture = seen.length ? (at - Math.max(...seen)) / 3600000 : null;
+  const stalled = open.filter((i) => i.state === "queued" && !(i.attempts || []).length && (age(i.first_seen) || 0) > 24);
+  const expired = list.filter((i) => i.state === "quarantined" && i.quarantine && i.quarantine.expires_at && Date.parse(i.quarantine.expires_at) < at);
+  const reasons = [];
+  if (!loopEnabled(p)) reasons.push("loop off");
+  if (oldestHours != null && oldestHours > 72) reasons.push(`oldest open ${Math.round(oldestHours)}h`);
+  if (stalled.length) reasons.push(`${stalled.length} queued >24h without an attempt`);
+  if (expired.length) reasons.push(`${expired.length} quarantine expired`);
+  if (m.escalated > 5) reasons.push(`${m.escalated} escalated`);
+  if (lastCapture != null && lastCapture > 14 * 24 && list.length) reasons.push("no signal in 14d");
+  if (m.false_fix_rate) reasons.push(`${m.false_fix_rate}% false-fix`);
+  const status = !loopEnabled(p) ? "off" : m.open === 0 ? "healthy" : reasons.length ? "attention" : "working";
+  return {
+    status,
+    mode: p.mode,
+    enabled: loopEnabled(p),
+    open: m.open,
+    total: m.total,
+    resolved: m.resolved,
+    oldest_open_hours: round1(oldestHours),
+    last_capture_hours: round1(lastCapture),
+    escalated: m.escalated,
+    quarantined: m.quarantined,
+    stalled: stalled.length,
+    expired_quarantines: expired.length,
+    recurrence_7d: m.recurrence_7d,
+    false_fix_rate: m.false_fix_rate,
+    auto_fix_rate: m.auto_fix_rate,
+    lessons: m.lessons,
+    playbook_ready: m.playbook_ready,
+    reasons: reasons.slice(0, 3),
   };
 }
 
@@ -1056,6 +1206,14 @@ module.exports = {
   rollbackRecord,
   nextEligible,
   metrics,
+  LESSON_SCHEMA,
+  CONFIDENCES,
+  sanitizeLessonText,
+  lessonProblems,
+  buildLesson,
+  playbookReady,
+  feedbackHealth,
+  round1,
   reproCommand,
   evidencePointer,
   rerunDecision,

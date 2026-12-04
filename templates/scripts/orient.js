@@ -242,7 +242,8 @@ function feedbackState(root) {
     } catch {
       policy = null;
     }
-    const m = lib.metrics(items, new Date().toISOString());
+    const now = new Date().toISOString();
+    const m = lib.metrics(items, now, policy);
     const open = items
       .filter((i) => !["resolved", "ignored"].includes(i.state))
       .sort((a, b) => String(a.first_seen).localeCompare(String(b.first_seen)));
@@ -253,6 +254,7 @@ function feedbackState(root) {
       observations: m.observations,
       mode: policy ? policy.mode : null,
       enabled: policy ? lib.loopEnabled(policy) : false,
+      health: lib.feedbackHealth(items, policy, now),
       oldest: oldest
         ? {
             id: oldest.id,
@@ -986,10 +988,15 @@ function printHuman(o) {
   }
   const fb = o.feedback;
   if (fb && !fb.unavailable) {
+    const health = fb.health ? ` · health ${fb.health.status}` : "";
+    const reasons =
+      fb.health && Array.isArray(fb.health.reasons) && fb.health.reasons.length
+        ? ` · ! ${fb.health.reasons.slice(0, 3).join(" · ")}`
+        : "";
     lines.push(
       fb.open
-        ? `feedback: ${fb.open} open / ${fb.total} item(s) · mode ${fb.mode}${fb.oldest ? ` · oldest ${fb.oldest.id} (${fb.oldest.ageHours}h, ${fb.oldest.severity})` : ""}`
-        : `feedback: inbox empty (${fb.total} captured) · mode ${fb.mode}`
+        ? `feedback: ${fb.open} open / ${fb.total} item(s) · mode ${fb.mode}${fb.oldest ? ` · oldest ${fb.oldest.id} (${fb.oldest.ageHours}h, ${fb.oldest.severity})` : ""}${health}${reasons}`
+        : `feedback: inbox empty (${fb.total} captured) · mode ${fb.mode}${health}${reasons}`
     );
   } else {
     lines.push("feedback: unavailable");

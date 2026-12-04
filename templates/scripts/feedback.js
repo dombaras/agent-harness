@@ -22,6 +22,8 @@ const { spawnSync } = require("child_process");
 const lib = require("./qa/feedback-lib.js");
 const adapters = require("./qa/feedback-adapters.js");
 const triage = require("./qa/ci-triage.js");
+const playbook = require("./qa/feedback-playbook.js");
+const feedbackEval = require("./qa/feedback-eval.js");
 
 const BOOLEAN = new Set(["json", "start", "end", "help", "once", "open", "force", "no-board", "auto"]);
 const USAGE = `Usage: node scripts/feedback.js <command> [flags]
@@ -44,8 +46,12 @@ const USAGE = `Usage: node scripts/feedback.js <command> [flags]
   prepare <id> [--slug <slug>] [--force]
   rollback <id> --plan "..." [--evidence ...]   # required before a UAT/deploy item can land
   verify <id> --signal ci|nightly|uat-health|gate --result pass|fail [--evidence ...]
-  resolve <id> --evidence "..."
+         [--cause "..." --fix "..." --guard <test|gate> [--regression-test <path>]]
+  lesson <id> --cause "..." --fix "..." --guard <test|gate> [--regression-test <path>] [--confidence low|medium|high]
+  resolve <id> --evidence "..." --cause "..." --fix "..." --guard <test|gate> [--regression-test <path>]
   escalate <id> --reason "..."
+  playbook list|show <id>|promote <id> [--by <reviewer>]|validate [--json]
+  eval [--json]                         # triage truth table + regression probes
   report [--since 14d] [--json]
   policy [--json]
   watch [--once] [--interval 5m] [--max-polls N] [--source ci|uat] [--json]
@@ -735,9 +741,14 @@ function cmdVerify(flags, ctx) {
   if (!window.allowed) throw new Error(`verify refused (${window.rule}): ${window.reason}`);
   let next;
   if (result === "pass") {
+    const lesson = item.lesson || lessonFromFlags(flags, ctx, item);
     next = lib.transition(item, "resolved", { at, by: "feedback", reason: "original signal green" });
-    next.resolution = { at, signal: flags.signal || item.source, evidence: String(flags.evidence || "").slice(0, 500) };
-    next.next_action = "closed — record the cause/guard lesson";
+    next.lesson = lesson;
+    next.resolution = { at, signal: flags.signal || item.source, evidence: String(flags.evidence || "").slice(0, 500), lesson: lesson ? lesson.schema : null };
+    next.next_action = lib.playbookReady(next)
+      ? `closed — promote the lesson: feedback playbook promote ${item.id}`
+      : "closed — lesson and guard recorded";
+    if (!item.lesson) recordLesson(ctx, item, lesson);
   } else {
     next = lib.transition(item, "queued", { at, by: "feedback", reason: "verification failed" });
     next.next_action = "still red — retry only with a new hypothesis, or escalate";
@@ -759,9 +770,14 @@ function cmdResolve(flags, ctx) {
   }
   if (!lib.approvalSatisfied(item)) throw new Error(`resolve: high-risk item requires an approval artifact — run ${lib.approvalCommand(item)}`);
   const at = nowIso();
+  const lesson = item.lesson || lessonFromFlags(flags, ctx, item);
   const next = lib.transition(item, "resolved", { at, by: "feedback", reason: "resolved with evidence" });
-  next.resolution = { at, signal: item.source, evidence: need(flags, "evidence", "resolve").slice(0, 500) };
-  next.next_action = "closed — record the cause/guard lesson";
+  next.lesson = lesson;
+  next.resolution = { at, signal: item.source, evidence: need(flags, "evidence", "resolve").slice(0, 500), lesson: lesson ? lesson.schema : null };
+  next.next_action = lib.playbookReady(next)
+    ? `closed — promote the lesson: feedback playbook promote ${item.id}`
+    : "closed — lesson and guard recorded";
+  if (!item.lesson) recordLesson(ctx, item, lesson);
   writeItem(ctx.dir, next);
   audit(ctx.dir, { at, actor: "feedback", action: "resolve", item_id: item.id, signature: item.signature, policy: { state: "resolved" }, evidence_hash: lib.sha256(String(flags.evidence)).slice(0, 16) });
   if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "resolve", item: next }, null, 2));
@@ -787,6 +803,129 @@ function cmdEscalate(flags, ctx) {
   return 0;
 }
 
+/* ------------------------------------------------------- lessons & playbook */
+
+function lessonsFile(ctx) {
+  return path.join(ctx.dir, "lessons.jsonl");
+}
+
+function recordLesson(ctx, item, lesson) {
+  fs.mkdirSync(ctx.dir, { recursive: true });
+  fs.appendFileSync(lessonsFile(ctx), JSON.stringify({ at: lesson.at, item_id: item.id, ...lesson }) + "\n");
+}
+
+/* Phase 4 closes the learning half of the loop: a resolved item must leave a
+ * structured lesson and a guard. A product/security fix additionally needs an
+ * existing regression-test file; the guard may be that file or an executable
+ * gate command. Everything is flattened to one line by lib.buildLesson so a
+ * lesson cannot forge a playbook heading. */
+function lessonFromFlags(flags, ctx, item) {
+  if (!ctx.policy.lesson_required) return item.lesson || null;
+  const built = lib.buildLesson(item, {
+    cause: flags.cause,
+    fix: flags.fix,
+    guard: flags.guard,
+    regression_test: flags["regression-test"],
+    confidence: flags.confidence,
+    at: nowIso(),
+  });
+  if (built.errors.length) {
+    throw new Error(`lesson required — ${built.errors.join("; ")}\n  pass --cause "..." --fix "..." --guard <test-or-gate>`);
+  }
+  const guard = built.lesson.guard;
+  const command = /^(npm|node|npx|pnpm|yarn|gh|bash|sh)\b/.test(guard);
+  if (!command && !fs.existsSync(path.resolve(ctx.root, guard))) {
+    throw new Error(`guard must be an existing regression test/gate path or a command: ${guard}`);
+  }
+  if (["product", "security"].includes(item.class)) {
+    const test = built.lesson.regression_test || (!command ? guard : null);
+    if (!test) throw new Error("product/security fixes need --regression-test <existing test file>");
+    if (!fs.existsSync(path.resolve(ctx.root, test))) throw new Error(`regression test not found: ${test}`);
+    built.lesson.regression_test = test;
+  } else if (built.lesson.regression_test && !fs.existsSync(path.resolve(ctx.root, built.lesson.regression_test))) {
+    throw new Error(`regression test not found: ${built.lesson.regression_test}`);
+  }
+  return built.lesson;
+}
+
+function cmdLesson(flags, ctx) {
+  const item = idMatch(readItems(ctx.dir), targetId(flags, "lesson"));
+  if (item.state !== "verifying") throw new Error(`lesson: ${item.id} is ${item.state}, not verifying`);
+  const lesson = lessonFromFlags(flags, ctx, item);
+  const at = nowIso();
+  const next = { ...item, lesson, next_action: `lesson recorded — resolve with the green evidence: feedback resolve ${item.id} --evidence "..."` };
+  writeItem(ctx.dir, next);
+  recordLesson(ctx, item, lesson);
+  audit(ctx.dir, { at, actor: "feedback", action: "lesson", item_id: item.id, signature: item.signature, policy: { guard: lesson.guard, regression_test: lesson.regression_test }, evidence_hash: null });
+  if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "lesson", item: next }, null, 2));
+  else console.log(`${item.id}: lesson recorded (guard ${lesson.guard}) — next: ${next.next_action}`);
+  return 0;
+}
+
+function cmdPlaybook(flags, ctx) {
+  const sub = flags._[1] || "list";
+  const file = flags.playbook ? path.resolve(flags.playbook) : path.join(ctx.boardRoot, ".agents", "memory", "feedback-playbook.md");
+  const text = playbook.load(file);
+  const doc = playbook.parse(text);
+  if (sub === "validate") {
+    const errors = playbook.validate({ entries: doc.entries, cap: ctx.policy.playbook_cap });
+    const expiredCount = doc.entries.filter((e) => playbook.expired(e, ctx.now)).length;
+    if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "playbook", sub, file, entries: doc.entries.length, expired: expiredCount, errors }, null, 2));
+    else {
+      console.log(`playbook: ${doc.entries.length} entr${doc.entries.length === 1 ? "y" : "ies"} (cap ${ctx.policy.playbook_cap}), ${expiredCount} expired`);
+      for (const e of errors) console.log(`  x ${e}`);
+    }
+    return errors.length ? 1 : 0;
+  }
+  if (sub === "list" || sub === "show") {
+    const id = flags._[2];
+    const entries = id ? [playbook.find(doc, id)].filter(Boolean) : doc.entries;
+    if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "playbook", sub, file, entries }, null, 2));
+    else if (!entries.length) console.log("playbook: empty");
+    else for (const e of entries) console.log(`${e.marker} ${e.title}\n  guard: ${e.fields.guard} · reviewed_by ${e.fields.reviewed_by} · expires ${e.fields.expires_at}`);
+    return entries.length ? 0 : 1;
+  }
+  if (sub === "promote") {
+    const id = flags._[2] || flags.id;
+    if (!id) throw new Error("playbook promote: pass an item id");
+    const item = idMatch(readItems(ctx.dir), id);
+    if (!item.lesson) throw new Error(`playbook promote: ${item.id} has no lesson — resolve it with --cause/--fix/--guard first`);
+    if (!flags.by && !lib.playbookReady(item)) {
+      throw new Error(`playbook promote: ${item.id} has one occurrence — needs a human reviewer (--by <who>) or a second confirming occurrence`);
+    }
+    const entry = playbook.entryFromLesson(item.lesson, {
+      reviewedBy: flags.by || "recurrence",
+      expiryDays: ctx.policy.playbook_expiry_days,
+      now: ctx.now,
+      title: item.title,
+    });
+    const result = playbook.upsert(text, entry, { cap: ctx.policy.playbook_cap, now: ctx.now });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, result.text);
+    const at = nowIso();
+    audit(ctx.dir, { at, actor: flags.by ? `human:${flags.by}` : "feedback:recurrence", action: "playbook-promote", item_id: item.id, signature: item.signature, policy: { replaced: result.replaced, pruned: result.pruned, entries: result.entries }, evidence_hash: null });
+    if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "playbook", sub, file, entry, ...result }, null, 2));
+    else console.log(`${item.id}: ${result.replaced ? "updated" : "promoted"} in ${file} (${result.entries} entries)`);
+    return 0;
+  }
+  throw new Error(`playbook: unknown subcommand "${sub}" (list|show|promote|validate)`);
+}
+
+function cmdEval(flags, ctx) {
+  const doc = readJsonFile(path.join(__dirname, "qa", "feedback-fixtures.json"), "eval fixtures");
+  const result = feedbackEval.evaluate(doc, lib, ctx.now);
+  const probes = feedbackEval.probes(doc, lib, ctx.now);
+  const missed = probes.filter((p) => !p.caught);
+  const ok = result.ok && missed.length === 0;
+  if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "eval", ok, checked: result.checked, failures: result.failures, probes }, null, 2));
+  else {
+    console.log(`feedback eval: ${result.checked} fixture(s) ${result.ok ? "pass" : "FAIL"}`);
+    for (const f of result.failures.slice(0, 8)) console.log(`  x ${f.id} ${f.key}: expected ${f.want}, got ${f.got}`);
+    for (const p of probes) console.log(`  probe ${p.name}: ${p.caught ? "caught" : "MISSED"} (${p.failures} failure(s))`);
+  }
+  return ok ? 0 : 1;
+}
+
 function sinceStart(value, now) {
   const m = /^(\d+)([dh])$/.exec(String(value || ""));
   if (!m) return null;
@@ -798,15 +937,19 @@ function cmdReport(flags, ctx) {
   let items = readItems(ctx.dir);
   const since = sinceStart(flags.since, ctx.now);
   if (since) items = items.filter((i) => Date.parse(i.last_seen) >= since);
-  const m = lib.metrics(items, ctx.now);
+  const m = lib.metrics(items, ctx.now, ctx.policy);
   if (flags.json) console.log(JSON.stringify({ schema: "feedback-cli/1", command: "report", since: flags.since || null, ...m }, null, 2));
   else {
+    const pct = (v) => (v == null ? "n/a" : v + "%");
     console.log(`feedback report${flags.since ? ` (since ${flags.since})` : ""}`);
     console.log(`  inbox: ${m.open} open / ${m.total} item(s), ${m.observations} observation(s)`);
     console.log(`  classes: ${Object.entries(m.by_class).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(" ") || "none"}`);
-    console.log(`  resolved: ${m.resolved}, escalated: ${m.escalated}, quarantined: ${m.quarantined}, recurrence: ${m.recurrence}`);
-    console.log(`  attempts: ${m.attempts}, first-attempt success: ${m.first_attempt_success == null ? "n/a" : m.first_attempt_success + "%"}, MTTR: ${m.mttr_hours == null ? "n/a" : m.mttr_hours + "h"}, oldest open: ${m.oldest_open_hours == null ? "n/a" : m.oldest_open_hours + "h"}`);
-    console.log(`  cost: $${m.cost_usd}`);
+    console.log(`  resolved: ${m.resolved}, escalated: ${m.escalated}, quarantined: ${m.quarantined}, recurrence: ${m.recurrence} (7d ${m.recurrence_7d}, 30d ${m.recurrence_30d})`);
+    console.log(`  attempts: ${m.attempts}, first-attempt success: ${pct(m.first_attempt_success)}, MTTR: ${m.mttr_hours == null ? "n/a" : m.mttr_hours + "h"}, oldest open: ${m.oldest_open_hours == null ? "n/a" : m.oldest_open_hours + "h"}`);
+    console.log(`  outcome: auto-fix ${pct(m.auto_fix_rate)}, false-fix ${pct(m.false_fix_rate)}, escalation ${pct(m.escalation_rate)}, capture ${pct(m.capture_rate)}`);
+    console.log(`  learning: ${m.lessons} lesson(s), ${m.playbook_ready} playbook-ready`);
+    if (m.top_signatures.length) console.log(`  top: ${m.top_signatures.map((s) => `${s.sig8}×${s.occurrences}`).join(" ")}`);
+    console.log(`  cost: $${m.cost_usd} ($${m.cost_per_fix == null ? "n/a" : m.cost_per_fix}/fix)`);
   }
   return 0;
 }
@@ -894,10 +1037,16 @@ function main(argv) {
       return cmdPrepare(flags, ctx);
     case "verify":
       return cmdVerify(flags, ctx);
+    case "lesson":
+      return cmdLesson(flags, ctx);
     case "resolve":
       return cmdResolve(flags, ctx);
     case "escalate":
       return cmdEscalate(flags, ctx);
+    case "playbook":
+      return cmdPlaybook(flags, ctx);
+    case "eval":
+      return cmdEval(flags, ctx);
     case "report":
       return cmdReport(flags, ctx);
     case "policy": {

@@ -113,6 +113,37 @@ function computeManifestDrift(root) {
   return { present: true, version: cfg.version || null, drifted, error: null };
 }
 
+/* Bounded feedback-loop health for the self-healing loop. A missing or corrupt
+ * ledger returns null, never a doctor failure: a clean project has no captured
+ * signal yet. The block is small enough to ride the artifact every cycle. */
+function feedbackSnapshot(root, nowIso) {
+  try {
+    const feedback = require("../feedback.js");
+    const lib = require("./feedback-lib.js");
+    const dir = feedback.ledgerDir(root, {});
+    if (!fs.existsSync(dir)) return null;
+    const items = feedback.readItems(dir);
+    let policy = null;
+    try {
+      policy = feedback.loadPolicy(root);
+    } catch (_) {
+      policy = lib.defaultPolicy();
+    }
+    const health = lib.feedbackHealth(items, policy, nowIso);
+    return {
+      status: health.status,
+      mode: health.mode,
+      open: health.open,
+      oldest_open_hours: health.oldest_open_hours,
+      lessons: health.lessons,
+      playbook_ready: health.playbook_ready,
+      reasons: health.reasons.slice(0, 3),
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 function collectDoctorArtifact(root, opts = {}) {
   const mainRoot = mainCheckout(path.resolve(root));
   const now = opts.now || Date.now();
@@ -214,6 +245,7 @@ function collectDoctorArtifact(root, opts = {}) {
     version: driftInfo.version,
     error: failuresList.length ? `${failuresList[0].label}: ${failuresList[0].detail}` : null,
     reportRel: REPORT_REL,
+    feedback: feedbackSnapshot(mainRoot, at),
     checks,
   };
   return { mainRoot, artifact };
@@ -256,6 +288,7 @@ module.exports = {
   SCHEMA,
   REPORT_REL,
   computeManifestDrift,
+  feedbackSnapshot,
   collectDoctorArtifact,
   writeDoctorArtifact,
   main,

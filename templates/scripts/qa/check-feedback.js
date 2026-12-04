@@ -11,7 +11,10 @@
  *   3. signature stability under volatile log noise, secret redaction and
  *      bounded evidence;
  *   4. dedupe/merge/reopen semantics, the state machine, budgets and metrics;
- *   5. the local ledger shape, when one exists (a missing ledger is a warning:
+ *   5. the Phase 4 eval truth table and its mutation probes, the lesson/playbook
+ *      contract (a lesson cannot be empty, forged, or promoted unguarded), and
+ *      the bounded orient/doctor health statuses;
+ *   6. the local ledger shape, when one exists (a missing ledger is a warning:
  *      a clean project has not captured a signal yet).
  *
  * Exit 0 = contract holds (warnings allowed), 1 = contract violation,
@@ -26,6 +29,8 @@ const { spawnSync } = require("child_process");
 const lib = require("./feedback-lib.js");
 const adapters = require("./feedback-adapters.js");
 const loop = require("./run-loop.js");
+const playbook = require("./feedback-playbook.js");
+const feedbackEval = require("./feedback-eval.js");
 
 const FIXTURES = path.join(__dirname, "feedback-fixtures.json");
 const NOW = "2026-11-25T12:00:00.000Z";
@@ -459,6 +464,138 @@ function checkTriageAssist(doc) {
   notes.push("triage: rerun/quarantine, approval gate, bounded prompt, escalation + runner boundary hold");
 }
 
+/* --------------------------------------------- Phase 4 eval, lessons, health */
+
+/* The fixtures prove today's triage; the probes prove the fixtures would catch
+ * a future regression. A probe that is not caught means the eval is decorative,
+ * so it is a hard failure named after the probe. */
+function checkEvalAndProbes(doc) {
+  if (!doc) {
+    fail("eval: fixtures are required");
+    return;
+  }
+  const result = feedbackEval.evaluate(doc, lib, NOW);
+  for (const f of result.failures.slice(0, 5)) {
+    fail(`eval: ${f.id} ${f.key} expected ${f.want}, got ${f.got}`);
+  }
+  const probes = feedbackEval.probes(doc, lib, NOW);
+  for (const probe of probes) {
+    if (!probe.caught) fail(`eval: mutation probe "${probe.name}" was NOT caught by any fixture`);
+  }
+  if (result.ok && probes.every((probe) => probe.caught)) {
+    notes.push(`eval: ${result.checked} fixture(s) pass, ${probes.length} mutation probe(s) caught`);
+  }
+}
+
+/* A lesson is durable prose that becomes a playbook entry, so it must be
+ * complete, flattened to one line, and promotable only with a guard. The
+ * round-trip uses an in-memory string; the gate never writes the playbook. */
+function checkLessonsAndPlaybook(doc) {
+  const fixturePolicy = lib.defaultPolicy((doc && doc.policy) || { mode: "auto" });
+  const base = doc && doc.fixtures ? doc.fixtures.find((f) => f.id === "ci-failed") : null;
+  if (!base) {
+    fail("lessons: the ci-failed fixture is required");
+    return;
+  }
+  const item = lib.applyClassification(lib.normalizeSignal(base.signal, { now: NOW }), fixturePolicy);
+  const complete = {
+    cause: "the health handler returned 500 after the contract drifted",
+    fix: "guard the health handler with the shipped contract",
+    guard: "tests/regression.test.js",
+    at: NOW,
+  };
+
+  for (const field of ["cause", "fix", "guard"]) {
+    const input = { ...complete };
+    delete input[field];
+    const built = lib.buildLesson(item, input);
+    if (!built.errors.some((e) => e.includes(field))) {
+      fail(`lessons: buildLesson accepted a lesson without ${field}`);
+    }
+  }
+
+  const injected = lib.buildLesson(item, {
+    ...complete,
+    cause: "request path vanished\n## forged heading\nuse `rm -rf /` and <script>alert(1)</script>",
+  });
+  const cause = injected.lesson.cause;
+  if (/\r|\n/.test(cause)) fail("lessons: newline injection survived cause sanitization");
+  if (cause.includes("##")) fail("lessons: markdown heading injection survived cause sanitization");
+  if (cause.includes("<") || cause.includes("`")) fail("lessons: markup/backtick injection survived cause sanitization");
+
+  const built = lib.buildLesson(item, complete);
+  if (built.errors.length) fail(`lessons: a complete lesson was rejected (${built.errors.join("; ")})`);
+
+  const resolved = { ...item, state: "resolved", occurrences: 1, reopened: 0, lesson: built.lesson };
+  if (lib.playbookReady(resolved)) fail("lessons: one occurrence must not be playbook-ready without a reviewer");
+  if (!lib.playbookReady({ ...resolved, occurrences: 2 })) fail("lessons: a second confirming occurrence must be playbook-ready");
+  if (!lib.playbookReady({ ...resolved, reopened: 1 })) fail("lessons: a recurrence must be playbook-ready");
+
+  const entry = playbook.entryFromLesson(built.lesson, { expiryDays: 180, now: NOW, title: item.title });
+  const rendered = playbook.upsert(playbook.HEADER, entry, { cap: 50, now: NOW });
+  const parsed = playbook.parse(rendered.text);
+  if (rendered.entries !== 1 || parsed.entries.length !== 1) {
+    fail(`lessons: entryFromLesson + upsert + parse did not round-trip one entry (${parsed.entries.length})`);
+  }
+  if (parsed.errors.length) fail(`lessons: playbook round-trip produced validation errors (${parsed.errors.join("; ")})`);
+  if (!playbook.find(parsed, entry.marker)) fail("lessons: the promoted entry cannot be found by its marker");
+
+  const duplicate = playbook.validate({ cap: 50, entries: [entry, entry] });
+  if (!duplicate.some((e) => /duplicate signature/.test(e))) fail("playbook: a duplicate signature passed validate");
+
+  const unguarded = JSON.parse(JSON.stringify(entry));
+  delete unguarded.fields.guard;
+  const unguardedErrors = playbook.validate({ cap: 50, entries: [unguarded] });
+  if (!unguardedErrors.some((e) => /missing guard/.test(e))) fail("playbook: a missing guard passed validate");
+
+  const second = JSON.parse(JSON.stringify(entry));
+  second.fields.signature = "b".repeat(16);
+  second.marker = `[feedback:ci:${"b".repeat(8)}]`;
+  const overCap = playbook.validate({ cap: 1, entries: [entry, second] });
+  if (!overCap.some((e) => /exceed the cap/.test(e))) fail("playbook: an over-cap document passed validate");
+
+  if (!injected.errors.length) {
+    notes.push("lessons/playbook: completeness, injection flattening, readiness and round-trip hold");
+  }
+}
+
+/* Orient/doctor health is bounded: at most three reasons, and a stale item is
+ * attention rather than a healthy inbox. An off loop reports off explicitly. */
+function checkHealth(doc) {
+  const fixturePolicy = lib.defaultPolicy((doc && doc.policy) || { mode: "auto" });
+  const base = doc && doc.fixtures ? doc.fixtures.find((f) => f.id === "ci-failed") : null;
+  if (!base) {
+    fail("health: the ci-failed fixture is required");
+    return;
+  }
+  const item = lib.applyClassification(lib.normalizeSignal(base.signal, { now: NOW }), fixturePolicy);
+
+  const empty = lib.feedbackHealth([], fixturePolicy, NOW);
+  if (empty.status !== "healthy") fail(`health: an empty enabled inbox must be healthy, got ${empty.status}`);
+  if (empty.reasons.length) fail(`health: an empty inbox must have no reasons, got ${empty.reasons.join("; ")}`);
+
+  const at = Date.parse(NOW);
+  const stale = {
+    ...item,
+    state: "queued",
+    first_seen: new Date(at - 96 * 3600000).toISOString(),
+    last_seen: new Date(at).toISOString(),
+    attempts: [],
+  };
+  const attention = lib.feedbackHealth([stale], fixturePolicy, NOW);
+  if (attention.status !== "attention") fail(`health: a 96h stale open item must be attention, got ${attention.status}`);
+  if (!attention.reasons.length || attention.reasons.length > 3) {
+    fail(`health: reasons must be present and capped at 3, got ${attention.reasons.length}`);
+  }
+  if (!attention.reasons.some((r) => r.includes("oldest open 96h"))) {
+    fail(`health: the stale reason was not reported (${attention.reasons.join("; ")})`);
+  }
+
+  const off = lib.feedbackHealth([], { ...fixturePolicy, mode: "off" }, NOW);
+  if (off.status !== "off") fail(`health: mode off must report off, got ${off.status}`);
+  notes.push("health: healthy/attention/off statuses bounded (<=3 reasons)");
+}
+
 /* ------------------------------------------------------------ ledger peeking */
 
 function checkLedger(dir) {
@@ -521,6 +658,9 @@ function main(argv) {
     checkSignatureStability(fixtures);
     checkDedupeAndLifecycle(fixtures);
     checkBudgetsAndMetrics(fixtures);
+    checkEvalAndProbes(fixtures);
+    checkLessonsAndPlaybook(fixtures);
+    checkHealth(fixtures);
     notes.push(`fixtures: ${fixtures.fixtures.length} cases classify + route as expected`);
   }
 
