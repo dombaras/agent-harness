@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.7 — 2026-12-04
+
+- Closed the feedback learning loop: resolved lessons now require cause, fix, and a guard (with regression tests for product/security fixes); added a curated, reviewed playbook, fixture evaluation with mutation probes, and outcome/learning metrics. Bounded feedback health now appears in `orient` and `doctor`; registered the feedback flow in the flow map, extracted the learning CLI into `qa/feedback-learn.js` to stay below the 1,000-line quality cap, and refreshed deployed mirrors. (F-069, `cfdbfd4`, `7b85406`)
+
 ## 0.8.6 — 2026-12-04
 
 - Optimized `agy` (Antigravity CLI) token usage in the Context Guard: `agy-guard.js` now composes injections through a persistent-key delta (`composeAgyDeltaGuardText`) so append-only `PreInvocation` turns emit a turn-band or stuck notice once per episode instead of re-injecting the same block whenever a one-shot advisory changes the message hash; the fallback to hash dedupe keeps older deployed cores working. Added `AGY_BAND_TEXT` so `agy` checkpoint/new-context bands advise `/compact` (and warn not to cross 200K raw context when sharing `main`) while OpenCode's wording stays byte-identical. Templates and deployed copies stay in lockstep; coverage in `tests/agy-governance.test.js`. (F-093)

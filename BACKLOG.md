@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | .agents/handoffs/F-069.md (worktree: ../.worktrees/agent-harness/f-069; branch: f-069) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -180,6 +179,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-091 | unified-runtime | Unified runtime Phase 4 (agy runtime governance & bounded-context auto-resume): add PreToolUse overwrite worktree reroot, PostToolUse/PreInvocation loop/no-state/turn-band tracking writing .agents/context-resume.json (aligned with F-082), bounded Stop-hook inner verification continuation, and stream-json parsing in agent-harness run --agent agy. | shipped |
 | F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | shipped |
 | F-093 | unified-runtime | Optimize agy token usage: fix Context Guard band re-injection oscillation and add agy /compact guidance, then tune agy default model and persona routing | shipped |
+| F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
