@@ -21,3 +21,8 @@ entry here in the same change.
 behavior: "Mark as Returned" — return POST with an optional condition payload (condition selector)
 surfaces: components/LendingActionDrawers.tsx, mobile/features/return/ReturnStatusSheet.tsx, app/api/transactions/[id]/return/route.ts
 variants: condition-selector-present, condition-selector-absent
+
+## flow: feedback
+behavior: "Feedback loop" — capture/classify/attempt a signal, close only with a structured lesson + guard, curate the reviewed playbook, and expose bounded loop health in orient/doctor
+surfaces: scripts/feedback.js, scripts/qa/feedback-learn.js, scripts/qa/feedback-playbook.js, scripts/qa/feedback-eval.js, scripts/qa/check-feedback.js, scripts/orient.js, scripts/qa/doctor-artifact.js
+variants: lesson-required, product-security-regression-test, playbook-promote-reviewed, eval-probe-flip, health-ledger-missing
