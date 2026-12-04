@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | ? |
+| F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | .agents/handoffs/F-069.md (worktree: ../.worktrees/agent-harness/f-069; branch: f-069) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
