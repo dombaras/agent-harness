@@ -215,8 +215,19 @@ function collectDoctorArtifact(root, opts = {}) {
       } else {
         try {
           const doc = JSON.parse(fs.readFileSync(nightlyPath, "utf8"));
-          const ts = doc.stamp || doc.generated_at || doc.at || doc.finishedAt || doc.startedAt;
-          const ms = ts ? Date.parse(ts) : NaN;
+          // `stamp` is a stable run id (`YYYY-MM-DDTHHMM`), not ISO-8601 — it is
+          // truthy but unparseable, so first-parseable (not first-truthy) is
+          // required or the artifact reports a false "missing valid timestamp".
+          const candidates = [doc.finishedAt, doc.startedAt, doc.generated_at, doc.at, doc.stamp];
+          let ms = NaN;
+          for (const ts of candidates) {
+            if (!ts) continue;
+            const parsed = Date.parse(ts);
+            if (Number.isFinite(parsed)) {
+              ms = parsed;
+              break;
+            }
+          }
           if (!Number.isFinite(ms)) {
             add("fail", "last nightly", "nightly/latest.json missing valid timestamp");
           } else if ((now - ms) / 1000 > maxAgeSec) {

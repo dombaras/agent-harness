@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.11 — 2026-12-05
+
+- Fixed two false-failure loops in the nightly/self-healing plane. `nightly` now gates the `device-e2e` phase on a real mobile journey manifest (`scripts/qa/mobile-e2e/flows/matrix.yaml`, `hasMobileTier(root)`) instead of the device tooling that ships to every project, so backend-only repos skip `adb` rather than failing nightly. `doctor-artifact.js` and `heal-sources.js` now read the first **parseable** nightly timestamp (`finishedAt`/`startedAt`/`generated_at`/`at`/`stamp`) instead of the first truthy field, so the non-ISO run-id `stamp` (`YYYY-MM-DDTHHMM`) can no longer shadow valid ISO timestamps and report a false "missing valid timestamp"/stale state. Templates and deployed copies stay byte-identical; coverage in `tests/agent-harness.test.js` and `tests/heal-loop-e2e.test.js`.
+
 ## 0.8.8 — 2026-12-05
 
 - Unified runtime Phase 5a (runtime-pluggable T1 heal dispatch): `heal run --agent opencode|agy|auto` now dispatches one bounded headless repair in the isolated `heal/<id>` worktree, re-runs the item's own playbook command there, and only an exit-0 re-run moves the item to `verified`; the audit records the runtime, any failover, the worktree, and the verification evidence. `auto` is the only failover consent and only for a quota/funds stop — every technical failure ends the attempt, and the default path stays prepare-only with no model call. Phase 5b (orchestrator `agy` workers, dual scheduler, live dual-CLI drill) is tracked as `F-099` under `0.9.0`. (F-092)

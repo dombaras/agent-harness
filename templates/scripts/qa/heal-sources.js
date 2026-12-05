@@ -175,6 +175,16 @@ function lastSignalAtFor(state, source) {
   return newestMs != null ? new Date(newestMs).toISOString() : null;
 }
 
+/* First timestamp string in `candidates` that Date.parse accepts, else null.
+ * `nightly/latest.json`'s `stamp` is a non-ISO run id (`YYYY-MM-DDTHHMM`), so
+ * "first truthy" would pick an unparseable value — first-parseable is required. */
+function firstParseableTs(candidates) {
+  for (const ts of candidates || []) {
+    if (ts && Number.isFinite(Date.parse(ts))) return ts;
+  }
+  return null;
+}
+
 function inspectJsonArtifact(file, extractAt, validateDoc) {
   if (!fs.existsSync(file)) return { artifact_exists: false, artifact_valid: false, artifact_error: "missing", last_artifact_at: null };
   let doc;
@@ -235,7 +245,7 @@ function inspectSources(root, policy, state, opts = {}) {
     if (source === "nightly") {
       info = inspectJsonArtifact(
         path.join(runs, "nightly", "latest.json"),
-        (doc) => doc.stamp || doc.generated_at || doc.at || doc.finishedAt || doc.startedAt || null
+        (doc) => firstParseableTs([doc.finishedAt, doc.startedAt, doc.generated_at, doc.at, doc.stamp])
       );
     } else if (source === "gate") {
       info = inspectGateLedger(path.join(runs, "gates", "ledger.jsonl"));

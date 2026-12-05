@@ -14320,6 +14320,24 @@ test("nightly core: resolvePhases skips unwired gates and the absent device tier
   assert.deepStrictEqual(skipped.map((s) => s.name).sort(), ["device-e2e", "missing"]);
 });
 
+test("nightly core: hasMobileTier needs a flows/matrix.yaml, not just the shipped tooling", () => {
+  const dir = tmpdir();
+  // Tooling scripts present but no journey manifest → not a mobile tier.
+  fs.mkdirSync(path.join(dir, "scripts", "qa", "mobile-e2e"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "scripts", "qa", "mobile-e2e", "device-up.sh"), "#!/bin/sh\n");
+  assert.strictEqual(
+    nightly.hasMobileTier(dir),
+    false,
+    "device-up.sh alone must not mark the tier present (shipped to every project)"
+  );
+  // A real mobile project adds the journey manifest → tier present.
+  fs.mkdirSync(path.join(dir, "scripts", "qa", "mobile-e2e", "flows"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "scripts", "qa", "mobile-e2e", "flows", "matrix.yaml"), "journeys:\n");
+  assert.strictEqual(nightly.hasMobileTier(dir), true);
+  // A missing path is a safe false, never a throw.
+  assert.strictEqual(nightly.hasMobileTier(path.join(dir, "does-not-exist")), false);
+});
+
 test("nightly core: decideReconcile validates, reopens, adds, and annotates at journey level", () => {
   const now = "2026-10-05T02:00:00Z";
   const d = nightly.decideReconcile({

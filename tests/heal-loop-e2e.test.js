@@ -235,14 +235,31 @@ test("E2E nightly producer & staleness: real nightly run -> signal; backdated ni
     const latestPath = path.join(repo.dir, ".agents", "qa-runs", "nightly", "latest.json");
     assert.ok(fs.existsSync(latestPath));
 
+    // Regression: the fresh artifact's `stamp` is a non-ISO run id
+    // (`YYYY-MM-DDTHHMM`); the doctor must still read a valid timestamp from
+    // `finishedAt`/`startedAt` instead of falsely reporting "missing valid
+    // timestamp" (it used to take the first truthy field, not the first
+    // parseable one).
+    const freshDoc = JSON.parse(fs.readFileSync(latestPath, "utf8"));
+    assert.match(freshDoc.stamp, /^\d{4}-\d{2}-\d{2}T\d{4}$/, "stamp is the non-ISO run id this test guards");
+    const freshDoctor = runNode(DOCTOR_ARTIFACT_CLI, ["--root", repo.dir, "--unit-dir", unitDir, "--json"], repo.dir);
+    const freshJson = JSON.parse(freshDoctor.stdout);
+    const lastNightly = freshJson.checks.find((c) => c.label === "last nightly");
+    assert.ok(lastNightly, JSON.stringify(freshJson.checks));
+    assert.equal(lastNightly.level, "ok", `fresh nightly must be observed as ok, got: ${lastNightly.detail}`);
+
     const watch = runNode(HEAL_CLI, ["watch", "--once", "--json", "--no-board", "--root", repo.dir], repo.dir);
     assert.equal(watch.status, 1);
     const items = JSON.parse(watch.stdout).events[0].items;
     assert.ok(items.some((it) => it.source === "nightly"));
 
     // Backdate nightly/latest.json > 48h -> status reports stale, doctor fails when heal active.
+    // Backdate the real ISO timestamp fields the doctor reads (finishedAt/startedAt);
+    // `stamp` is a non-ISO run id and is deliberately ignored for freshness.
     const doc = JSON.parse(fs.readFileSync(latestPath, "utf8"));
-    doc.stamp = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+    const old = new Date(Date.now() - 72 * 3600 * 1000).toISOString();
+    doc.finishedAt = old;
+    doc.startedAt = old;
     doc.failures = [];
     doc.verdict = "pass";
     fs.writeFileSync(latestPath, JSON.stringify(doc, null, 2));

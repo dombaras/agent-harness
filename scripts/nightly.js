@@ -38,7 +38,9 @@ const SCHEMA = "nightly/1";
  * script is SKIPPED, never failed — same semantics as run-gates.js). `heavy`
  * phases are run capped through `serve.js run`. `device-e2e` is the built-in
  * mobile sequence (device-up → Maestro matrix → device-down), included only when
- * the project ships the mobile-e2e tier. */
+ * the project wires a real mobile journey tier (a `flows/matrix.yaml`). The
+ * tooling scripts ship to every project, so their presence alone is NOT the
+ * signal — a project with no mobile app would otherwise fail nightly on adb. */
 const DEFAULT_CONFIG = {
   schema: SCHEMA,
   worktree: null,
@@ -147,6 +149,19 @@ function classifyFailure(reason) {
     return "harness";
   }
   return "product";
+}
+
+/* True only when a project wires a real mobile journey tier: a
+ * `scripts/qa/mobile-e2e/flows/matrix.yaml` manifest exists. The device-up /
+ * build / run-engine scripts ship to every project, so their presence cannot
+ * distinguish a mobile app from a backend-only repo — a manifest can. Read-only
+ * tooling: returns false on any stat error. */
+function hasMobileTier(root) {
+  try {
+    return fs.existsSync(path.join(root, "scripts", "qa", "mobile-e2e", "flows", "matrix.yaml"));
+  } catch (_) {
+    return false;
+  }
 }
 
 /* Resolve the configured phases against what this project actually wires.
@@ -721,7 +736,7 @@ function cmdRun(opts) {
   const root = path.resolve(opts.root || process.cwd());
   const config = loadConfig(root);
   const scripts = readScripts(root);
-  const hasDeviceE2e = fs.existsSync(path.join(root, "scripts", "qa", "mobile-e2e", "device-up.sh"));
+  const hasDeviceE2e = hasMobileTier(root);
   const { phases, skipped } = resolvePhases(config, scripts, hasDeviceE2e);
   const selected = opts.phase ? phases.filter((p) => p.name === opts.phase) : phases;
 
@@ -923,6 +938,7 @@ module.exports = {
   classifyFailure,
   HARNESS_NOISE,
   resolvePhases,
+  hasMobileTier,
   decideReconcile,
   loadConfig,
   buildFailureList,
