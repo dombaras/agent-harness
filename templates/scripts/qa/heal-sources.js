@@ -12,8 +12,8 @@ const fs = require("fs");
 const path = require("path");
 const store = require("./heal-store.js");
 
-const IMPLEMENTED_SOURCES = ["nightly", "gate", "doctor", "drift"];
-const PLANNED_SOURCES = ["ci", "uat", "session"];
+const IMPLEMENTED_SOURCES = ["nightly", "gate", "doctor", "drift", "ci", "uat"];
+const PLANNED_SOURCES = ["session"];
 const FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 const SOURCE_REGISTRY = {
@@ -46,22 +46,18 @@ const SOURCE_REGISTRY = {
     default_max_age_sec: 24 * 3600,
   },
   ci: {
-    implemented: false,
-    planned: true,
-    phase: "F-079 Phase 3",
-    reader: null,
-    producer: null,
-    artifact: null,
-    reason: "CI workflow signal reader not yet implemented",
+    implemented: true,
+    reader: "ciSignals",
+    producer: "scripts/qa/ci-artifact.js",
+    artifact: ".agents/qa-runs/ci/latest.json",
+    default_max_age_sec: 6 * 3600,
   },
   uat: {
-    implemented: false,
-    planned: true,
-    phase: "F-079 Phase 3",
-    reader: null,
-    producer: null,
-    artifact: null,
-    reason: "UAT deploy/health signal reader not yet implemented",
+    implemented: true,
+    reader: "uatSignals",
+    producer: "scripts/qa/uat-artifact.js",
+    artifact: ".agents/qa-runs/uat/latest.json",
+    default_max_age_sec: 6 * 3600,
   },
   session: {
     implemented: false,
@@ -255,6 +251,18 @@ function inspectSources(root, policy, state, opts = {}) {
         (doc) => doc.at || doc.generated_at || null,
         (doc) => (typeof doc.ok === "boolean" || typeof doc.drift === "number" ? null : "missing boolean ok or numeric drift")
       );
+    } else if (source === "ci") {
+      info = inspectJsonArtifact(
+        path.join(runs, "ci", "latest.json"),
+        (doc) => doc.at || doc.generated_at || null,
+        (doc) => (Array.isArray(doc.runs) ? null : "missing runs array")
+      );
+    } else if (source === "uat") {
+      info = inspectJsonArtifact(
+        path.join(runs, "uat", "latest.json"),
+        (doc) => doc.at || doc.generated_at || null,
+        (doc) => (typeof doc.ok === "boolean" ? null : "missing boolean ok")
+      );
     } else {
       info = { artifact_exists: false, artifact_valid: false, artifact_error: "no reader implemented", last_artifact_at: null };
     }
@@ -337,6 +345,73 @@ function gateSignals(events, opts = {}) {
     });
   }
   return out;
+}
+
+/* CI observations are produced by scripts/qa/ci-artifact.js and triaged with
+ * ci-triage. One failed workflow is one item; the signature is keyed on the
+ * workflow (and first failed job) rather than a run id, so a re-run of the same
+ * failure updates the same item instead of filing a new one. */
+function ciSignals(artifact, opts = {}) {
+  if (!artifact || typeof artifact !== "object") return [];
+  const at = artifact.at || artifact.generated_at || opts.at || null;
+  const pointer = opts.pointer || artifact.reportRel || null;
+  const rows = Array.isArray(artifact.runs) ? artifact.runs : [];
+  const latest = new Map();
+  for (const row of rows) {
+    if (!row) continue;
+    const name = row.name || "workflow";
+    const atMs = Date.parse(row.updatedAt || row.createdAt || at || "") || 0;
+    const prev = latest.get(name);
+    if (!prev || atMs > prev.atMs) latest.set(name, { row, atMs });
+  }
+  const out = [];
+  for (const { row } of latest.values()) {
+    const verdict = String(row.verdict || "unknown");
+    if (verdict !== "failed" && verdict !== "infra-block") continue;
+    const infra = verdict === "infra-block";
+    const jobs = Array.isArray(row.failedJobs) ? row.failedJobs.filter(Boolean) : [];
+    const job = jobs[0] || null;
+    const name = row.name || "workflow";
+    out.push({
+      source: "ci",
+      environment: "ci",
+      kind: infra ? "infra" : "ci",
+      title: (infra ? `CI ${name} blocked (no runner)` : `CI ${name} failed${job ? `: ${job}` : ""}`).slice(0, 200),
+      error: row.reason || (infra ? "no runner was provisioned" : `${name} failed`),
+      test: `ci:${name}${job ? `:${job}` : ""}`,
+      workflow: name,
+      job,
+      verdict,
+      sha: row.sha || null,
+      observed_at: row.updatedAt || row.createdAt || at,
+      evidence_pointer: row.url || pointer,
+    });
+  }
+  return out;
+}
+
+/* UAT observations come from scripts/qa/uat-artifact.js (a health probe or the
+ * deploy state). UAT is T2 by construction: the loop may detect and escalate,
+ * never auto-repair. */
+function uatSignals(artifact, opts = {}) {
+  if (!artifact || typeof artifact !== "object") return [];
+  if (artifact.ok !== false) return [];
+  const at = artifact.at || artifact.generated_at || opts.at || null;
+  const deployFailed = String(artifact.deploy_status || "").toLowerCase() === "failure";
+  return [
+    {
+      source: "uat",
+      environment: "uat",
+      kind: deployFailed ? "deploy" : "health",
+      title: (deployFailed ? "UAT deploy failed" : `UAT health failed${artifact.status_code ? ` (HTTP ${artifact.status_code})` : ""}`).slice(0, 200),
+      error: artifact.reason || (deployFailed ? "UAT deploy failed" : "UAT health check failed"),
+      test: deployFailed ? "uat:deploy" : "uat:health",
+      verdict: "failed",
+      sha: artifact.sha || null,
+      observed_at: at,
+      evidence_pointer: artifact.run_url || artifact.url || opts.pointer || null,
+    },
+  ];
 }
 
 function doctorSignals(latest, opts = {}) {
@@ -425,5 +500,7 @@ module.exports = {
   nightlySignals,
   gateSignals,
   doctorSignals,
+  ciSignals,
+  uatSignals,
   formatSourcesResult,
 };

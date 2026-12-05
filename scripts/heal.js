@@ -421,6 +421,14 @@ function readSourceSignals(root, policy) {
     const latest = readJson(path.join(runs, "doctor", "latest.json"));
     out.push(...healLib.doctorSignals(latest));
   }
+  if (sources.has("ci")) {
+    const latest = readJson(path.join(runs, "ci", "latest.json"));
+    out.push(...healLib.ciSignals(latest));
+  }
+  if (sources.has("uat")) {
+    const latest = readJson(path.join(runs, "uat", "latest.json"));
+    out.push(...healLib.uatSignals(latest));
+  }
   return out;
 }
 

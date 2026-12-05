@@ -36,6 +36,8 @@ const {
   nightlySignals,
   gateSignals,
   doctorSignals,
+  ciSignals,
+  uatSignals,
 } = require("./heal-sources.js");
 
 const SCHEMA = "heal/1";
@@ -84,13 +86,15 @@ const TRANSITIONS = {
 const DEFAULT_POLICY = {
   schema: POLICY_SCHEMA,
   mode: "observe",
-  sources: ["nightly", "gate", "doctor", "drift"],
-  planned_sources: ["ci", "uat", "session"],
+  sources: ["nightly", "gate", "doctor", "drift", "ci", "uat"],
+  planned_sources: ["session"],
   source_freshness_sec: {
     nightly: 48 * 3600,
     gate: 7 * 86400,
     doctor: 24 * 3600,
     drift: 24 * 3600,
+    ci: 6 * 3600,
+    uat: 6 * 3600,
   },
   poll_interval_sec: 300,
   window_days: 14,
@@ -954,6 +958,8 @@ module.exports = {
   nightlySignals,
   gateSignals,
   doctorSignals,
+  ciSignals,
+  uatSignals,
   buildBoardAction,
   riskTier,
   tierAllowed,

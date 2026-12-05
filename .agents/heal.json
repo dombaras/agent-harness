@@ -1,13 +1,15 @@
 {
   "schema": "heal/1",
   "mode": "observe",
-  "sources": ["nightly", "gate", "doctor", "drift"],
-  "planned_sources": ["ci", "uat", "session"],
+  "sources": ["nightly", "gate", "doctor", "drift", "ci", "uat"],
+  "planned_sources": ["session"],
   "source_freshness_sec": {
     "nightly": 172800,
     "gate": 604800,
     "doctor": 86400,
-    "drift": 86400
+    "drift": 86400,
+    "ci": 21600,
+    "uat": 21600
   },
   "poll_interval_sec": 300,
   "window_days": 14,

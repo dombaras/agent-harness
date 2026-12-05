@@ -34,6 +34,28 @@ const CONTRACT_FIXTURES = {
     ok: true,
     drift: 1,
   }),
+  ci: () => ({
+    at: "2026-11-29T00:00:00.000Z",
+    runs: [
+      {
+        id: 1,
+        name: "ci",
+        verdict: "failed",
+        reason: "contract check",
+        failedJobs: ["test"],
+        url: "https://example.invalid/run/1",
+      },
+    ],
+  }),
+  uat: () => ({
+    at: "2026-11-29T00:00:00.000Z",
+    ok: false,
+    status_code: 503,
+    reason: "contract check",
+    deploy_status: "success",
+    sha: "0000000000000000000000000000000000000000",
+    url: "https://example.invalid/health",
+  }),
 };
 
 function parseArgs(argv) {

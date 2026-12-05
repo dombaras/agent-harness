@@ -51,6 +51,113 @@ function sample(ctx, name, value, at, source = "gate") {
   return STORE.recordSample(ctx.root, { name, value, at, source, unit: "ratio" }, { healDir: ctx.store, dedupe: false });
 }
 
+test("ci source: latest run per workflow; a green rerun suppresses the old failure", () => {
+  const green = LIB.ciSignals({
+    at: "2026-11-29T03:00:00.000Z",
+    runs: [
+      { name: "ci", verdict: "green", createdAt: "2026-11-29T02:00:00.000Z" },
+      { name: "ci", verdict: "failed", failedJobs: ["test"], reason: "ran and failed: test", createdAt: "2026-11-29T01:00:00.000Z", url: "u1" },
+    ],
+  });
+  assert.equal(green.length, 0, "a newer green run must suppress an older failure");
+
+  const red = LIB.ciSignals({
+    runs: [
+      { name: "ci", verdict: "failed", failedJobs: ["test"], reason: "ran and failed: test", createdAt: "2026-11-29T01:00:00.000Z", url: "u1" },
+    ],
+  });
+  assert.equal(red.length, 1);
+  assert.equal(red[0].source, "ci");
+  assert.equal(red[0].environment, "ci");
+  assert.equal(red[0].kind, "ci");
+  assert.match(red[0].test, /ci:ci:test/);
+  assert.equal(red[0].evidence_pointer, "u1");
+
+  const infra = LIB.ciSignals({ runs: [{ name: "ci", verdict: "infra-block", createdAt: "2026-11-29T01:00:00.000Z" }] });
+  assert.equal(infra.length, 1);
+  assert.equal(infra[0].kind, "infra");
+});
+
+test("ci producer: offline runs JSON writes a bounded artifact the reader consumes", () => {
+  const CI_ARTIFACT = require("../templates/scripts/qa/ci-artifact.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-artifact-test-"));
+  try {
+    const runsFile = path.join(root, "runs.json");
+    fs.writeFileSync(
+      runsFile,
+      JSON.stringify([
+        { databaseId: 7, name: "ci", status: "completed", conclusion: "failure", headSha: "abc123", url: "https://example.invalid/7", createdAt: "2026-11-29T01:00:00.000Z" },
+        { databaseId: 8, name: "ci", status: "completed", conclusion: "success", headSha: "def456", url: "https://example.invalid/8", createdAt: "2026-11-29T02:00:00.000Z" },
+      ])
+    );
+    const code = CI_ARTIFACT.main(["--root", root, "--runs-json", runsFile], { now: "2026-11-29T03:00:00.000Z" });
+    assert.equal(code, 0);
+    const artifact = JSON.parse(fs.readFileSync(path.join(root, ".agents", "qa-runs", "ci", "latest.json"), "utf8"));
+    assert.equal(artifact.schema, "ci-artifact/1");
+    assert.equal(artifact.source, "offline");
+    assert.equal(LIB.ciSignals(artifact).length, 0, "the newer green run wins over the older failure");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("uat source: a failed health or deploy observation yields one T2-safe item", () => {
+  const health = LIB.uatSignals({
+    at: "2026-11-29T03:00:00.000Z",
+    ok: false,
+    status_code: 503,
+    reason: "HTTP 503: upstream unavailable",
+    deploy_status: "success",
+    sha: "abc123",
+    url: "https://uat.example.invalid/health",
+  });
+  assert.equal(health.length, 1);
+  assert.equal(health[0].source, "uat");
+  assert.equal(health[0].environment, "uat");
+  assert.equal(health[0].kind, "health");
+  assert.equal(health[0].test, "uat:health");
+  assert.equal(health[0].verdict, "failed");
+  assert.equal(health[0].evidence_pointer, "https://uat.example.invalid/health");
+
+  const deploy = LIB.uatSignals({ ok: false, deploy_status: "failure", sha: "def456", run_url: "https://example.invalid/run/9" });
+  assert.equal(deploy.length, 1);
+  assert.equal(deploy[0].kind, "deploy");
+  assert.equal(deploy[0].test, "uat:deploy");
+  assert.equal(deploy[0].evidence_pointer, "https://example.invalid/run/9");
+
+  assert.deepEqual(LIB.uatSignals({ ok: true }), [], "a green probe is not a signal");
+  assert.deepEqual(LIB.uatSignals(null), []);
+});
+
+test("uat producer: deploy state writes an artifact; unconfigured writes nothing", async () => {
+  const UAT_ARTIFACT = require("../templates/scripts/qa/uat-artifact.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "uat-artifact-test-"));
+  try {
+    const deployFile = path.join(root, "deploy.json");
+    fs.writeFileSync(
+      deployFile,
+      JSON.stringify({ deploy: { status: "failure", sha: "abc123", run_url: "https://example.invalid/run/9" } })
+    );
+    const code = await UAT_ARTIFACT.main(["--root", root, "--deploy-json", deployFile], { now: "2026-11-29T03:00:00.000Z" });
+    assert.equal(code, 0);
+    const artifact = JSON.parse(fs.readFileSync(path.join(root, ".agents", "qa-runs", "uat", "latest.json"), "utf8"));
+    assert.equal(artifact.schema, "uat-artifact/1");
+    assert.equal(artifact.deploy_status, "failure");
+    assert.equal(LIB.uatSignals(artifact).length, 1);
+
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "uat-artifact-empty-"));
+    try {
+      const emptyCode = await UAT_ARTIFACT.main(["--root", emptyRoot], { now: "2026-11-29T03:00:00.000Z" });
+      assert.equal(emptyCode, 0);
+      assert.equal(fs.existsSync(path.join(emptyRoot, ".agents", "qa-runs", "uat", "latest.json")), false);
+    } finally {
+      fs.rmSync(emptyRoot, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("policy validation: defaults merge, unknown enums refuse, auto_merge ⊆ auto_tiers", () => {
   const p = LIB.validatePolicy({ mode: "assist" });
   assert.equal(p.mode, "assist");
@@ -59,10 +166,10 @@ test("policy validation: defaults merge, unknown enums refuse, auto_merge ⊆ au
   assert.deepEqual(p.sources, LIB.IMPLEMENTED_SOURCES);
 
   assert.throws(() => LIB.validatePolicy({ mode: "yolo" }), /mode must be one of/);
-  assert.throws(() => LIB.validatePolicy({ sources: ["ci"] }), /unimplemented source "ci"/);
+  assert.throws(() => LIB.validatePolicy({ sources: ["session"] }), /unimplemented source "session"/);
   const warnings = [];
-  const plannedOk = LIB.validatePolicy({ sources: ["gate", "ci"] }, { allowPlannedSources: true, warnings });
-  assert.deepEqual(plannedOk.sources, ["gate", "ci"]);
+  const plannedOk = LIB.validatePolicy({ sources: ["gate", "session"] }, { allowPlannedSources: true, warnings });
+  assert.deepEqual(plannedOk.sources, ["gate", "session"]);
   assert.equal(warnings.length, 1);
   assert.throws(() => LIB.validatePolicy({ landing: { auto_merge_tiers: ["T1"] } }), /subset of risk\.auto_tiers/);
   assert.throws(() => LIB.validatePolicy({ telemetry: { publish: "git", opt_in: false } }), /opt_in/);
@@ -406,9 +513,9 @@ test("heal sources lists implemented readers/producers/timestamps and orient sur
     assert.equal(srcRes.status, 1);
     const src = JSON.parse(srcRes.stdout);
     assert.equal(src.schema, "heal-sources/1");
-    assert.deepEqual(src.configured.map((s) => s.source), ["nightly", "gate", "doctor", "drift"]);
+    assert.deepEqual(src.configured.map((s) => s.source), ["nightly", "gate", "doctor", "drift", "ci", "uat"]);
     assert.ok(src.configured.every((s) => s.implemented && s.reader && s.producer));
-    assert.deepEqual(src.planned.map((p) => p.source), ["ci", "uat", "session"]);
+    assert.deepEqual(src.planned.map((p) => p.source), ["session"]);
 
     const orient = require("../templates/scripts/orient.js");
     const o = orient.collectOrient({ root: ctx.root, git: () => null });
