@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | .agents/handoffs/F-110.md |
+| F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | .agents/handoffs/F-110.md (worktree: ../.worktrees/agent-harness/f-110; branch: f-110) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
