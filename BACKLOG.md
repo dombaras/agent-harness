@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | ? |
+| F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | ? (worktree: ../.worktrees/agent-harness/f-111; branch: f-111) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
