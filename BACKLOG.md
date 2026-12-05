@@ -71,7 +71,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-079 | P2 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | docs/self-healing.md §What comes next; board row F-078 (Phases 2-5 split after Phase 2 landed) | ? |
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
-| F-095 | P2 | ? | [heal:gate:0e4ecc67] [gate] gate process failed (product/T1) | heal-gate-0e4ecc67 · product/T1 · repro in ledger | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | heal-gate-3e3fc377 · product/T1 · repro in ledger | ? |
 | F-097 | P2 | ? | [heal:doctor:e3244c69] [doctor] doctor readiness failed (product/T1) | heal-doctor-e3244c69 · product/T1 · repro in ledger | ? |
 | F-098 | P2 | ? | [heal:gate:9cf1c59e] [gate] gate process failed (product/T1) | heal-gate-9cf1c59e · product/T1 · repro in ledger | ? |
@@ -191,6 +190,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-092 | unified-runtime | Unified runtime Phase 5 (dual-runtime self-healing & parallel delivery): make heal-act.js T1 repair dispatch runtime-pluggable (--agent opencode/agy/auto with agy -p --json-schema and explicit quota failover), integrate orchestrator-lib.js (F-073) with agy /swarm & run_workflow workers under capacity-lib.js, and prove a live red-to-green E2E drill on both CLIs. | shipped |
 | F-073 | parallel-orchestration | Parallel orchestrator Phases 2-4: read-only scout parallelism, second builder on disjoint contracts (trial merge + schema lock), adaptive AIMD admission, coalesced UAT deploy, orchestrate report + 5-feature pilot | shipped |
 | F-094 | ? | Finalize/check-diagnosis bug: check-diagnosis --feature <id> exits 2 when the feature has no .agents/features/<slug>/ directory (legacy/board-only features), so finalize refuses every such feature with 'incomplete diagnosis' even though nothing is declared diagnostic; it should warn and pass like a legacy no-meta feature (or finalize should skip the check when no feature dir exists). | shipped |
+| F-095 | ? | [heal:gate:0e4ecc67] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
