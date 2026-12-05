@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | ? (worktree: ../.worktrees/agent-harness/f-111; branch: f-111) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -196,6 +195,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-079 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | shipped |
 | F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | shipped |
 | F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | shipped |
+| F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

@@ -815,7 +815,12 @@ function main() {
   //    here is migrated first — this checkout can only commit what it holds.
   syncTail(feature);
   deriveDispatchLog(feature);
-  const tailPresent = tailFilesIn(root, feature).filter((rel) => fs.existsSync(path.join(root, rel)));
+  // Only a tail file git does not already track is invisible to `dirtyEntries()`
+  // and still needs a commit. An unchanged, tracked tail is history: counting it
+  // here made every idempotent re-run attempt an empty commit and fail.
+  const tailPresent = tailFilesIn(root, feature).filter(
+    (rel) => fs.existsSync(path.join(root, rel)) && isUntracked(root, rel)
+  );
   const dirty = dirtyEntries();
   if (dirty.length || tailPresent.length) {
     const listed = new Set(dirty);
