@@ -33,6 +33,12 @@ const STATES = Object.freeze([
 
 const TERMINAL_STATES = Object.freeze(["done", "quarantined"]);
 
+/* A scout is a read-only prep worker (F-073 Phase 2): it may write feature docs,
+ * never code or the board. `ready` is the completed state for a scout job
+ * because prep output is committed docs, not a landable code change. */
+const PREP_COMPLETE_STATES = Object.freeze(["ready", "landed", "deployed", "done"]);
+const SCOUT_DOC_PREFIXES = Object.freeze([".agents/features/"]);
+
 /* The phases a feature moves through. `resource` is the admission class:
  *   light    — docs/review, no gate, may overlap freely (scout slot)
  *   code     — one bounded builder in its own worktree
@@ -120,6 +126,18 @@ function resourceOf(job) {
 
 function isTerminal(state) {
   return TERMINAL_STATES.includes(state);
+}
+
+function isScout(job) {
+  if (!job) return false;
+  return job.worker === "scout" || job.phase === "prep";
+}
+
+/* Prep is done when the scout job reached a completed state. An absent prep job
+ * leaves the pre-Phase-2 enqueue path unchanged (no gate). */
+function prepComplete(job) {
+  if (!job) return true;
+  return PREP_COMPLETE_STATES.includes(job.state) || isTerminal(job.state);
 }
 
 /* { ok, reason } for a state transition. `reason` is null when legal. */
@@ -230,6 +248,15 @@ function asList(value) {
       .filter(Boolean);
   }
   return [];
+}
+
+/* A scout's declared writes must stay inside feature docs. An empty owned list
+ * is allowed: the scout still reads, it just declares no write surface. */
+function scoutScopeOk(job) {
+  return asList(job && job.owned).every((entry) => {
+    const p = normalizePath(entry);
+    return SCOUT_DOC_PREFIXES.some((prefix) => p === prefix.slice(0, -1) || p.startsWith(prefix));
+  });
 }
 
 /* Overlap between two jobs' declared write surfaces. Returns the conflicting
@@ -359,7 +386,7 @@ function admission(jobs, ctx = {}) {
     if (r === "code") counted.code++;
     else if (r === "heavy") counted.heavy++;
     else if (r === "landing") counted.landing++;
-    else if (r === "light" && job.phase === "prep") counted.light++;
+    else if (r === "light" && isScout(job)) counted.light++;
   }
 
   const admitted = [];
@@ -389,6 +416,25 @@ function admission(jobs, ctx = {}) {
         id: job.id,
         code: "waiting_for_dependency",
         reason: `waits for ${waiting.join(", ")}`,
+      });
+      continue;
+    }
+    if (job.phase === "implement") {
+      const prep = list.find((other) => other && other.id !== job.id && other.feature === job.feature && isScout(other));
+      if (prep && !prepComplete(prep)) {
+        blocked.push({
+          id: job.id,
+          code: "waiting_for_prep",
+          reason: `waits for prep ${prep.id} (${prep.state})`,
+        });
+        continue;
+      }
+    }
+    if (isScout(job) && !scoutScopeOk(job)) {
+      blocked.push({
+        id: job.id,
+        code: "scout_write_scope",
+        reason: "a scout may only write feature docs (.agents/features/**)",
       });
       continue;
     }
@@ -430,7 +476,7 @@ function admission(jobs, ctx = {}) {
       blocked.push({ id: job.id, code: "max_builders", reason: `builder slots busy (${limits.maxBuilders})` });
       continue;
     }
-    if (resource === "light" && job.phase === "prep" && counted.light >= limits.maxScouts) {
+    if (resource === "light" && isScout(job) && counted.light >= limits.maxScouts) {
       blocked.push({ id: job.id, code: "max_scouts", reason: `scout slots busy (${limits.maxScouts})` });
       continue;
     }
@@ -443,7 +489,7 @@ function admission(jobs, ctx = {}) {
     }
     if (resource === "code") counted.code++;
     else if (resource === "heavy") counted.heavy++;
-    else if (resource === "light" && job.phase === "prep") counted.light++;
+    else if (resource === "light" && isScout(job)) counted.light++;
     admitting.push(job);
     admitted.push({ id: job.id, resource });
   }
@@ -601,6 +647,7 @@ function dryRunPlan(rows, opts = {}) {
       resource: meta.resource,
       parallel: meta.parallel,
       writes: meta.writes,
+      worker: phase === "prep" ? "scout" : "builder",
     })),
   }));
 }
@@ -608,16 +655,34 @@ function dryRunPlan(rows, opts = {}) {
 /* Bounded status view shared by `status` and tests. */
 function statusSummary(jobs, ctx = {}) {
   const list = (jobs || []).filter(Boolean);
+  const limits = { ...DEFAULT_LIMITS, ...(ctx.limits || {}) };
   const counts = {};
   for (const job of list) counts[job.state] = (counts[job.state] || 0) + 1;
   const ready = queueOrder(list.filter((j) => j.state === "ready"));
   const queued = queueOrder(list.filter((j) => j.state === "queued"));
+  const scouts = list.filter((j) => isScout(j));
+  const scoutView = (j) => ({
+    id: j.id,
+    feature: j.feature,
+    phase: j.phase,
+    state: j.state,
+    worker: j.worker || "scout",
+    readOnly: j.readOnly === true,
+    artifacts: asList(j.artifacts),
+  });
+  const activeScouts = scouts.filter((j) => ["admitted", "running"].includes(j.state));
   return {
     counts,
     paused: (ctx.pause && ctx.pause.reason) || null,
     lander: ctx.landLock && ctx.landLock.held ? ctx.landLock.holder : null,
     queue: queued.map((j) => ({ id: j.id, feature: j.feature, phase: j.phase, priority: j.priority })),
     ready: ready.map((j) => ({ id: j.id, feature: j.feature, phase: j.phase })),
+    scouts: {
+      used: activeScouts.length,
+      max: limits.maxScouts,
+      active: activeScouts.map(scoutView),
+      queued: queueOrder(scouts.filter((j) => j.state === "queued" || j.state === "retry_wait")).map(scoutView),
+    },
     starved: starvationCandidates(list, typeof ctx.now === "number" ? ctx.now : Date.now()).map((j) => j.id),
   };
 }
@@ -640,6 +705,11 @@ module.exports = {
   priorityRank,
   resourceOf,
   isTerminal,
+  isScout,
+  prepComplete,
+  scoutScopeOk,
+  PREP_COMPLETE_STATES,
+  SCOUT_DOC_PREFIXES,
   checkTransition,
   canTransition,
   normalizePath,

@@ -94,6 +94,69 @@ test("admission allows light prep beside a builder and blocks heavy on the lock"
   assert.equal(decision.blocked.find((b) => b.id === "C:verify").code, "heavy_lock");
 });
 
+test("scouts are read-only, capped by maxScouts, and overlap a builder freely", () => {
+  const builder = job({ id: "A:implement", feature: "A", state: "running", owned: ["src/a.js"] });
+  const scouts = ["B", "C", "D"].map((f) =>
+    job({ id: `${f}:prep`, feature: f, phase: "prep", worker: "scout", owned: [`.agents/features/${f.toLowerCase()}/**`] })
+  );
+  const decision = lib.admission([builder, ...scouts], ctx({ limits: { maxScouts: 2 } }));
+  assert.deepEqual(
+    decision.admitted.map((a) => a.id),
+    ["B:prep", "C:prep"]
+  );
+  assert.equal(decision.blocked.find((b) => b.id === "D:prep").code, "max_scouts");
+
+  const off = lib.admission([scouts[0]], ctx({ limits: { maxScouts: 0 } }));
+  assert.equal(off.admitted.length, 0);
+  assert.equal(off.blocked[0].code, "max_scouts");
+});
+
+test("a scout cannot declare code writes", () => {
+  const bad = job({ id: "B:prep", feature: "B", phase: "prep", worker: "scout", owned: ["src/a.js"] });
+  const decision = lib.admission([bad], ctx());
+  assert.equal(decision.blocked[0].code, "scout_write_scope");
+  assert.equal(lib.scoutScopeOk(bad), false);
+  assert.equal(lib.scoutScopeOk(job({ phase: "prep", owned: [".agents/features/b/plan.md"] })), true);
+});
+
+test("an implement job waits for its own prep until the scout completes", () => {
+  const prep = job({
+    id: "B:prep",
+    feature: "B",
+    phase: "prep",
+    worker: "scout",
+    state: "running",
+    owned: [".agents/features/b/**"],
+  });
+  const impl = job({ id: "B:implement", feature: "B", phase: "implement", state: "queued", owned: ["src/b.js"] });
+  const blocked = lib.admission([prep, impl], ctx());
+  assert.equal(blocked.blocked.find((b) => b.id === "B:implement").code, "waiting_for_prep");
+
+  const completed = { ...prep, state: "ready" };
+  const ok = lib.admission([completed, impl], ctx());
+  assert.deepEqual(ok.admitted, [{ id: "B:implement", resource: "code" }]);
+});
+
+test("statusSummary exposes scout slots separately from builders", () => {
+  const running = job({
+    id: "B:prep",
+    feature: "B",
+    phase: "prep",
+    worker: "scout",
+    state: "running",
+    owned: [".agents/features/b/**"],
+    readOnly: true,
+    artifacts: [".agents/features/b/**"],
+  });
+  const queued = job({ id: "C:prep", feature: "C", phase: "prep", worker: "scout", state: "queued" });
+  const summary = lib.statusSummary([running, queued], ctx({ limits: { maxScouts: 1 } }));
+  assert.equal(summary.scouts.used, 1);
+  assert.equal(summary.scouts.max, 1);
+  assert.equal(summary.scouts.active[0].id, "B:prep");
+  assert.equal(summary.scouts.active[0].readOnly, true);
+  assert.equal(summary.scouts.queued[0].id, "C:prep");
+});
+
 test("provider funds pause stops every admission; red main stops landings only", () => {
   const queued = job({ id: "A:implement" });
   const ready = job({ id: "B:ready", feature: "B", phase: "ready", state: "ready" });

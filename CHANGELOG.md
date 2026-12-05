@@ -66,6 +66,8 @@
 
 ## Unreleased
 
+- Read-only scout parallelism (F-073 Phase 2 of F-068): `orchestrator scout --feature <id>` journals a light prep job scoped to `.agents/features/**` that may overlap a running builder without consuming a builder slot; admission caps scouts with `maxScouts` (default 2, `0` disables), refuses a scout that declares code writes (`scout_write_scope`), and holds a feature's `implement` job until its own prep reports complete (`waiting_for_prep`). `status` now reports scout slots and queued scouts, and `plan` marks prep as the scout phase. (F-073)
+
 - Added [docs/unified-runtime-roadmap.md](docs/unified-runtime-roadmap.md) and the `unified-runtime` backlog epic (`F-088`–`F-092`) defining the unified OpenCode + Antigravity CLI (`agy`) core-plus-adapter architecture and bootstrap-first roadmap.
 
 - Self-healing now supports bounded T0 repair and T1 assist preparation with an audit trail, a consecutive-failure breaker, and an in-flight kill switch; it does not auto-merge. (F-078)

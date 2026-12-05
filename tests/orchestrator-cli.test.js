@@ -88,6 +88,33 @@ test("enqueue validates handoff, QA plan and owned files before writing", () => 
   assert.equal(JSON.parse(land.stdout).job.feature, "F-1");
 });
 
+test("scout journals a read-only prep job scoped to feature docs", () => {
+  const dir = repo();
+  fs.mkdirSync(path.join(dir, ".agents", "features", "f-1"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".agents", "features", "f-1", "meta.json"), JSON.stringify({ id: "F-1" }));
+  fs.writeFileSync(path.join(dir, ".agents", "orchestrator.json"), JSON.stringify({ enabled: true }));
+
+  const dry = run(dir, ["scout", "--feature", "F-1", "--dry-run", "--json"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  assert.equal(JSON.parse(dry.stdout).owned[0], ".agents/features/f-1/**");
+
+  const ok = run(dir, ["scout", "--feature", "F-1", "--json"]);
+  assert.equal(ok.status, 0, ok.stderr);
+  const job = JSON.parse(ok.stdout).job;
+  assert.equal(job.id, "F-1:prep");
+  assert.equal(job.state, "queued");
+  assert.equal(job.worker, "scout");
+  assert.equal(job.readOnly, true);
+  assert.deepEqual(job.artifacts, [".agents/features/f-1/**"]);
+
+  const status = JSON.parse(run(dir, ["status", "--json"]).stdout);
+  assert.equal(status.scouts.queued[0].id, "F-1:prep");
+
+  const bad = run(dir, ["scout", "--feature", "F-2", "--owns", "src/a.js"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /feature docs/);
+});
+
 test("dry-run enqueue never creates a journal", () => {
   const dir = repo();
   const r = run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js", "--dry-run"]);

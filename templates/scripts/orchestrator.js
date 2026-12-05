@@ -141,6 +141,8 @@ function usage() {
       "  why <id|feature> [--json]     one reason code + sentence\n" +
       "  enqueue --feature <id> --owns \"glob, ...\" [--contracts \"...\"]\n" +
       "                                 validate + journal a ready job\n" +
+      "  scout --feature <id> [--owns \".agents/features/<slug>/**\"]\n" +
+      "                                 journal a read-only prep job (light slot)\n" +
       "  land [--feature <id>] [--dry-run]  single lander: finalize, CI, archive\n" +
       "  pause --reason funds|red-main|capacity [--detail \"...\"]\n" +
       "  resume\n\n" +
@@ -200,6 +202,7 @@ function cmdStatus(root, args) {
     counts: summary.counts,
     queue: summary.queue,
     ready: summary.ready,
+    scouts: summary.scouts,
     starved: summary.starved,
     capacity: {
       ok: ctx.capacity.ok,
@@ -309,6 +312,85 @@ function cmdEnqueue(root, args) {
       owned: plan.owned,
       contracts: plan.contracts,
       dependsOn: plan.dependsOn,
+    },
+    { now: Date.now() }
+  );
+  print({ created, job }, args.json);
+  return 0;
+}
+
+/* Resolve the feature-doc write surface for a scout. The slug is not derivable
+ * from the id alone, so prefer the folder whose meta.json names the feature and
+ * fall back to the lower-cased id. */
+function featureDocsGlob(root, id) {
+  const base = path.join(root, ".agents", "features");
+  try {
+    for (const name of fs.readdirSync(base)) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(base, name, "meta.json"), "utf8"));
+        const value = String(meta.id || meta.feature || "").toUpperCase();
+        if (value === id) return `.agents/features/${name}/**`;
+      } catch {
+        /* not a feature folder */
+      }
+    }
+  } catch {
+    /* no features dir yet */
+  }
+  return `.agents/features/${id.toLowerCase()}/**`;
+}
+
+function cmdScout(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator scout: --feature <id> is required.");
+    return 2;
+  }
+  const owned = (
+    args.owns
+      ? lib.normalizePath(args.owns).split(",")
+      : [featureDocsGlob(root, id)]
+  )
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const plan = {
+    feature: id,
+    worker: "scout",
+    phase: "prep",
+    state: "queued",
+    readOnly: true,
+    writes: "feature docs",
+    artifacts: owned,
+    owned,
+    priority: args.priority || "P3",
+    enabled,
+  };
+  if (!lib.scoutScopeOk(plan)) {
+    console.error("orchestrator scout: a scout may only write feature docs (.agents/features/**).");
+    return 2;
+  }
+  if (args.dryRun) {
+    print({ dryRun: true, ...plan }, args.json);
+    return 0;
+  }
+  if (!enabled) {
+    console.error("orchestrator scout: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const { job, created } = store.createJob(
+    root,
+    {
+      feature: id,
+      phase: "prep",
+      state: "queued",
+      priority: plan.priority,
+      worker: "scout",
+      readOnly: true,
+      writes: "feature docs",
+      artifacts: owned,
+      owned,
     },
     { now: Date.now() }
   );
@@ -444,6 +526,8 @@ function main() {
       return cmdWhy(root, args);
     case "enqueue":
       return cmdEnqueue(root, args);
+    case "scout":
+      return cmdScout(root, args);
     case "land":
       return cmdLand(root, args);
     case "pause":
@@ -466,4 +550,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { featureId, findRoot, readConfig, isEnabled, validateEnqueue, chooseLandJob };
+module.exports = { featureId, findRoot, readConfig, isEnabled, validateEnqueue, featureDocsGlob, chooseLandJob };
