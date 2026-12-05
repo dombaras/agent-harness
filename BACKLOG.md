@@ -70,7 +70,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
-| F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-103 | P2 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | feedback fb-ci-df2954bb · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
 | F-107 | P2 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | fb-ci-81f23b94 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47543423177 | ? |
 | F-055 | P3 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | tests/context-resume.test.js::the TUI plugin graph is ESM-only lists only context-resume entries; templates/.opencode/plugins/harness-version/tui.tsx imports ./version.mjs (clean today) | ? |
@@ -197,6 +196,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | shipped |
 | F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | shipped |
 | F-112 | ? | [heal:doctor:1139ee73] [doctor] harness drift: 3 file(s) (product/T0) | healed 2026-12-05: update repaired stale manifest (794a489, manifest-only); doctor drift 0; F-112 tests 3/3 |
+| F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | healed 2026-12-05: test:governance backfilled Dispatch log sections in 6 historical handoffs; process gate 18/18 green |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
