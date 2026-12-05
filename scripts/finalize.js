@@ -129,11 +129,11 @@ function findHandoff(feature) {
 
 /* Is `rel` untracked in `dir`? (A committed handoff is history, never moved.) */
 function isUntracked(dir, rel) {
-  const res = spawnSync("git", ["-C", dir, "status", "--porcelain", "--", rel], { encoding: "utf8" });
+  const res = spawnSync("git", ["-C", dir, "status", "--porcelain", "--ignored", "--", rel], { encoding: "utf8" });
   if (res.status !== 0) return false;
   return String(res.stdout || "")
     .split(/\r?\n/)
-    .some((l) => /^\?\?\s/.test(l));
+    .some((l) => /^(\?\?|!!)\s/.test(l));
 }
 
 /* This feature's tail files in `dir`: its handoff, its QA plan, and every file
@@ -507,6 +507,22 @@ function foreignWipMessage(feature, others, foreign) {
   );
 }
 
+/* Force-add this feature's tail files. The harness source checkout ignores the
+ * root `/.agents/` deployment, so a brand-new feature doc, QA plan, or handoff
+ * is invisible to `git status` and `git ls-files --others --exclude-standard`.
+ * The tail is intentional documentation, so finalize stages it explicitly. */
+function forceAddTail(feature, opts = {}) {
+  const dir = opts.root ? path.resolve(opts.root) : path.resolve(root);
+  const added = [];
+  for (const rel of tailFilesIn(dir, feature)) {
+    if (!fs.existsSync(path.join(dir, rel))) continue;
+    const res = spawnSync("git", ["add", "-f", "--", rel], { cwd: dir, encoding: "utf8" });
+    if (res.status !== 0) return { ok: false, added, error: String(res.stderr || "").trim() };
+    added.push(rel);
+  }
+  return { ok: true, added };
+}
+
 /* Stage the finalization tail without `git add -A`.
  *
  * - tracked changes (`git add -u`) are the feature's own edits;
@@ -558,6 +574,13 @@ function stageTail(feature, opts = {}) {
       continue;
     }
     if (!run("git", ["add", "--", rel], { cwd: root })) return { ok: false, blocked };
+  }
+
+  // Ignored tail files are invisible to the sweep above; stage them explicitly.
+  const forced = forceAddTail(feature);
+  if (!forced.ok) {
+    console.error(`\n[finalize] could not stage the feature tail: ${forced.error}`);
+    return { ok: false, blocked };
   }
 
   // A tracked BACKLOG.md diff with the board service enabled is the same
@@ -792,10 +815,13 @@ function main() {
   //    here is migrated first — this checkout can only commit what it holds.
   syncTail(feature);
   deriveDispatchLog(feature);
+  const tailPresent = tailFilesIn(root, feature).filter((rel) => fs.existsSync(path.join(root, rel)));
   const dirty = dirtyEntries();
-  if (dirty.length) {
+  if (dirty.length || tailPresent.length) {
+    const listed = new Set(dirty);
+    for (const rel of tailPresent) listed.add(`?? ${rel}`);
     console.log(
-      `\n[finalize] committing the finalization tail:\n` + dirty.map((l) => `      ${l}`).join("\n")
+      `\n[finalize] committing the finalization tail:\n` + [...listed].map((l) => `      ${l}`).join("\n")
     );
     const staged = stageTail(feature, { includeBlocked: args["include-blocked"] });
     if (!staged.ok) return fail("finalize: the finalization tail is not safe to stage — see above.");
@@ -843,4 +869,13 @@ if (require.main === module) {
   }
 }
 
-module.exports = { featureFromBranch, handoffOutcome, syncTail, tailFilesIn, deriveDispatchLog, orphanHandoffs, worktreePaths };
+module.exports = {
+  featureFromBranch,
+  handoffOutcome,
+  syncTail,
+  tailFilesIn,
+  forceAddTail,
+  deriveDispatchLog,
+  orphanHandoffs,
+  worktreePaths,
+};

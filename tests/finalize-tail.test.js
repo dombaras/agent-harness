@@ -21,7 +21,7 @@ function git(cwd, ...args) {
   return String(res.stdout || "").trim();
 }
 
-function fixture() {
+function fixture(opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-finalize-tail-"));
   const origin = path.join(dir, "origin.git");
   const main = path.join(dir, "main");
@@ -37,6 +37,12 @@ function fixture() {
   git(main, "commit", "-qm", "base");
   git(main, "remote", "add", "origin", origin);
   git(main, "push", "-qu", "origin", "main");
+  if (opts.ignoreAgents) {
+    // The harness source checkout ignores its dogfood `/.agents/` deployment.
+    fs.writeFileSync(path.join(main, ".gitignore"), "/.agents/\n");
+    git(main, "add", ".gitignore");
+    git(main, "commit", "-qm", "ignore dogfood .agents");
+  }
   git(main, "worktree", "add", "-q", wt, "-b", "f-110");
   return { dir, main, wt };
 }
@@ -70,6 +76,26 @@ test("syncTail moves untracked feature docs, QA plan and handoff from the shared
   assert.match(status, /\?\? \.agents\/qa-plans\/F-110\.md/);
   assert.match(status, /\?\? \.agents\/handoffs\/F-110\.md/);
   assert.strictEqual(git(f.main, "status", "--porcelain"), "", "shared checkout has no leftover tail");
+});
+
+test("an ignored dogfood tail is migrated and force-added", (t) => {
+  const f = fixture({ ignoreAgents: true });
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  // A persona wrote the plan in the shared checkout; the landing checkout has
+  // its own ignored copy. Both are invisible to plain `git status`.
+  fs.mkdirSync(path.join(f.main, ".agents", "features", "F-110"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "features", "F-110", "plan.md"), "shared plan\n");
+  fs.mkdirSync(path.join(f.wt, ".agents", "features", "F-110"), { recursive: true });
+  fs.writeFileSync(path.join(f.wt, ".agents", "features", "F-110", "plan.md"), "landing plan\n");
+
+  const moved = finalize.syncTail("F-110", { root: f.wt, worktrees: [f.main, f.wt] });
+  assert.strictEqual(moved.length, 0, "the landing copy wins; the shared copy is left alone");
+  assert.strictEqual(fs.readFileSync(path.join(f.wt, ".agents", "features", "F-110", "plan.md"), "utf8"), "landing plan\n");
+
+  const forced = finalize.forceAddTail("F-110", { root: f.wt });
+  assert.strictEqual(forced.ok, true, forced.error);
+  assert.deepStrictEqual(forced.added, [".agents/features/F-110/plan.md"]);
+  assert.match(git(f.wt, "diff", "--cached", "--name-only"), /^\.agents\/features\/F-110\/plan\.md$/m);
 });
 
 test("syncTail is idempotent, case-insensitive and never overwrites the landing copy", (t) => {
