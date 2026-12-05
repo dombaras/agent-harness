@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | .agents/handoffs/F-109.md |
+| F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | .agents/handoffs/F-109.md (worktree: ../.worktrees/agent-harness/f-109; branch: f-109) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
