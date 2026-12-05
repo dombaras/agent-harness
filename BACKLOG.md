@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-108 | ? | T1 repair can weaken an in-place assertion and add a QA-plan waiver instead of fixing product code (F-099 live drill finding) | .agents/handoffs/F-108.md (worktree: ../.worktrees/agent-harness/f-108; branch: f-108) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -74,7 +75,6 @@ Sorted by priority (P1 → P4).
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-103 | P2 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | feedback fb-ci-df2954bb · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
 | F-107 | P2 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | fb-ci-81f23b94 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47543423177 | ? |
-| F-108 | P2 | ? | T1 repair can weaken an in-place assertion and add a QA-plan waiver instead of fixing product code (F-099 live drill finding) | .agents/qa-runs/F-099/opencode-drill.json §first_attempt: first opencode drill changed assert.equal(1,2) -> assert.equal(1,1) and added a waived: line to .agents/qa-plans/F-099.md; clean code-defect fixture verified on both CLIs. | ? |
 | F-055 | P3 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | tests/context-resume.test.js::the TUI plugin graph is ESM-only lists only context-resume entries; templates/.opencode/plugins/harness-version/tui.tsx imports ./version.mjs (clean today) | ? |
 | F-016 | P4 | ? | Document the 2.3.2 CLI/config additions the harness docs miss: `opencode plugin` (list/add/check/update/remove), `opencode stats` (--tools/--cost/--json), the top-level `plugins` config key, and the MCP server `protocol` field. | docs/opencode-v2.3-compat-scan.md §G4; `opencode plugin --help`; `opencode stats --help`; @opencode/schema@2.3.2 config.plugin | ? |
 | F-017 | P4 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | docs/opencode-v2.3-compat-scan.md §G5; `opencode stats --help` | ? |
