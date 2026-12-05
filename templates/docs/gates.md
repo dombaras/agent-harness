@@ -88,8 +88,13 @@ exists. It also re-derives Phase 2 triage decisions: rerun-once flake quarantine
 (owner, expiry, and hardening row), the high-risk approval artifact, the bounded
 reproduce-first prompt, escalation template, diagnosis scaffold, and the
 `run --feedback` stop boundary. A missing policy or ledger is a warning, not a
-failure. **Satisfy:** keep the policy within budget and the fixture truth table
-correct. **Waive:** none — the fixtures are the contract.
+failure. Phase 4 also evaluates the fixture table with mutation probes
+(infra-as-product, flake-as-fix, high-risk-auto), validates lesson completeness
+and playbook markers/fields/cap, and checks bounded feedback health. A missing
+ledger emits a warning because a clean project may not have captured a signal.
+**Satisfy:** keep the policy within budget and the fixture truth table correct.
+**Waive:** none — the fixtures are the contract. See
+[`docs/feedback-loop.md`](feedback-loop.md) for the learning and measurement flow.
 
 ## `test:concurrency` — cross-session working-tree guard
 `node scripts/qa/check-concurrency.js`
