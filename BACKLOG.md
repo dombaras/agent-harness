@@ -71,7 +71,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
 | F-103 | P2 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | feedback fb-ci-df2954bb · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
-| F-107 | P2 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | fb-ci-81f23b94 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47543423177 | ? |
 | F-055 | P3 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | tests/context-resume.test.js::the TUI plugin graph is ESM-only lists only context-resume entries; templates/.opencode/plugins/harness-version/tui.tsx imports ./version.mjs (clean today) | ? |
 | F-016 | P4 | ? | Document the 2.3.2 CLI/config additions the harness docs miss: `opencode plugin` (list/add/check/update/remove), `opencode stats` (--tools/--cost/--json), the top-level `plugins` config key, and the MCP server `protocol` field. | docs/opencode-v2.3-compat-scan.md §G4; `opencode plugin --help`; `opencode stats --help`; @opencode/schema@2.3.2 config.plugin | ? |
 | F-017 | P4 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | docs/opencode-v2.3-compat-scan.md §G5; `opencode stats --help` | ? |
@@ -197,6 +196,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | shipped |
 | F-112 | ? | [heal:doctor:1139ee73] [doctor] harness drift: 3 file(s) (product/T0) | healed 2026-12-05: update repaired stale manifest (794a489, manifest-only); doctor drift 0; F-112 tests 3/3 |
 | F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | healed 2026-12-05: test:governance backfilled Dispatch log sections in 6 historical handoffs; process gate 18/18 green |
+| F-107 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | stale 2026-12-05: failing byte-identical worker/runtime tests pass on main; CI green @ 24540f4 |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
