@@ -89,13 +89,20 @@ Persona enforcement (`F-089`) is pulled forward right after the minimal hook-sta
   - Upgrade `agent-harness run --agent agy` with `--output-format stream-json` for structured failure classification (`isTechnicalFailure` in [run-loop-core.mjs](../scripts/qa/run-loop-core.mjs)) and clean phase resets.
 - **Done =** Live multi-phase smoke runs on both `agent-harness run --agent agy` and `agent-harness run --agent opencode` cross a budget boundary, write `.agents/context-resume.json`, resume cleanly, and emit matching `.agents/guard-events.jsonl` telemetry.
 
-### Phase 5 (`F-092`, `v0.9.0`, P2) — Dual-Runtime Self-Healing & Parallel Delivery
+### Phase 5a (`F-092`, `v0.8.8`, P2, done) — Runtime-Pluggable T1 Dispatch
 
 - **Depends on:** `F-091`, `F-080`
+- **Shipped:**
+  - Runtime choice, argv shaping, quota classification, and failover consent are pure functions in [heal-act.js](../scripts/qa/heal-act.js); `heal run --agent opencode|agy|auto` dispatches one bounded repair in an isolated `heal/<id>` worktree.
+  - The item's own playbook command is re-run in the worktree and only exit 0 reaches `verified`; T1 still stops at the human approval gate with a full audit trail.
+  - `auto` is the only failover consent and only on a quota/funds stop; every technical failure stops, and the default path stays prepare-only.
+- **Done =** Deterministic stub drill proves red→green, quota-only failover, and the approval stop; live model parity is the 5b oracle.
+
+### Phase 5b (`F-099`, `v0.9.0`, P2) — Parallel Delivery & Live Dual-CLI Drill
+
+- **Depends on:** `F-092` (5a dispatch contract), `F-091`, `F-073`
 - **Scope:**
-  - Build on closed `F-080` (real gate/doctor/nightly signal producers) and [self-healing.md](./self-healing.md) Phases 0–2.
-  - Make T1 repair dispatch in [heal-act.js](../scripts/qa/heal-act.js) runtime-pluggable (`--agent opencode|agy|auto`), supporting headless `agy -p --output-format json --json-schema` in isolated `heal/<id>` worktrees with explicit quota failover (never silent).
-  - Integrate [orchestrator-lib.js](../scripts/qa/orchestrator-lib.js) (`F-073`) with `agy` `/swarm` & `run_workflow` workers under `capacity-lib.js` and dual scheduling (systemd nightly timer + `agy` `schedule`).
+  - Integrate [orchestrator-lib.js](../scripts/qa/orchestrator-lib.js) (`F-073`) with `agy` `/swarm` & `run_workflow` workers under `capacity-lib.js`, with dual scheduling (systemd nightly timer + `agy` `schedule`).
 - **Done =** End-to-end live drill on both `agy` and `opencode`: inject a real failing test → `heal watch` dedupes & routes → prepares isolated `heal/<id>` worktree → executes bounded T1 repair → verifies red→green + `test:wiring`/`test:qa-plan` → stops at human approval gate with full audit trail.
 
 ---

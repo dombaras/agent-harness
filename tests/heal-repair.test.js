@@ -39,13 +39,220 @@ function tempProject(policy = { mode: "auto" }) {
   return { root, store: path.join(root, "store"), cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-function runCli(ctx, args) {
+function runCli(ctx, args, env = {}) {
   return spawnSync(process.execPath, [CLI, ...args, "--root", ctx.root, "--heal-dir", ctx.store], {
     cwd: ctx.root,
     encoding: "utf8",
-    env: { ...process.env, AGENT_HARNESS_HEAL_DIR: "" },
+    env: { ...process.env, AGENT_HARNESS_HEAL_DIR: "", ...env },
   });
 }
+
+/* ------------------------------------------------ F-092 runtime-pluggable T1 */
+
+function stubBin(dir, name, body) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, name);
+  fs.writeFileSync(file, `#!/usr/bin/env node\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+function gitSeed(ctx) {
+  const git = (args) => spawnSync("git", args, { cwd: ctx.root, encoding: "utf8" });
+  assert.equal(git(["init"]).status, 0);
+  git(["config", "user.email", "heal@example.com"]);
+  git(["config", "user.name", "heal test"]);
+  fs.writeFileSync(path.join(ctx.root, "check.js"), 'process.exit(require("fs").existsSync("fixed.txt") ? 0 : 1);\n');
+  fs.writeFileSync(path.join(ctx.root, "README.md"), "product\n");
+  assert.equal(git(["add", "--", "check.js", "README.md"]).status, 0);
+  assert.equal(git(["commit", "-m", "seed"]).status, 0);
+  return git;
+}
+
+const PATCH_PLAYBOOK = {
+  name: "patch",
+  action: "patch",
+  command: ["node", "check.js"],
+  timeout_sec: 30,
+  sha256: "a".repeat(64),
+  enabled: true,
+};
+const REPAIR_POLICY = { repair: { max_runtime_sec: 60, kill_poll_sec: 1 } };
+
+function t1Item(ctx, overrides = {}) {
+  return seedItem(ctx, {
+    id: "heal-gate-t1",
+    signature: "sig-t1",
+    sig8: "t1t1t1t1",
+    class: "product",
+    tier: "T1",
+    playbook: "patch",
+    state: "planned",
+    ...overrides,
+  });
+}
+
+test("runtime choice, argv, quota classification and state entry are pure", () => {
+  assert.deepEqual(ACT.resolveRepairRuntime(undefined), { requested: "opencode", order: ["opencode"], failover: false });
+  assert.deepEqual(ACT.resolveRepairRuntime("agy"), { requested: "agy", order: ["agy"], failover: false });
+  assert.deepEqual(ACT.resolveRepairRuntime("auto"), { requested: "auto", order: ["opencode", "agy"], failover: true });
+  assert.deepEqual(ACT.resolveRepairRuntime(undefined, { repair: { agent: "agy" } }).order, ["agy"]);
+  assert.throws(() => ACT.resolveRepairRuntime("nope"), /invalid agent/);
+
+  const oc = ACT.buildRepairInvocation("opencode", { prompt: "P", model: "m" });
+  assert.deepEqual(oc.args, ["run", "-m", "m", "P"]);
+  const ag = ACT.buildRepairInvocation("agy", { prompt: "P", schemaPath: "s.json" });
+  assert.deepEqual(ag.args, ["-p", "P", "--output-format", "json", "--json-schema", "s.json"]);
+  assert.throws(() => ACT.buildRepairInvocation("other"), /unknown repair runtime/);
+
+  assert.equal(ACT.classifyRepairResult({ ok: true }).outcome, "passed");
+  assert.equal(ACT.classifyRepairResult({ ok: false, exit_code: 1, stderr: "insufficient balance" }).outcome, "quota");
+  assert.equal(ACT.classifyRepairResult({ ok: false, exit_code: 1, stderr: "ECONNREFUSED" }).outcome, "technical");
+  assert.equal(ACT.classifyRepairResult({ ok: false, aborted: true }).outcome, "aborted");
+  assert.equal(ACT.classifyRepairResult({ ok: false, timed_out: true }).outcome, "timeout");
+
+  assert.equal(ACT.enterAttempting("classified"), "attempting");
+  assert.equal(ACT.enterAttempting("detected"), "attempting");
+  assert.equal(ACT.enterAttempting("escalated"), "attempting");
+  assert.throws(() => ACT.enterAttempting("verified"), /cannot dispatch/);
+  assert.deepEqual(ACT.parseRepairAgentResult("agy", 'noise\n{"result":"repaired"}'), { result: "repaired" });
+});
+
+test("dispatchT1: explicit runtime repairs red->green in the isolated worktree", async () => {
+  const ctx = tempProject({ mode: "assist" });
+  try {
+    const git = gitSeed(ctx);
+    const bin = stubBin(path.join(ctx.root, ".bins"), "opencode", 'require("fs").writeFileSync("fixed.txt", "x");');
+    const item = t1Item(ctx);
+    const out = await ACT.dispatchT1(ctx.root, item, PATCH_PLAYBOOK, REPAIR_POLICY, {
+      agent: "opencode", bins: { opencode: bin }, now: NOW, healDir: ctx.store,
+    });
+    assert.equal(out.verified, true, JSON.stringify(out));
+    assert.equal(out.runtime, "opencode");
+    assert.equal(out.item.state, "verified");
+    assert.equal(out.item.outcome, "verified");
+    assert.ok(fs.existsSync(path.join(out.worktree, "fixed.txt")));
+    assert.equal(fs.existsSync(path.join(ctx.root, "fixed.txt")), false, "main checkout untouched");
+    assert.equal(git(["diff", "--quiet"]).status, 0, "product files unchanged");
+
+    const audit = readAudit(ctx);
+    assert.ok(audit.some((e) => e.kind === "dispatch_start" && e.runtime === "opencode" && e.prompt_sha256));
+    const end = audit.find((e) => e.kind === "dispatch_end");
+    assert.equal(end.verification.ok, true);
+    assert.deepEqual(end.verification.argv, ["node", "check.js"]);
+    assert.equal(end.failover_used, false);
+    assert.equal(STORE.readState(ctx.root, { healDir: ctx.store }).items[0].state, "verified");
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("dispatchT1 auto fails over only on a quota stop and verifies with agy", async () => {
+  const ctx = tempProject({ mode: "assist" });
+  try {
+    gitSeed(ctx);
+    const bins = path.join(ctx.root, ".bins");
+    const quota = stubBin(bins, "opencode", 'console.error("insufficient balance"); process.exit(1);');
+    const fix = stubBin(bins, "agy", 'require("fs").writeFileSync("fixed.txt", "x");');
+    const out = await ACT.dispatchT1(ctx.root, t1Item(ctx), PATCH_PLAYBOOK, REPAIR_POLICY, {
+      agent: "auto", bins: { opencode: quota, agy: fix }, now: NOW, healDir: ctx.store,
+    });
+    assert.equal(out.verified, true, JSON.stringify(out));
+    assert.equal(out.runtime, "agy");
+    assert.deepEqual(out.failover, { from: "opencode", reason: "quota" });
+    const audit = readAudit(ctx);
+    assert.equal(audit.filter((e) => e.kind === "dispatch_failover").length, 1);
+    assert.deepEqual(audit.filter((e) => e.kind === "dispatch_start").map((e) => e.runtime), ["opencode", "agy"]);
+    assert.equal(audit.find((e) => e.kind === "dispatch_end").failover_used, true);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("dispatchT1 stops on quota without explicit auto, and never fails over technically", async () => {
+  const ctx = tempProject({ mode: "assist" });
+  try {
+    gitSeed(ctx);
+    const bins = path.join(ctx.root, ".bins");
+    const quota = stubBin(bins, "opencode", 'console.error("insufficient balance"); process.exit(1);');
+    const fix = stubBin(bins, "agy", 'require("fs").writeFileSync("fixed.txt", "x");');
+    const pinned = await ACT.dispatchT1(ctx.root, t1Item(ctx), PATCH_PLAYBOOK, REPAIR_POLICY, {
+      agent: "opencode", bins: { opencode: quota, agy: fix }, now: NOW, healDir: ctx.store,
+    });
+    assert.equal(pinned.verified, false);
+    assert.equal(pinned.item.state, "escalated");
+    assert.equal(pinned.runtime, "opencode");
+    assert.equal(pinned.failover, null);
+    assert.equal(fs.existsSync(path.join(pinned.worktree, "fixed.txt")), false);
+    assert.equal(readAudit(ctx).some((e) => e.kind === "dispatch_failover"), false);
+
+    const ctx2 = tempProject({ mode: "assist" });
+    try {
+      gitSeed(ctx2);
+      const bins2 = path.join(ctx2.root, ".bins");
+      const technical = stubBin(bins2, "opencode", 'console.error("ECONNREFUSED"); process.exit(1);');
+      const fix2 = stubBin(bins2, "agy", 'require("fs").writeFileSync("fixed.txt", "x");');
+      const auto = await ACT.dispatchT1(ctx2.root, t1Item(ctx2), PATCH_PLAYBOOK, REPAIR_POLICY, {
+        agent: "auto", bins: { opencode: technical, agy: fix2 }, now: NOW, healDir: ctx2.store,
+      });
+      assert.equal(auto.verified, false);
+      assert.equal(auto.item.state, "escalated");
+      assert.equal(auto.runtime, "opencode");
+      assert.equal(readAudit(ctx2).some((e) => e.kind === "dispatch_failover"), false);
+      assert.equal(fs.existsSync(path.join(auto.worktree, "fixed.txt")), false, "agy never ran");
+    } finally {
+      ctx2.cleanup();
+    }
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("heal run refuses an unknown --agent before acting", () => {
+  const ctx = tempProject({ mode: "auto", risk: { auto_tiers: ["T0"] } });
+  try {
+    playbook(ctx, "rerun", ["node", "-e", "process.exit(0)"]);
+    seedItem(ctx);
+    const res = runCli(ctx, ["run", "--json", "--agent", "bogus", "--no-board"]);
+    assert.equal(res.status, 2, res.stdout || res.stderr);
+    assert.match(res.stdout, /invalid agent/);
+    assert.equal(readAudit(ctx).length, 0);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("heal run --agent dispatches a CLI T1 repair and stays human-gated", () => {
+  const ctx = tempProject({ mode: "assist" });
+  try {
+    gitSeed(ctx);
+    playbook(ctx, "patch", ["node", "check.js"]);
+    seedItem(ctx, {
+      id: "heal-gate-t1",
+      signature: "sig-t1",
+      sig8: "t1t1t1t1",
+      class: "product",
+      tier: "T1",
+      playbook: "patch",
+      state: "classified",
+      files: ["src/a.js"],
+    });
+    const bins = path.join(ctx.root, ".bins");
+    stubBin(bins, "opencode", 'const a = process.argv.slice(2); if (a[0] !== "run") process.exit(1); require("fs").writeFileSync("fixed.txt", "x");');
+    const res = runCli(ctx, ["run", "--json", "--no-board", "--no-write", "--agent", "opencode"], {
+      PATH: `${bins}${path.delimiter}${process.env.PATH || ""}`,
+    });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const out = JSON.parse(res.stdout);
+    assert.equal(out.repair.status, "dispatched", JSON.stringify(out.repair));
+    assert.equal(out.repair.runtime, "opencode");
+    assert.equal(out.repair.verified, true);
+    assert.equal(out.repair.state, "verified");
+    assert.equal(fs.existsSync(path.join(ctx.root, "fixed.txt")), false);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
 
 function playbook(ctx, action, command, extra = "") {
   const dir = path.join(ctx.root, ".agents", "playbooks");

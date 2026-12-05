@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.8 — 2026-12-05
+
+- Unified runtime Phase 5a (runtime-pluggable T1 heal dispatch): `heal run --agent opencode|agy|auto` now dispatches one bounded headless repair in the isolated `heal/<id>` worktree, re-runs the item's own playbook command there, and only an exit-0 re-run moves the item to `verified`; the audit records the runtime, any failover, the worktree, and the verification evidence. `auto` is the only failover consent and only for a quota/funds stop — every technical failure ends the attempt, and the default path stays prepare-only with no model call. Phase 5b (orchestrator `agy` workers, dual scheduler, live dual-CLI drill) is tracked as `F-099` under `0.9.0`. (F-092)
+
 ## 0.8.7 — 2026-12-04
 
 - Closed the feedback learning loop: resolved lessons now require cause, fix, and a guard (with regression tests for product/security fixes); added a curated, reviewed playbook, fixture evaluation with mutation probes, and outcome/learning metrics. Bounded feedback health now appears in `orient` and `doctor`; registered the feedback flow in the flow map, extracted the learning CLI into `qa/feedback-learn.js` to stay below the 1,000-line quality cap, and refreshed deployed mirrors. (F-069, `cfdbfd4`, `7b85406`)

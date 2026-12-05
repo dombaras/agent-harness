@@ -77,6 +77,8 @@ function parseArgs(argv) {
     else if (a === "--since") args.since = argv[++i];
     else if (a.startsWith("--runtime=")) args.runtime = a.slice(10);
     else if (a === "--runtime") args.runtime = argv[++i];
+    else if (a.startsWith("--agent=")) args.agent = a.slice(8);
+    else if (a === "--agent") args.agent = argv[++i];
     else if (a === "--no-telemetry") args.noTelemetry = true;
     else if (a.startsWith("--")) args[a.slice(2)] = true;
     else args._.push(a);
@@ -546,6 +548,8 @@ async function repairPass(root, policy, args, now = Date.now()) {
   if (args.noRepair) return { status: "disabled", reason: "--no-repair" };
   if (policy.mode === "off" || policy.mode === "observe") return { status: "read-only", reason: `mode ${policy.mode} never repairs` };
   if (policy.kill_switch) return { status: "refused", reason: "kill switch is engaged" };
+  /* A typo in the runtime choice refuses before any work is done. */
+  if (args.agent) healAct.resolveRepairRuntime(args.agent, policy);
 
   let state = store.readState(root, storeOpts(args));
   const open = state.items.filter((it) => !["closed", "quarantined"].includes(it.state));
@@ -595,6 +599,28 @@ async function repairPass(root, policy, args, now = Date.now()) {
       };
     }
     if (decision.kind === "prepare") {
+      /* The default stays the human-approval stop. Only an explicit `--agent`
+       * runs a model, and it still ends at `verified`/`escalated` for a human. */
+      if (args.agent) {
+        const playbook = books.byAction[decision.action] || null;
+        const result = await healAct.dispatchT1(root, item, playbook, policy, {
+          ...storeOpts(args), now, agent: args.agent, state, shouldAbort: repairShouldAbort(root),
+        });
+        if (result.refused) return { status: "refused", reason: result.refused, decision };
+        return {
+          status: "dispatched",
+          action: "dispatch",
+          runtime: result.runtime,
+          verified: result.verified === true,
+          outcome: result.item.outcome,
+          item: result.item.id,
+          state: result.item.state,
+          worktree: result.worktree,
+          handoff: result.handoff,
+          failover: result.failover || null,
+          verification: result.verification || null,
+        };
+      }
       const result = healAct.prepareT1(root, item, policy, { ...storeOpts(args), now });
       if (result.refused) return { status: "refused", reason: result.refused, decision };
       return { status: "prepared", action: "patch", item: result.item.id, worktree: result.worktree, handoff: result.handoff, error: result.error };
@@ -774,11 +800,15 @@ async function cmdRun(root, args) {
       top_driver: report.top_driver,
       repair,
     };
-    const code = repair.status === "refused" ? 2 : repair.status === "attempted" && repair.outcome !== "resolved" ? 1 : 0;
+    const code = repair.status === "refused" ? 2
+      : repair.status === "dispatched" ? (repair.verified ? 0 : 1)
+        : repair.status === "attempted" && repair.outcome !== "resolved" ? 1 : 0;
     if (args.json) return { code, out: JSON.stringify(out, null, 2) };
     const repairLine = repair.status === "attempted"
       ? `  repair: ${repair.action} ${repair.outcome} (exit ${repair.exit_code}, ${repair.duration_ms}ms)`
-      : repair.status === "prepared"
+      : repair.status === "dispatched"
+        ? `  repair: ${repair.runtime} ${repair.outcome}${repair.verified ? " (verified in worktree)" : ` — ${repair.worktree}`}`
+        : repair.status === "prepared"
         ? `  repair: T1 prepared — ${repair.worktree || repair.error}`
         : repair.status === "quarantined"
           ? `  repair: quarantined ${repair.item}`
@@ -882,11 +912,14 @@ function help() {
     "  playbook   list|validate|show .agents/playbooks/*.md",
     "",
     "Auto repair executes allowlisted T0 playbook commands only. Assist prepares",
-    "an isolated T1 worktree + handoff. T2/T3 never act; the loop never auto-lands.",
+    "an isolated T1 worktree + handoff; --agent opencode|agy|auto dispatches one",
+    "bounded model repair there and verifies the playbook before `verified`.",
+    "T2/T3 never act; the loop never auto-lands.",
     "Not yet implemented (documented refusal): improve (phase 4).",
     "Flags: --json --dry-run --no-write --no-repair --once --interval=5m --max-polls=N",
-    "       --no-board --board-root <dir> --root <dir> --heal-dir <dir> --since=14d",
-    "       --allow-planned-sources --unit-dir <dir> --with-nightly --no-systemctl",
+    "       --agent opencode|agy|auto --no-board --board-root <dir> --root <dir>",
+    "       --heal-dir <dir> --since=14d --allow-planned-sources --unit-dir <dir>",
+    "       --with-nightly --no-systemctl",
     "Exit: 0 handled/healthy, 1 needs work, 2 invalid/refused.",
   ].join("\n");
 }

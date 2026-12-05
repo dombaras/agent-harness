@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-092 | unified-runtime | Unified runtime Phase 5 (dual-runtime self-healing & parallel delivery): make heal-act.js T1 repair dispatch runtime-pluggable (--agent opencode/agy/auto with agy -p --json-schema and explicit quota failover), integrate orchestrator-lib.js (F-073) with agy /swarm & run_workflow workers under capacity-lib.js, and prove a live red-to-green E2E drill on both CLIs. | .agents/handoffs/F-092.md (worktree: ../.worktrees/agent-harness/f-092; branch: f-092) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -184,6 +183,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-080 | ? | Self-healing loop closure — make every watched source real: write the gates ledger and doctor artifact, install the nightly timer, schedule heal run+watch per repo (agent-harness + LibraryOS), implement or explicitly drop the declared sources (ci/uat/session), and prove one real red -> one deduped routed item end-to-end so 'healthy' is never vacuous. | shipped |
 | F-093 | unified-runtime | Optimize agy token usage: fix Context Guard band re-injection oscillation and add agy /compact guidance, then tune agy default model and persona routing | shipped |
 | F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | shipped |
+| F-092 | unified-runtime | Unified runtime Phase 5 (dual-runtime self-healing & parallel delivery): make heal-act.js T1 repair dispatch runtime-pluggable (--agent opencode/agy/auto with agy -p --json-schema and explicit quota failover), integrate orchestrator-lib.js (F-073) with agy /swarm & run_workflow workers under capacity-lib.js, and prove a live red-to-green E2E drill on both CLIs. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
