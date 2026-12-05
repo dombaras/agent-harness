@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-094 | ? | Finalize/check-diagnosis bug: check-diagnosis --feature <id> exits 2 when the feature has no .agents/features/<slug>/ directory (legacy/board-only features), so finalize refuses every such feature with 'incomplete diagnosis' even though nothing is declared diagnostic; it should warn and pass like a legacy no-meta feature (or finalize should skip the check when no feature dir exists). | .agents/handoffs/F-094.md (worktree: ../.worktrees/agent-harness/f-094; branch: f-094) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -187,6 +186,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-069 | ? | F-050 Phase 4 — learn & measure: curated reviewed playbook, lesson capture tied to a regression test, eval fixtures that fail on a triage regression, and bounded loop health in orient/doctor | shipped |
 | F-092 | unified-runtime | Unified runtime Phase 5 (dual-runtime self-healing & parallel delivery): make heal-act.js T1 repair dispatch runtime-pluggable (--agent opencode/agy/auto with agy -p --json-schema and explicit quota failover), integrate orchestrator-lib.js (F-073) with agy /swarm & run_workflow workers under capacity-lib.js, and prove a live red-to-green E2E drill on both CLIs. | shipped |
 | F-073 | parallel-orchestration | Parallel orchestrator Phases 2-4: read-only scout parallelism, second builder on disjoint contracts (trial merge + schema lock), adaptive AIMD admission, coalesced UAT deploy, orchestrate report + 5-feature pilot | shipped |
+| F-094 | ? | Finalize/check-diagnosis bug: check-diagnosis --feature <id> exits 2 when the feature has no .agents/features/<slug>/ directory (legacy/board-only features), so finalize refuses every such feature with 'incomplete diagnosis' even though nothing is declared diagnostic; it should warn and pass like a legacy no-meta feature (or finalize should skip the check when no feature dir exists). | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

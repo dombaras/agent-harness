@@ -245,3 +245,29 @@ test("check-diagnosis passes a complete bug diagnosis and ignores legacy feature
   assert.match(res.stdout, /F-100: diagnosis confirmed/);
   assert.match(res.stdout, /f-001-legacy: legacy feature/);
 });
+
+test("check-diagnosis treats an unknown --feature as pass under --allow-missing (F-094)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "diagnosis-missing-"));
+  const script = path.join(__dirname, "..", "templates/scripts/qa/check-diagnosis.js");
+
+  // A board-only id (finalize's caller) has no feature directory at all.
+  const strict = spawnSync(process.execPath, [script, "--root", root, "--feature", "F-404"], { encoding: "utf8" });
+  assert.equal(strict.status, 2, strict.stdout + strict.stderr);
+
+  const allowed = spawnSync(
+    process.execPath,
+    [script, "--root", root, "--feature", "F-404", "--allow-missing"],
+    { encoding: "utf8" }
+  );
+  assert.equal(allowed.status, 0, allowed.stdout + allowed.stderr);
+  assert.match(allowed.stdout, /no feature metadata for F-404/);
+
+  const json = spawnSync(
+    process.execPath,
+    [script, "--root", root, "--feature", "F-404", "--allow-missing", "--json"],
+    { encoding: "utf8" }
+  );
+  const doc = JSON.parse(json.stdout);
+  assert.equal(doc.missingFeature, "F-404");
+  assert.equal(doc.failures.length, 0);
+});

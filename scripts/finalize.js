@@ -670,7 +670,9 @@ function main() {
   // policy); a malformed diagnosis is a blocker, not a warning.
   const diagnosisScript = path.join(root, "scripts", "qa", "check-diagnosis.js");
   if (fs.existsSync(diagnosisScript)) {
-    const ok = run(process.execPath, [diagnosisScript, "--feature", feature], { cwd: root });
+    // --allow-missing: a board row may have no `.agents/features/<slug>/` docs
+    // (F-094); that is "nothing declared diagnostic", not a bad invocation.
+    const ok = run(process.execPath, [diagnosisScript, "--feature", feature, "--allow-missing"], { cwd: root });
     if (!ok) {
       return fail(
         `finalize: ${feature} has an incomplete diagnosis — fill .agents/features/<slug>/diagnosis.md ` +

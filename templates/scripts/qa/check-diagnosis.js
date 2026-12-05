@@ -17,25 +17,31 @@
  * - no meta.json => legacy feature: WARN only, never fail (backward compatible).
  *
  * With `--feature <id>` only that feature is checked (finalize uses this).
+ * `--allow-missing` treats an unknown --feature as "no feature metadata" (green,
+ * with an advisory) instead of exit 2: finalize passes a board id, which may
+ * legitimately have no `.agents/features/<slug>/` directory (F-094).
  * `--warn` or AGENT_HARNESS_DIAGNOSIS=warn never fails — the one-release rollout.
  *
- *   node scripts/qa/check-diagnosis.js [--feature F-001] [--warn] [--json] [--root <dir>]
+ *   node scripts/qa/check-diagnosis.js [--feature F-001] [--warn] [--allow-missing] [--json] [--root <dir>]
  *
- * Exit 0: every required diagnosis is valid (or warn mode / no features).
+ * Exit 0: every required diagnosis is valid (or warn mode / no features / an
+ *         unknown --feature under --allow-missing).
  * Exit 1: a required diagnosis is missing or malformed.
- * Exit 2: bad invocation (unknown --feature / unreadable meta).
+ * Exit 2: bad invocation (unknown --feature / unreadable meta) without
+ *         --allow-missing.
  */
 const fs = require("fs");
 const path = require("path");
 const lib = require("./diagnosis-lib.js");
 
 function parseArgs(argv) {
-  const out = { feature: null, warn: false, json: false, root: null, help: false };
+  const out = { feature: null, warn: false, allowMissing: false, json: false, root: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--feature") out.feature = argv[++i];
     else if (a.startsWith("--feature=")) out.feature = a.slice("--feature=".length);
     else if (a === "--warn") out.warn = true;
+    else if (a === "--allow-missing") out.allowMissing = true;
     else if (a === "--json") out.json = true;
     else if (a === "--root") out.root = argv[++i];
     else if (a.startsWith("--root=")) out.root = a.slice("--root=".length);
@@ -119,7 +125,8 @@ function main() {
   const res = check(root, { feature: args.feature, quiet: args.json });
   const features = res.features.filter((f) => !args.feature || !f.legacy || lib.normalizeId(f.slug).startsWith(lib.normalizeId(args.feature)));
 
-  if (args.feature && !features.length) {
+  const missing = Boolean(args.feature && !features.length);
+  if (missing && !args.allowMissing) {
     console.error(`diagnosis gate: no feature matches "${args.feature}" under ${path.join(root, ".agents", "features")}`);
     process.exit(2);
   }
@@ -131,6 +138,7 @@ function main() {
           schema: "diagnosis/1",
           root,
           mode: warnMode ? "warn" : "enforce",
+          missingFeature: missing ? args.feature : null,
           features: features.map((f) => ({
             id: f.id,
             slug: f.slug,
@@ -151,7 +159,11 @@ function main() {
     );
   } else {
     console.log("diagnosis gate \u2014 declared bug/incident/fix work carries a falsified diagnosis");
-    if (!features.length) console.log("  \u2713 no feature metadata \u2014 nothing declared diagnostic");
+    if (!features.length) {
+      console.log(
+        `  \u2713 no feature metadata${args.feature ? ` for ${args.feature}` : ""} \u2014 nothing declared diagnostic`
+      );
+    }
     for (const f of features) {
       if (f.legacy) {
         console.log(`  \u26a0 ${f.slug}: legacy feature (no meta.json) \u2014 diagnosis not required`);
