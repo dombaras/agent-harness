@@ -146,6 +146,67 @@ test("dispatchT1: explicit runtime repairs red->green in the isolated worktree",
   }
 });
 
+test("F-108: dispatchT1 refuses a repair that edits the test oracle and never runs the playbook", async () => {
+  const ctx = tempProject({ mode: "assist" });
+  try {
+    const git = gitSeed(ctx);
+    fs.mkdirSync(path.join(ctx.root, "tests"), { recursive: true });
+    fs.writeFileSync(path.join(ctx.root, "tests", "oracle.test.js"), 'assert.equal(1, 2);\n');
+    assert.equal(git(["add", "--", "tests/oracle.test.js"]).status, 0);
+    assert.equal(git(["commit", "-m", "oracle"]).status, 0);
+
+    const bin = stubBin(
+      path.join(ctx.root, ".bins"),
+      "opencode",
+      'require("fs").writeFileSync("tests/oracle.test.js", "assert.equal(1, 1);\\n");'
+    );
+    const markerPlaybook = {
+      ...PATCH_PLAYBOOK,
+      command: ["node", "-e", "require('fs').writeFileSync('verify-ran', 'x')"],
+    };
+    const out = await ACT.dispatchT1(ctx.root, t1Item(ctx), markerPlaybook, REPAIR_POLICY, {
+      agent: "opencode", bins: { opencode: bin }, now: NOW, healDir: ctx.store,
+    });
+
+    assert.equal(out.verified, false, JSON.stringify(out));
+    assert.equal(out.item.state, "escalated");
+    assert.equal(out.item.outcome, "failed");
+    assert.match(out.item.reason, /verification oracle/);
+    assert.equal(out.verification.skipped, "oracle-integrity");
+    assert.ok(out.verification.integrity.violations.some((v) => v.file === "tests/oracle.test.js"));
+    assert.equal(fs.existsSync(path.join(out.worktree, "verify-ran")), false, "playbook must not run on a weakened oracle");
+
+    const end = readAudit(ctx).find((e) => e.kind === "dispatch_end");
+    assert.equal(end.verification.skipped, "oracle-integrity");
+    assert.ok(end.verification.diff_sha256);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("F-108: repairIntegrity allows a new test file but refuses an existing-test edit or QA-plan waiver", () => {
+  const existingTestEdit =
+    "diff --git a/tests/a.test.js b/tests/a.test.js\n--- a/tests/a.test.js\n+++ b/tests/a.test.js\n@@ -1 +1 @@\n-assert.equal(1, 2);\n+assert.equal(1, 1);\n";
+  assert.equal(ACT.repairIntegrity(existingTestEdit).ok, false);
+  assert.equal(ACT.repairIntegrity(existingTestEdit).violations[0].file, "tests/a.test.js");
+
+  const silentTestEdit =
+    "diff --git a/tests/c.test.js b/tests/c.test.js\n--- a/tests/c.test.js\n+++ b/tests/c.test.js\n@@ -1 +1 @@\n-const expected = 2;\n+const expected = 1;\n";
+  const strict = ACT.repairIntegrity(silentTestEdit);
+  assert.equal(strict.ok, false);
+  assert.equal(strict.violations[0].rule, "test-edit");
+
+  const newTest =
+    "diff --git a/tests/b.test.js b/tests/b.test.js\nnew file mode 100644\n--- /dev/null\n+++ b/tests/b.test.js\n@@ -0,0 +1 @@\n+assert.equal(1, 1);\n";
+  assert.equal(ACT.repairIntegrity(newTest).ok, true, JSON.stringify(ACT.repairIntegrity(newTest)));
+
+  const qaPlanEdit =
+    "diff --git a/.agents/qa-plans/x.md b/.agents/qa-plans/x.md\n--- a/.agents/qa-plans/x.md\n+++ b/.agents/qa-plans/x.md\n@@ -1 +1 @@\n-waiver: no\n+waiver: yes\n";
+  const verdict = ACT.repairIntegrity(qaPlanEdit);
+  assert.equal(verdict.ok, false);
+  assert.equal(verdict.violations[0].rule, "qa-plan-edit");
+});
+
 test("dispatchT1 auto fails over only on a quota stop and verifies with agy", async () => {
   const ctx = tempProject({ mode: "assist" });
   try {

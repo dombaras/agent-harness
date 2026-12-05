@@ -19,6 +19,7 @@ const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 const healLib = require("./heal-lib.js");
 const store = require("./heal-store.js");
+const feedbackLib = require("./feedback-lib.js");
 const {
   REPAIR_RUNTIMES,
   AUTO_RUNTIME_ORDER,
@@ -399,6 +400,39 @@ function prepareT1(root, item, policy, opts = {}) {
   return { item: next, attempt, worktree, handoff, created, error: worktreeError };
 }
 
+/* F-108 — a T1 repair may fix product code, never the oracle. `testIntegrity`
+ * catches deleted/skipped/weakened tests; a repair additionally refuses any
+ * edit to an EXISTING test file (an assertion swap keeps the added/removed
+ * counts equal, so the generic detector cannot see it) and any edit under
+ * `.agents/qa-plans/` (a waiver is not a repair). Adding a NEW test file is
+ * allowed — reproduce-first is legitimate. */
+function repairIntegrity(diffText) {
+  const base = feedbackLib.testIntegrity(diffText);
+  const violations = [...base.violations];
+  const isTest = (f) => /(^|\/)(tests?|__tests__|spec)\//.test(f) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(f);
+  const seen = new Set(violations.map((v) => v.file));
+  let oldPath = null;
+  for (const raw of String(diffText || "").split(/\r?\n/)) {
+    if (raw.startsWith("--- ")) {
+      oldPath = raw.slice(4).trim().replace(/^a\//, "");
+      continue;
+    }
+    if (!raw.startsWith("+++ ")) continue;
+    const next = raw.slice(4).trim();
+    const addedFile = oldPath === "/dev/null";
+    const file = next === "/dev/null" ? oldPath : next.replace(/^b\//, "");
+    if (!file || file === "/dev/null" || seen.has(file)) continue;
+    if (/^\.agents\/qa-plans\//.test(file)) {
+      violations.push({ rule: "qa-plan-edit", file, detail: "repair touched the QA plan (waiver edits are not a repair)" });
+      seen.add(file);
+    } else if (isTest(file) && !addedFile) {
+      violations.push({ rule: "test-edit", file, detail: "repair edited an existing test file — fix the code, not the oracle" });
+      seen.add(file);
+    }
+  }
+  return { ok: violations.length === 0, violations };
+}
+
 /* One bounded T1 dispatch. The operator's explicit runtime choice is the only
  * consent to run a model; `auto` is the only consent to one quota failover.
  * A model claim is never trusted: after exit 0 the item's own playbook command
@@ -523,23 +557,42 @@ async function dispatchT1(root, item, playbook, policy, opts = {}) {
     let outcome = "failed";
     let reason = classified.reason;
     if (classified.ok) {
-      const run = await executeCommand(verifyCmd, {
-        root: prep.worktree,
-        timeoutMs,
-        pollMs,
-        shouldAbort: opts.shouldAbort,
-      });
-      verification = {
-        argv: verifyCmd,
-        ok: run.ok,
-        exit_code: run.exit_code,
-        timed_out: run.timed_out,
-        aborted: run.aborted,
-        duration_ms: run.duration_ms,
-      };
-      verified = run.ok;
-      outcome = verified ? "verified" : "failed";
-      reason = verified ? "agent repaired; verification green in the isolated worktree" : `agent exit 0 but verification failed (exit ${run.exit_code == null ? "?" : run.exit_code})`;
+      const diff = git(prep.worktree, ["diff", "--no-color", "HEAD"]);
+      const diffText = diff.stdout || "";
+      const integrity = repairIntegrity(diffText);
+      if (!integrity.ok) {
+        verification = {
+          argv: verifyCmd,
+          ok: false,
+          exit_code: null,
+          timed_out: false,
+          aborted: false,
+          duration_ms: 0,
+          skipped: "oracle-integrity",
+          integrity,
+          diff_sha256: sha256(diffText),
+        };
+        reason = `agent modified the verification oracle (${[...new Set(integrity.violations.map((v) => v.rule))].join(", ")}) — repair refused, playbook not run`;
+      } else {
+        const run = await executeCommand(verifyCmd, {
+          root: prep.worktree,
+          timeoutMs,
+          pollMs,
+          shouldAbort: opts.shouldAbort,
+        });
+        verification = {
+          argv: verifyCmd,
+          ok: run.ok,
+          exit_code: run.exit_code,
+          timed_out: run.timed_out,
+          aborted: run.aborted,
+          duration_ms: run.duration_ms,
+          diff_sha256: sha256(diffText),
+        };
+        verified = run.ok;
+        outcome = verified ? "verified" : "failed";
+        reason = verified ? "agent repaired; verification green in the isolated worktree" : `agent exit 0 but verification failed (exit ${run.exit_code == null ? "?" : run.exit_code})`;
+      }
     }
     attempt.verification = verification;
 
@@ -625,6 +678,7 @@ module.exports = {
   attempt,
   prepareT1,
   dispatchT1,
+  repairIntegrity,
   quarantine,
   resolveRepairRuntime,
   buildRepairInvocation,

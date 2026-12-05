@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-108 | ? | T1 repair can weaken an in-place assertion and add a QA-plan waiver instead of fixing product code (F-099 live drill finding) | .agents/handoffs/F-108.md (worktree: ../.worktrees/agent-harness/f-108; branch: f-108) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -193,6 +192,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-105 | ? | [heal:nightly:456109be] [nightly] device-e2e device-e2e failed (infra/T2) | green evidence 2026-12-05: bounded nightly PASS 15:35Z (device-e2e skipped: no flows/matrix.yaml, 0.8.11) |
 | F-100 | ? | [feedback:ci:df2954bb] [ci] CI failed @ cb86c5e (product/low) | quarantined flake: CI run 47525510127 all 3 jobs green on rerun (owner main, expires 2026-12-19); hardening tracked as F-103 |
 | F-099 | unified-runtime | Unified runtime Phase 5b — orchestrator agy workers (/swarm + run_workflow) under capacity-lib.js, dual scheduler (systemd nightly + agy schedule), and live dual-CLI (opencode+agy) red→green drill; reserves 0.9.0 and builds on the 5a dispatch contract. | shipped |
+| F-108 | ? | T1 repair can weaken an in-place assertion and add a QA-plan waiver instead of fixing product code (F-099 live drill finding) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
