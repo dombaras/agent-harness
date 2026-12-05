@@ -77,6 +77,7 @@
 
 ## Unreleased
 
+- `finalize` now lands the whole feature tail (F-110): `syncTail` moves an untracked handoff, QA plan, and every file under the feature-doc directory from the shared main checkout into the landing checkout before staging, matching ids case-insensitively and never overwriting an existing copy; templates and deployed `scripts/finalize.js` stay byte-identical. Coverage in `tests/finalize-tail.test.js`.
 - Self-healing Phase 3 now actually observes CI and UAT on an installed repo (F-109): `heal run --refresh-sources` refreshes a missing or stale `ci`/`uat` producer artifact before ingest, at most once per half-TTL and bounded to 30 s, and reports a producer that cannot observe without writing a fake green; `heal init` passes the flag on the existing heal timer, so the sources no longer stay `unobserved` forever. Coverage in `tests/heal.test.js` and `tests/heal-deploy.test.js`; templates and deployed copies stay byte-identical.
 - `finalize --feature <id>` no longer refuses a board-only row whose id has no `.agents/features/<slug>/` directory. `check-diagnosis` gains `--allow-missing`: an unknown `--feature` passes with an advisory (`missingFeature` in `--json`) instead of exit 2, while the default CLI stays strict for typo detection. Finalize passes the flag, so "nothing declared diagnostic" is green rather than an "incomplete diagnosis" blocker. (F-094)
 

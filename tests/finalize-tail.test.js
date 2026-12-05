@@ -1,0 +1,88 @@
+"use strict";
+/*
+ * finalize tail migration (F-110) — a persona dispatch can write the feature
+ * docs, QA plan and handoff in the shared main checkout while the code lives
+ * in the feature worktree. finalize can only commit what its own tree holds,
+ * and the post-land prune then destroys the worktree copy, so the docs are
+ * silently lost. syncTail must move every untracked tail file into the landing
+ * checkout before staging, without overwriting a copy already there.
+ */
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const finalize = require("../scripts/finalize.js");
+
+function git(cwd, ...args) {
+  const res = spawnSync("git", args, { cwd, encoding: "utf8" });
+  assert.strictEqual(res.status, 0, `git ${args.join(" ")} failed: ${res.stderr}`);
+  return String(res.stdout || "").trim();
+}
+
+function fixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "harness-finalize-tail-"));
+  const origin = path.join(dir, "origin.git");
+  const main = path.join(dir, "main");
+  const wt = path.join(dir, "wt");
+  spawnSync("git", ["init", "--bare", origin], { encoding: "utf8" });
+  fs.mkdirSync(main);
+  git(main, "init", "-q");
+  git(main, "config", "user.email", "test@example.com");
+  git(main, "config", "user.name", "Test");
+  git(main, "checkout", "-q", "-b", "main");
+  fs.writeFileSync(path.join(main, "README.md"), "base\n");
+  git(main, "add", "README.md");
+  git(main, "commit", "-qm", "base");
+  git(main, "remote", "add", "origin", origin);
+  git(main, "push", "-qu", "origin", "main");
+  git(main, "worktree", "add", "-q", wt, "-b", "f-110");
+  return { dir, main, wt };
+}
+
+test("syncTail moves untracked feature docs, QA plan and handoff from the shared checkout", (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(f.main, ".agents", "features", "F-110"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "features", "F-110", "meta.json"), '{"id":"F-110"}\n');
+  fs.writeFileSync(path.join(f.main, ".agents", "features", "F-110", "plan.md"), "# plan\n");
+  fs.mkdirSync(path.join(f.main, ".agents", "qa-plans"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "qa-plans", "F-110.md"), "# qa\n");
+  fs.mkdirSync(path.join(f.main, ".agents", "handoffs"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "handoffs", "F-110.md"), "# handoff\n");
+
+  const moved = finalize.syncTail("F-110", { root: f.wt, worktrees: [f.main, f.wt] });
+
+  assert.strictEqual(moved.length, 4, moved.join("\n"));
+  const tail = [
+    ".agents/features/F-110/meta.json",
+    ".agents/features/F-110/plan.md",
+    ".agents/qa-plans/F-110.md",
+    ".agents/handoffs/F-110.md",
+  ];
+  for (const rel of tail) {
+    assert.ok(fs.existsSync(path.join(f.wt, rel)), `${rel} migrated`);
+    assert.ok(!fs.existsSync(path.join(f.main, rel)), `${rel} moved out of the shared checkout`);
+  }
+  const status = git(f.wt, "status", "--porcelain", "--untracked-files=all");
+  assert.match(status, /\?\? \.agents\/features\/F-110\//);
+  assert.match(status, /\?\? \.agents\/qa-plans\/F-110\.md/);
+  assert.match(status, /\?\? \.agents\/handoffs\/F-110\.md/);
+  assert.strictEqual(git(f.main, "status", "--porcelain"), "", "shared checkout has no leftover tail");
+});
+
+test("syncTail is idempotent, case-insensitive and never overwrites the landing copy", (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(f.main, ".agents", "qa-plans"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "qa-plans", "f-110.md"), "shared\n");
+  fs.mkdirSync(path.join(f.wt, ".agents", "qa-plans"), { recursive: true });
+  fs.writeFileSync(path.join(f.wt, ".agents", "qa-plans", "F-110.md"), "landing\n");
+
+  const moved = finalize.syncTail("f-110", { root: f.wt, worktrees: [f.main, f.wt] });
+
+  assert.strictEqual(moved.length, 0);
+  assert.strictEqual(fs.readFileSync(path.join(f.wt, ".agents", "qa-plans", "F-110.md"), "utf8"), "landing\n");
+  assert.strictEqual(fs.readFileSync(path.join(f.main, ".agents", "qa-plans", "f-110.md"), "utf8"), "shared\n");
+});

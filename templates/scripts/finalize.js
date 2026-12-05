@@ -136,29 +136,115 @@ function isUntracked(dir, rel) {
     .some((l) => /^\?\?\s/.test(l));
 }
 
-/* Migrate this feature's handoff into the landing checkout when it was written
- * in another checkout (the shared main tree). `finalize` can only commit what is
- * in its own tree, so a copy left in main silently orphaned the handoff — and
- * later blocked main's fast-forward ("untracked working tree files would be
- * overwritten"). An untracked source is moved (copy + unlink); a tracked source
- * is copied and left to its own checkout. Returns the destination path or null. */
-function syncHandoff(feature) {
-  const dest = path.join(root, ".agents", "handoffs", feature + ".md");
-  if (fs.existsSync(dest)) return null;
-  const found = findHandoff(feature);
-  if (!found) return null;
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(found.file, dest);
-  const sourceDir = path.dirname(path.dirname(path.dirname(found.file)));
-  const rel = path.posix.join(".agents", "handoffs", path.basename(found.file));
-  if (isUntracked(sourceDir, rel) && path.resolve(sourceDir) !== path.resolve(root)) {
-    fs.unlinkSync(found.file);
-    console.log(`\n[finalize] moved ${rel} from ${sourceDir} into the landing checkout (it would otherwise be orphaned).`);
-  } else {
-    console.log(`\n[finalize] copied ${rel} from ${sourceDir} into the landing checkout.`);
+/* This feature's tail files in `dir`: its handoff, its QA plan, and every file
+ * under its feature-doc directory. Matching is id-normalized and
+ * case-insensitive, so `f-110` finds `F-110.md` on a case-sensitive filesystem. */
+function tailFilesIn(dir, feature) {
+  const want = normalizeFeatureId(feature);
+  const agents = path.join(dir, ".agents");
+  const out = [];
+  const listFlat = (sub) => {
+    let names = [];
+    try {
+      names = fs.readdirSync(path.join(agents, sub));
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!name.toLowerCase().endsWith(".md")) continue;
+      if (normalizeFeatureId(name.slice(0, -3)) !== want) continue;
+      out.push(path.posix.join(".agents", sub, name));
+    }
+  };
+  listFlat("handoffs");
+  listFlat("qa-plans");
+
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(path.join(agents, "features"), { withFileTypes: true });
+  } catch {
+    return out;
   }
-  return dest;
+  for (const ent of dirs) {
+    if (!ent.isDirectory()) continue;
+    const relDir = path.posix.join(".agents", "features", ent.name);
+    let matches = normalizeFeatureId(ent.name) === want;
+    if (!matches) {
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, relDir, "meta.json"), "utf8"));
+        matches = normalizeFeatureId(meta.id) === want;
+      } catch {
+        /* no meta.json: the directory name is the only identity */
+      }
+    }
+    if (!matches) continue;
+    const walk = (rel) => {
+      let entries = [];
+      try {
+        entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of entries) {
+        const child = path.posix.join(rel, e.name);
+        if (e.isDirectory()) walk(child);
+        else if (e.isFile()) out.push(child);
+      }
+    };
+    walk(relDir);
+  }
+  return out;
 }
+
+/* Migrate this feature's untracked tail (handoff, feature docs, QA plan) from
+ * another checkout into the landing checkout before staging. Persona dispatches
+ * can write them in the shared main tree while the code lives in the feature
+ * worktree; `finalize` can only commit what its own tree holds, and the
+ * post-land prune then destroys the worktree copy. An untracked source is moved
+ * (copy + unlink); a tracked source is copied and left to its own checkout.
+ * Existing destination files are never overwritten. Returns migrated paths. */
+function existingFile(dest) {
+  if (fs.existsSync(dest)) return dest;
+  let names = [];
+  try {
+    names = fs.readdirSync(path.dirname(dest));
+  } catch {
+    return null;
+  }
+  const want = path.basename(dest).toLowerCase();
+  const hit = names.find((n) => n.toLowerCase() === want);
+  return hit ? path.join(path.dirname(dest), hit) : null;
+}
+
+function syncTail(feature, opts = {}) {
+  const destRoot = opts.root ? path.resolve(opts.root) : path.resolve(root);
+  const sources = (opts.worktrees || [destRoot, ...worktreePaths()]).map((d) => path.resolve(d));
+  const seen = new Set();
+  const migrated = [];
+  for (const srcDir of sources) {
+    if (seen.has(srcDir) || srcDir === destRoot) continue;
+    seen.add(srcDir);
+    for (const rel of tailFilesIn(srcDir, feature)) {
+      const src = path.join(srcDir, rel);
+      const dest = path.join(destRoot, rel);
+      if (existingFile(dest)) continue;
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+      if (isUntracked(srcDir, rel)) {
+        fs.unlinkSync(src);
+        console.log(
+          `\n[finalize] moved ${rel} from ${srcDir} into the landing checkout (it would otherwise be orphaned).`
+        );
+      } else {
+        console.log(`\n[finalize] copied ${rel} from ${srcDir} into the landing checkout.`);
+      }
+      migrated.push(dest);
+    }
+  }
+  return migrated;
+}
+
+
 
 /* Fill the handoff's dispatch log from observed child sessions when it is still
  * the checkpoint placeholder. A hand-authored log is kept untouched: it is
@@ -704,7 +790,7 @@ function main() {
   //    worktree BACKLOG.md are refused instead of being swept in by `-A`.
   //    A handoff written in the shared main checkout before the session moved
   //    here is migrated first — this checkout can only commit what it holds.
-  syncHandoff(feature);
+  syncTail(feature);
   deriveDispatchLog(feature);
   const dirty = dirtyEntries();
   if (dirty.length) {
@@ -757,4 +843,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { featureFromBranch, handoffOutcome, syncHandoff, deriveDispatchLog, orphanHandoffs, worktreePaths };
+module.exports = { featureFromBranch, handoffOutcome, syncTail, tailFilesIn, deriveDispatchLog, orphanHandoffs, worktreePaths };
