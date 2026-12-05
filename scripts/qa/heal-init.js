@@ -42,6 +42,8 @@ function renderHealUnits(opts) {
   const doctorScript = opts.doctorScript || resolveProjectScript(root, path.join("scripts", "qa", "doctor-artifact.js"));
   const intervalStr = formatSystemdInterval((opts.intervalSec || 300) * 1000);
   const doctorIntervalStr = opts.doctorInterval || "6h";
+  const agent = opts.agent ? String(opts.agent) : null;
+  const agentArg = agent ? ` --agent ${agent}` : "";
   const healUnit = `agent-heal-${slug}`;
   const doctorUnit = `agent-doctor-${slug}`;
   const healOutLog = path.join(root, ".agents", "qa-runs", "heal", "run.out.log");
@@ -61,7 +63,7 @@ function renderHealUnits(opts) {
         "[Service]",
         "Type=oneshot",
         `WorkingDirectory=${root}`,
-        `ExecStart=${nodeBin} ${healScript} run --root ${root}`,
+        `ExecStart=${nodeBin} ${healScript} run --root ${root}${agentArg}`,
         "TimeoutStartSec=300",
         `StandardOutput=append:${healOutLog}`,
         `StandardError=append:${healErrLog}`,
@@ -166,11 +168,13 @@ function initHealRepo(root, args, deps) {
   }
 
   const intervalMs = args.interval ? parseInterval(args.interval, policyInfo.policy.poll_interval_sec) : (policyInfo.policy.poll_interval_sec || 300) * 1000;
+  const agent = args.agent || (policyInfo.policy.repair && policyInfo.policy.repair.agent) || "auto";
   const rendered = renderHealUnits({
     root: mainRoot,
     slug,
     intervalSec: Math.round(intervalMs / 1000),
     doctorInterval: args.doctorInterval || "6h",
+    agent,
   });
 
   const writtenUnits = [];
@@ -232,6 +236,7 @@ function initHealRepo(root, args, deps) {
     slug,
     unit_dir: unitDir,
     policy_written: policyWritten,
+    agent,
     units: writtenUnits,
     systemctl: systemctlStatus,
     nightly: nightlyResult,

@@ -57,6 +57,3 @@ The feedback gate exercises fixtures/probes, lesson and playbook contracts,
 health, and warns rather than failing when no feedback ledger exists. See
 [`docs/gates.md`](gates.md#testfeedback--feedback-loop-contract-gate) and
 [`check-feedback.js:467-604`](../templates/scripts/qa/check-feedback.js#L467).
-
-For the implemented coverage map and test-design record, see
-[`F-069 QA plan`](../.agents/qa-plans/F-069.md).

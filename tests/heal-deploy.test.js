@@ -76,6 +76,7 @@ test("heal init installs idempotent per-repo systemd units and isolates two repo
 
       assert.match(healSvc, /Type=oneshot/);
       assert.match(healSvc, new RegExp(`heal\\.js run --root ${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      assert.match(healSvc, /--agent (auto|opencode|agy)/);
       assert.match(healTimer, /OnUnitActiveSec=5min/);
       assert.match(healTimer, /RandomizedDelaySec=30s/);
       assert.match(docSvc, /doctor-artifact\.js --root /);

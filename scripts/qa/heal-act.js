@@ -19,6 +19,14 @@ const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 const healLib = require("./heal-lib.js");
 const store = require("./heal-store.js");
+const {
+  REPAIR_RUNTIMES,
+  AUTO_RUNTIME_ORDER,
+  resolveRepairRuntime,
+  buildRepairInvocation,
+  classifyRepairResult,
+  parseRepairAgentResult,
+} = require("./runtime-invocation-lib.js");
 
 const MAX_OUTPUT = 64 * 1024;
 const AUDIT_TAIL = 2000;
@@ -32,12 +40,6 @@ const AUDIT_TAIL = 2000;
  * every other technical failure ends the attempt so a provider is never
  * switched silently.
  */
-const REPAIR_RUNTIMES = Object.freeze(["opencode", "agy"]);
-const AUTO_RUNTIME_ORDER = Object.freeze(["opencode", "agy"]);
-const QUOTA_FAILURE_RE =
-  /\b(?:insufficient (?:balance|funds|credits?|quota)|funds? (?:error|exhausted)|quota (?:exceeded|exhausted)|credits? (?:exhausted|expired|insufficient)|usage limit|billing (?:error|issue)|payment required|top[- ]?up|http 402)\b/i;
-const TECHNICAL_FAILURE_RE =
-  /\b(?:econnrefused|enotfound|etimedout|eai_again|network|rate limit|429|401|403|unauthorized|forbidden|auth(?:entication)? (?:error|failed)|api key|enomem|enospc|out of memory|no space left)\b/i;
 const REPAIR_RESULT_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   type: "object",
@@ -167,36 +169,9 @@ function executeCommand(argv, opts = {}) {
   });
 }
 
-/* Resolve the operator's runtime choice. `auto` is the only value that permits
- * a failover hop, and the order is deterministic (opencode first: zero change
- * for the default path). Policy may pin a single runtime; a typo refuses. */
-function resolveRepairRuntime(requested, policy = {}) {
-  const raw = String(requested || policy?.repair?.agent || "opencode").trim().toLowerCase();
-  if (raw === "auto") return { requested: "auto", order: [...AUTO_RUNTIME_ORDER], failover: true };
-  if (!REPAIR_RUNTIMES.includes(raw)) {
-    throw new Error(`heal: invalid agent "${raw}" (expected ${REPAIR_RUNTIMES.join(", ")}, or auto).`);
-  }
-  return { requested: raw, order: [raw], failover: false };
-}
-
-/* A headless invocation is an argv array (never a shell string). `agy` uses the
- * strict JSON schema contract; `opencode` keeps the established `run` shape. */
-function buildRepairInvocation(runtime, opts = {}) {
-  if (!REPAIR_RUNTIMES.includes(runtime)) throw new Error(`heal: unknown repair runtime "${runtime}"`);
-  const prompt = String(opts.prompt || "");
-  const model = opts.model ? String(opts.model) : null;
-  if (runtime === "agy") {
-    const bin = opts.bin || "agy";
-    const args = ["-p", prompt, "--output-format", "json"];
-    if (opts.schemaPath) args.push("--json-schema", opts.schemaPath);
-    if (model) args.push("--model", model);
-    const label = `${bin} -p <prompt> --output-format json${opts.schemaPath ? " --json-schema <schema>" : ""}${model ? ` --model ${model}` : ""}`;
-    return { runtime, bin, args, label };
-  }
-  const bin = opts.bin || "opencode";
-  const args = ["run", ...(model ? ["-m", model] : []), prompt];
-  return { runtime, bin, args, label: `${bin} run${model ? ` -m ${model}` : ""} <prompt>` };
-}
+/* A headless invocation is an argv array (never a shell string). The shared
+ * runtime contract lives in `runtime-invocation-lib.js`; heal-act re-exports it
+ * so existing callers and tests stay unchanged. */
 
 function repairPrompt(item, handoffPath) {
   const id = item && item.id ? item.id : "heal-item";
@@ -209,42 +184,9 @@ function repairPrompt(item, handoffPath) {
   ].join("\n");
 }
 
-/* Classify a headless attempt. A quota/funds stop is the only failure that may
- * ever fail over (and only when the operator asked for `auto`); everything else
- * is a stop so a provider is never changed silently. */
-function classifyRepairResult(result = {}) {
-  const text = [result.stdout, result.stderr, result.error].filter(Boolean).join("\n");
-  if (result.ok) return { ok: true, outcome: "passed", quota: false, technical: false, reason: "exit 0", text };
-  if (result.aborted) return { ok: false, outcome: "aborted", quota: false, technical: false, reason: "kill switch engaged", text };
-  if (result.timed_out) return { ok: false, outcome: "timeout", quota: false, technical: false, reason: "timeout", text };
-  const quota = QUOTA_FAILURE_RE.test(text);
-  const technical = TECHNICAL_FAILURE_RE.test(text) || Boolean(result.error);
-  return {
-    ok: false,
-    outcome: quota ? "quota" : technical ? "technical" : "failed",
-    quota,
-    technical,
-    reason: quota ? "quota/funds failure" : technical ? "technical failure" : `exit ${result.exit_code == null ? "?" : result.exit_code}`,
-    text,
-  };
-}
-
 /* The structured finish object, when the runtime emits one. Parsing is
- * best-effort: the exit code + verification command remain the oracle. */
-function parseRepairAgentResult(runtime, stdout) {
-  const text = String(stdout || "").trim();
-  if (!text) return null;
-  const candidates = runtime === "agy" ? [text, ...text.split(/\r?\n/).reverse()] : [...text.split(/\r?\n/).reverse(), text];
-  for (const candidate of candidates) {
-    try {
-      const obj = JSON.parse(candidate);
-      if (obj && typeof obj === "object" && !Array.isArray(obj)) return obj;
-    } catch (_) {
-      /* not JSON — keep looking */
-    }
-  }
-  return null;
-}
+ * best-effort: the exit code + verification command remain the oracle. The
+ * parser itself lives in `runtime-invocation-lib.js`. */
 
 /* Walk the declared state machine into `attempting` (classified -> planned ->
  * attempting; detected/reopened/escalated enter through their legal edge). */

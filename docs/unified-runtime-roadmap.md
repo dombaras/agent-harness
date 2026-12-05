@@ -98,11 +98,13 @@ Persona enforcement (`F-089`) is pulled forward right after the minimal hook-sta
   - `auto` is the only failover consent and only on a quota/funds stop; every technical failure stops, and the default path stays prepare-only.
 - **Done =** Deterministic stub drill proves red→green, quota-only failover, and the approval stop; live model parity is the 5b oracle.
 
-### Phase 5b (`F-099`, `v0.9.0`, P2) — Parallel Delivery & Live Dual-CLI Drill
+### Phase 5b (`F-099`, `v0.9.0`, P2, shipped) — Parallel Delivery & Live Dual-CLI Drill
 
 - **Depends on:** `F-092` (5a dispatch contract), `F-091`, `F-073`
-- **Scope:**
-  - Integrate [orchestrator-lib.js](../scripts/qa/orchestrator-lib.js) (`F-073`) with `agy` `/swarm` & `run_workflow` workers under `capacity-lib.js`, with dual scheduling (systemd nightly timer + `agy` `schedule`).
+- **Shipped:**
+  - [orchestrator-worker.js](../scripts/qa/orchestrator-worker.js) runs one admitted job on `opencode` or `agy` through the shared 5a invocation contract; `auto` is the only quota/funds failover consent.
+  - `orchestrator work --feature <id> [--runtime opencode|agy|auto]` stays default OFF, claims `admitted → running` single-flight, and stops at `ready` (never lands).
+  - The systemd `agent-heal-<slug>.timer` remains the single scheduler and passes `--agent` to the same `heal run`. `agy 1.5.25` has no native `schedule` subcommand, recorded as an upstream gap rather than shimmed.
 - **Done =** End-to-end live drill on both `agy` and `opencode`: inject a real failing test → `heal watch` dedupes & routes → prepares isolated `heal/<id>` worktree → executes bounded T1 repair → verifies red→green + `test:wiring`/`test:qa-plan` → stops at human approval gate with full audit trail.
 
 ---

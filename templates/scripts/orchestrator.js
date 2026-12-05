@@ -7,6 +7,7 @@
  *   node scripts/orchestrator.js status [--json]
  *   node scripts/orchestrator.js why <id|feature> [--json]
  *   node scripts/orchestrator.js enqueue --feature <id> --owns "glob, ..." [--contracts "..."]
+ *   node scripts/orchestrator.js work --feature <id> [--runtime opencode|agy|auto]
  *   node scripts/orchestrator.js land [--feature <id>] [--dry-run]
  *   node scripts/orchestrator.js pause --reason funds|red-main|capacity [--detail "..."]
  *   node scripts/orchestrator.js resume
@@ -26,6 +27,7 @@ const { spawnSync } = require("child_process");
 const lib = require("./qa/orchestrator-lib");
 const store = require("./qa/orchestrator-store");
 const capacityLib = require("./qa/capacity-lib");
+const worker = require("./qa/orchestrator-worker");
 
 const LAND_TTL_MS = 2 * 60 * 60 * 1000;
 const ENV_FLAG = "AGENT_HARNESS_ORCHESTRATOR";
@@ -143,6 +145,8 @@ function usage() {
       "                                 validate + journal a ready job\n" +
       "  scout --feature <id> [--owns \".agents/features/<slug>/**\"]\n" +
       "                                 journal a read-only prep job (light slot)\n" +
+      "  work --feature <id> [--runtime opencode|agy|auto]\n" +
+      "                                 run one admitted job on a runtime worker\n" +
       "  land [--feature <id>] [--dry-run]  single lander: finalize, CI, archive\n" +
       "  pause --reason funds|red-main|capacity [--detail \"...\"]\n" +
       "  resume\n\n" +
@@ -163,6 +167,7 @@ function parseArgs(argv) {
     else if (a === "--priority") args.priority = argv[++i];
     else if (a === "--reason") args.reason = argv[++i];
     else if (a === "--detail") args.detail = argv[++i];
+    else if (a === "--runtime") args.runtime = argv[++i];
     else if (a === "--json") args.json = true;
     else if (a === "--dry-run") args.dryRun = true;
     else if (a === "--help" || a === "-h") args.help = true;
@@ -486,6 +491,76 @@ function cmdLand(root, args) {
   }
 }
 
+/* Run one admitted job on the resolved runtime. The flag must be ON, the job
+ * must already be admitted, and capacity is sampled immediately before the
+ * single-flight `admitted -> running` claim. The worker never pushes: exit 0
+ * moves the job to `ready` for the single lander, anything else to `failed`. */
+async function cmdWork(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator work: --feature <id> is required.");
+    return 2;
+  }
+  if (!enabled) {
+    console.error("orchestrator work: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const ctx = schedulerContext(root);
+  const job = findJob(ctx, id);
+  if (!job) {
+    console.error(`orchestrator work: no job for ${id}.`);
+    return 2;
+  }
+  if (job.state !== "admitted") {
+    console.error(`orchestrator work: ${job.id} is ${job.state}, not admitted.`);
+    return 2;
+  }
+  const capacity = capacityContext(root, true);
+  if (!capacity.ok) {
+    console.error(`orchestrator work: capacity refused — ${(capacity.reasons && capacity.reasons[0]) || "envelope exhausted"}.`);
+    return 2;
+  }
+  const worktree = job.worktree && fs.existsSync(job.worktree) ? job.worktree : root;
+  const runtime = args.runtime || cfg.repair?.agent || "opencode";
+  const running = store.transitionJob(root, job.id, "running", {
+    code: "worker",
+    reason: `runtime ${runtime}`,
+    worker: "builder",
+    runtime,
+  });
+  if (!running.ok) {
+    console.error(`orchestrator work: ${running.reason}`);
+    return 2;
+  }
+  const outcome = await worker.runWorker(root, running.job, {
+    runtime,
+    worktree,
+    model: cfg.repair?.model,
+    policy: cfg,
+  });
+  const attempts = outcome.attempts || [];
+  const attemptCount = Number(job.attempts || 0) + attempts.length;
+  const meta = {
+    runtime: outcome.runtime || running.job.runtime,
+    surface: outcome.surface || "headless",
+    worker: "builder",
+    attempts: attemptCount,
+    worker_attempts: [...(job.worker_attempts || []), ...attempts],
+    last_attempt: outcome.final || attempts[attempts.length - 1] || null,
+  };
+  if (outcome.ok) {
+    store.transitionJob(root, job.id, "ready", { code: "worker_done", reason: "runtime exit 0", ...meta });
+    print({ ok: true, feature: job.feature, state: "ready", ...meta }, args.json);
+    return 0;
+  }
+  const reason = outcome.refused || (outcome.final && outcome.final.reason) || "worker failed";
+  store.transitionJob(root, job.id, "failed", { code: "worker_failed", reason, ...meta });
+  print({ ok: false, feature: job.feature, state: "failed", reason, ...meta }, args.json);
+  return 2;
+}
+
 function cmdPause(root, args) {
   const map = { funds: "provider_funds", "red-main": "red_main", capacity: "capacity" };
   const reason = map[args.reason];
@@ -504,7 +579,7 @@ function cmdResume(root, args) {
   return 0;
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help || !args._.length) {
     usage();
@@ -528,6 +603,8 @@ function main() {
       return cmdEnqueue(root, args);
     case "scout":
       return cmdScout(root, args);
+    case "work":
+      return cmdWork(root, args);
     case "land":
       return cmdLand(root, args);
     case "pause":
@@ -542,12 +619,14 @@ function main() {
 }
 
 if (require.main === module) {
-  try {
-    process.exitCode = main();
-  } catch (err) {
-    console.error("orchestrator: " + (err && err.message ? err.message : err));
-    process.exitCode = 1;
-  }
+  main()
+    .then((code) => {
+      process.exitCode = code;
+    })
+    .catch((err) => {
+      console.error("orchestrator: " + (err && err.message ? err.message : err));
+      process.exitCode = 1;
+    });
 }
 
-module.exports = { featureId, findRoot, readConfig, isEnabled, validateEnqueue, featureDocsGlob, chooseLandJob };
+module.exports = { featureId, findRoot, readConfig, isEnabled, validateEnqueue, featureDocsGlob, chooseLandJob, cmdWork };
