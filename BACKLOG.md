@@ -71,7 +71,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-079 | P2 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | docs/self-healing.md §What comes next; board row F-078 (Phases 2-5 split after Phase 2 landed) | ? |
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
-| F-097 | P2 | ? | [heal:doctor:e3244c69] [doctor] doctor readiness failed (product/T1) | heal-doctor-e3244c69 · product/T1 · repro in ledger | ? |
 | F-099 | P2 | unified-runtime | Unified runtime Phase 5b — orchestrator agy workers (/swarm + run_workflow) under capacity-lib.js, dual scheduler (systemd nightly + agy schedule), and live dual-CLI (opencode+agy) red→green drill; reserves 0.9.0 and builds on the 5a dispatch contract. | .agents/features/f-092/plan.md (5a/5b split); docs/unified-runtime-roadmap.md Phase 5 | F-092 |
 | F-100 | P2 | ? | [feedback:ci:df2954bb] [ci] CI failed @ cb86c5e (product/low) | fb-ci-df2954bb · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
 | F-101 | P2 | ? | [heal:doctor:8643cfa8] [doctor] doctor readiness failed (product/T1) | heal-doctor-8643cfa8 · product/T1 · repro in ledger | ? |
@@ -191,6 +190,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-096 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 | F-098 | ? | [heal:gate:9cf1c59e] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 | F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
+| F-097 | ? | [heal:doctor:e3244c69] [doctor] doctor readiness failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
