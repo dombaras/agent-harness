@@ -213,6 +213,43 @@ function sha256(str) {
   return crypto.createHash("sha256").update(normalizeEol(str), "utf8").digest("hex");
 }
 
+/* Files `.harness.json` hashes but whose bytes the project owns (merged config,
+ * board data, machine-local policy): a project edit legitimately changes them,
+ * so doctor's drift check ignores them and `update` must not treat their stored
+ * hash as staleness. Keep this list mirrored with
+ * `templates/scripts/qa/doctor-artifact.js` `computeManifestDrift` (F-112). */
+const PROJECT_OWNED_MANIFEST_KEYS = new Set([
+  ".gitattributes",
+  "package.json",
+  ".ignore",
+  "opencode.json",
+  "BACKLOG.md",
+  ".agents/heal.json",
+  ".agents/nightly.json",
+  ".agents/feedback.json",
+]);
+
+/* Is the deployed `.harness.json` manifest stale relative to the bytes this
+ * release would record? A file whose deployed bytes already equal the template
+ * is never in `changedRels`, so a manifest that still holds an older release's
+ * hashes (e.g. a script committed by a later fix without a re-deploy) was never
+ * repaired and doctor reported permanent false drift (F-112). */
+function manifestIsStale(previousFiles, manifest) {
+  if (!previousFiles || typeof previousFiles !== "object") return false;
+  for (const [key, expected] of Object.entries(manifest)) {
+    if (PROJECT_OWNED_MANIFEST_KEYS.has(key)) continue;
+    if (previousFiles[key] !== expected) return true;
+  }
+  // A key the old manifest tracked but the current template set no longer ships
+  // is stale too (doctor walks the recorded keys), while a project-owned key is
+  // allowed to appear/disappear freely.
+  for (const key of Object.keys(previousFiles)) {
+    if (PROJECT_OWNED_MANIFEST_KEYS.has(key)) continue;
+    if (!(key in manifest)) return true;
+  }
+  return false;
+}
+
 /* `next dev` appends this marker block to the project's root AGENTS.md on every
  * run (and re-adds it when removed). It is tool-owned content, never a
  * hand-edit of the harness file: comparing raw bytes made `update` fail closed
@@ -1642,7 +1679,10 @@ async function deploy(target, opts) {
     .filter((a) => ["create", "overwrite", "overwrite (backup)", "merge", "add-untracked", "adopt", "remove-obsolete"].includes(a.kind))
     .map((a) => a.rel);
   const nothingToUpdate =
-    !!isUpdate && changedRelsAll.length === 0 && compareVersions(existing.version || "0", PKG.version) === 0;
+    !!isUpdate &&
+    changedRelsAll.length === 0 &&
+    compareVersions(existing.version || "0", PKG.version) === 0 &&
+    !manifestIsStale(previousFiles, manifest);
 
   const config = {
     ...existing,
@@ -2685,8 +2725,20 @@ function doctor(target, opts = {}) {
         const doc = JSON.parse(fs.readFileSync(latestPath, "utf8"));
         const failed = Array.isArray(doc.failures) ? doc.failures.length : 0;
         const reopened = Array.isArray(doc.reconcile) ? doc.reconcile.filter((a) => a.kind === "reopen").length : 0;
-        const ts = doc.stamp || doc.generated_at || doc.at || doc.finishedAt || doc.startedAt;
-        const ms = ts ? Date.parse(ts) : NaN;
+        // First *parseable* timestamp, not first truthy: `stamp` is a stable run
+        // id (`YYYY-MM-DDTHHMM`) and is truthy but unparseable, so the old
+        // `stamp || finishedAt` order never reached the ISO fields and reported
+        // a false "invalid timestamp" FAIL. Mirrors doctor-artifact.js (F-112).
+        const candidates = [doc.finishedAt, doc.startedAt, doc.generated_at, doc.at, doc.stamp];
+        let ms = NaN;
+        for (const ts of candidates) {
+          if (!ts) continue;
+          const parsed = Date.parse(ts);
+          if (Number.isFinite(parsed)) {
+            ms = parsed;
+            break;
+          }
+        }
         const maxAgeSec = (healPolicy && healPolicy.source_freshness_sec && healPolicy.source_freshness_sec.nightly) || 48 * 3600;
         const stale = healActive && healSources.has("nightly") && (!Number.isFinite(ms) || (Date.now() - ms) / 1000 > maxAgeSec);
         add(

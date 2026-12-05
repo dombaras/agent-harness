@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-112 | ? | [heal:doctor:1139ee73] [doctor] harness drift: 3 file(s) (product/T0) | ? (worktree: ../.worktrees/agent-harness/f-112; branch: f-112) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -197,6 +196,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | shipped |
 | F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | shipped |
 | F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | shipped |
+| F-112 | ? | [heal:doctor:1139ee73] [doctor] harness drift: 3 file(s) (product/T0) | in progress |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

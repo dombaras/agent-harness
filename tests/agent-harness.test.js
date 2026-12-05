@@ -3002,6 +3002,110 @@ test("update auto-commits only harness files and a no-op update makes no commit"
   assert.strictEqual(committedCount, 2, "no new commit was made on a no-op update");
 });
 
+test("update refreshes a stale .harness.json manifest even when deployed bytes match templates (F-112)", async () => {
+  const crypto = require("crypto");
+  const target = tmpdir();
+  git(target, ["init", "-q"]);
+  git(target, ["config", "user.email", "t@t.t"]);
+  git(target, ["config", "user.name", "t"]);
+  git(target, ["commit", "--allow-empty", "-q", "-m", "seed"]);
+
+  await h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false });
+
+  // Field shape: the deployed file already equals the template (a later feature
+  // committed it), but `.harness.json` still records an older release's hash.
+  // Before the fix the no-op predicate ignored the manifest, so this could never
+  // be repaired and doctor reported permanent false drift.
+  const rel = "scripts/qa/run-gates.js";
+  const deployed = read(path.join(target, rel));
+  const expected = crypto.createHash("sha256").update(deployed.replace(/\r\n/g, "\n")).digest("hex");
+  const cfgPath = path.join(target, ".harness.json");
+  const cfg = JSON.parse(read(cfgPath));
+  assert.notStrictEqual(cfg.files[rel], "0".repeat(64));
+  cfg.files[rel] = "0".repeat(64);
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+
+  const before = git(target, ["log", "--oneline"]).split(/\r?\n/).filter(Boolean).length;
+  const result = await h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false });
+
+  assert.strictEqual(result.nothingToUpdate, false, "a stale manifest is material, not a no-op");
+  assert.ok(result.commitResult && result.commitResult.committed, "the repaired manifest was committed");
+  assert.ok(result.commitResult.staged.includes(".harness.json"), "only the manifest needed repairing");
+  assert.strictEqual(result.commitResult.staged.includes(rel), false, "the matching file is not rewritten");
+  assert.strictEqual(JSON.parse(read(cfgPath)).files[rel], expected, "the stale hash was repaired to the deployed bytes");
+  const after = git(target, ["log", "--oneline"]).split(/\r?\n/).filter(Boolean).length;
+  assert.strictEqual(after, before + 1, "exactly one repair commit was made");
+});
+
+test("update stays a no-op when only a project-owned manifest hash drifted (F-112)", async () => {
+  const target = tmpdir();
+  git(target, ["init", "-q"]);
+  git(target, ["config", "user.email", "t@t.t"]);
+  git(target, ["config", "user.name", "t"]);
+  git(target, ["commit", "--allow-empty", "-q", "-m", "seed"]);
+
+  await h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false });
+
+  // package.json is merged/project-owned: doctor's drift check ignores it, so a
+  // stale recorded hash must not turn every update into manifest churn.
+  const cfgPath = path.join(target, ".harness.json");
+  const cfg = JSON.parse(read(cfgPath));
+  cfg.files["package.json"] = "0".repeat(64);
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + "\n", "utf8");
+  const before = read(cfgPath);
+
+  const result = await h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false });
+
+  assert.strictEqual(result.nothingToUpdate, true, "project-owned drift is not harness drift");
+  assert.strictEqual(result.commitResult, null, "no commit for a project-owned hash");
+  assert.strictEqual(read(cfgPath), before, ".harness.json untouched");
+});
+
+test("doctor uses the first parseable nightly timestamp, not the run-id stamp (F-112)", () => {
+  const target = tmpdir();
+  spawnSync("git", ["init", "-q"], { cwd: target });
+  fs.mkdirSync(path.join(target, ".agents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(target, ".agents", "heal.json"),
+    JSON.stringify({ schema: "heal/1", mode: "auto", sources: ["nightly"], kill_switch: false }, null, 2) + "\n",
+    "utf8"
+  );
+  const nightlyDir = path.join(target, ".agents", "qa-runs", "nightly");
+  fs.mkdirSync(nightlyDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(nightlyDir, "latest.json"),
+    JSON.stringify(
+      {
+        // `stamp` is the stable run id (truthy but unparseable), so first-truthy
+        // ordering reported a false "invalid timestamp" even though finishedAt
+        // is a fresh ISO timestamp.
+        stamp: "2026-12-05T1734",
+        finishedAt: new Date().toISOString(),
+        verdict: "pass",
+        failures: [],
+        reconcile: [],
+      },
+      null,
+      2
+    ) + "\n",
+    "utf8"
+  );
+
+  const out = [];
+  const orig = console.log;
+  const prevExit = process.exitCode;
+  console.log = (...a) => out.push(a.join(" "));
+  try {
+    h.doctor(target);
+  } finally {
+    console.log = orig;
+    process.exitCode = prevExit;
+  }
+  const text = out.join("\n");
+  assert.match(text, /\[ok\s*\] last nightly:/, "the fresh finishedAt wins over the run-id stamp");
+  assert.doesNotMatch(text, /invalid timestamp/, "no false stale verdict");
+});
+
 test("update re-adds a present-but-untracked harness file (worktree/cache safety)", async () => {
   const target = tmpdir();
   git(target, ["init", "-q"]);
