@@ -38,6 +38,11 @@ npm run test:sources                 # verify policy sources match readers & pro
   repo-scoped `systemd --user` oneshot timers (`agent-heal-<slug>.timer`,
   `agent-doctor-<slug>.timer`, and `agent-nightly-<slug>.timer`) running
   `heal run` (ingest + detect + bounded repair) with a non-overlapping run lock.
+- **Scheduled CI/UAT production (F-109).** The heal timer passes
+  `--refresh-sources`, so `heal run` refreshes a missing or stale `ci`/`uat`
+  artifact at most once per half-TTL (30 s bound) before ingest. A producer that
+  cannot observe (`gh` absent, auth/network failure, UAT unconfigured) writes
+  nothing and is reported, so the source stays `unobserved`, never green.
 - A local, append-only ledger under `.agents/qa-runs/heal/` in the main
   checkout (shared by worktrees). It stores KPI samples and repair items. A
   corrupt line is quarantined; retention never deletes the audit log.
@@ -74,13 +79,11 @@ is the seeded default.
 
 Sources not yet wired with live readers/producers are listed under
 `planned_sources` (never silently enabled in `sources`):
-- `ci` (planned: F-079 Phase 3 — CI workflow signal ingestion)
-- `uat` (planned: F-079 Phase 3 — UAT deploy/health signal ingestion)
 - `session` (planned: F-080 Phase F — privacy-preserving derived session metrics)
 
 ## What comes next
 
-The remaining phases are deployed-repo observe/drift repair, CI/UAT/session
-signal ingestion, continuous improvement, and fleet governance. The loop keeps
-earning trust in order: bounded repair first, then broader deployment and
-learning; no auto-land or telemetry before the evidence exists.
+The remaining phases are deployed-repo observe/drift repair, session signal
+ingestion, continuous improvement, and fleet governance. The loop keeps earning
+trust in order: bounded repair first, then broader deployment and learning; no
+auto-land or telemetry before the evidence exists.

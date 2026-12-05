@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | .agents/handoffs/F-109.md (worktree: ../.worktrees/agent-harness/f-109; branch: f-109) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -194,6 +193,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-099 | unified-runtime | Unified runtime Phase 5b — orchestrator agy workers (/swarm + run_workflow) under capacity-lib.js, dual scheduler (systemd nightly + agy schedule), and live dual-CLI (opencode+agy) red→green drill; reserves 0.9.0 and builds on the 5a dispatch contract. | shipped |
 | F-108 | ? | T1 repair can weaken an in-place assertion and add a QA-plan waiver instead of fixing product code (F-099 live drill finding) | shipped |
 | F-079 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | shipped |
+| F-109 | ? | [self-healing] schedule CI/UAT producer refresh so Phase 3 sources are observed, not blind | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

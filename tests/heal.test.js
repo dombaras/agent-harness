@@ -529,3 +529,30 @@ test("heal sources lists implemented readers/producers/timestamps and orient sur
     ctx.cleanup();
   }
 });
+
+test("F-109: producer refresh is due only for a missing/stale enabled source, and a failed producer never fakes an artifact", () => {
+  const HEAL = require("../templates/scripts/heal.js");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "heal-producer-"));
+  const policy = { sources: ["ci", "uat"], source_freshness_sec: { ci: 3600, uat: 3600 } };
+  assert.deepEqual(HEAL.producerRefreshPlan(root, policy, NOW).map((p) => p.source).sort(), ["ci", "uat"]);
+
+  const ciDir = path.join(root, ".agents", "qa-runs", "ci");
+  fs.mkdirSync(ciDir, { recursive: true });
+  fs.writeFileSync(path.join(ciDir, "latest.json"), "{}");
+  const plan = HEAL.producerRefreshPlan(root, policy, Date.now());
+  assert.deepEqual(plan.map((p) => p.source), ["uat"], "a fresh ci artifact is not refreshed again");
+
+  const script = path.join(root, "scripts", "qa", "ci-artifact.js");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, 'require("fs").writeFileSync(require("path").join(__dirname,"..","..",".agents","qa-runs","ci","latest.json"),"{}")\n');
+  fs.rmSync(path.join(ciDir, "latest.json"));
+  const results = HEAL.refreshProducerArtifacts(root, { sources: ["ci"] }, { now: Date.now() });
+  assert.deepEqual(results, [{ source: "ci", ok: true, exit: 0, reason: null }]);
+  assert.ok(fs.existsSync(path.join(ciDir, "latest.json")));
+
+  fs.rmSync(script);
+  fs.rmSync(path.join(ciDir, "latest.json"));
+  assert.deepEqual(HEAL.refreshProducerArtifacts(root, { sources: ["ci"] }, { now: Date.now() }), [
+    { source: "ci", ok: false, reason: "producer-missing" },
+  ]);
+});

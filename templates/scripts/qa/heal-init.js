@@ -63,7 +63,7 @@ function renderHealUnits(opts) {
         "[Service]",
         "Type=oneshot",
         `WorkingDirectory=${root}`,
-        `ExecStart=${nodeBin} ${healScript} run --root ${root}${agentArg}`,
+        `ExecStart=${nodeBin} ${healScript} run --root ${root}${agentArg} --refresh-sources`,
         "TimeoutStartSec=300",
         `StandardOutput=append:${healOutLog}`,
         `StandardError=append:${healErrLog}`,

@@ -14,7 +14,7 @@
  *   node scripts/heal.js status  [--json] [--root <dir>] [--heal-dir <dir>]
  *   node scripts/heal.js kpi     [--json] [--since=14d]
  *   node scripts/heal.js report  [--json] [--since=14d] [--no-write]
- *   node scripts/heal.js run     [--dry-run] [--json] [--no-board]
+ *   node scripts/heal.js run     [--dry-run] [--json] [--no-board] [--refresh-sources]
  *   node scripts/heal.js watch   [--once] [--interval 5m] [--max-polls N]
  *   node scripts/heal.js plan    [--json]
  *   node scripts/heal.js pause | resume
@@ -49,6 +49,7 @@ function parseArgs(argv) {
     else if (a === "--no-write") args.noWrite = true;
     else if (a === "--no-board") args.noBoard = true;
     else if (a === "--no-repair") args.noRepair = true;
+    else if (a === "--refresh-sources") args.refreshSources = true;
     else if (a === "--once") args.once = true;
     else if (a === "--allow-planned-sources") args.allowPlannedSources = true;
     else if (a === "--no-systemctl") args.noSystemctl = true;
@@ -432,6 +433,56 @@ function readSourceSignals(root, policy) {
   return out;
 }
 
+/* Producer refresh: a reader can only observe a source if something writes its
+ * artifact. The timer-driven `heal run --refresh-sources` refreshes a
+ * missing/stale producer artifact at most once per half-TTL. A producer that
+ * cannot observe writes nothing (exit 2) and is reported, never faked green. */
+const PRODUCERS = {
+  ci: { script: path.join("scripts", "qa", "ci-artifact.js"), artifact: path.join("ci", "latest.json"), ttlSec: 21600 },
+  uat: { script: path.join("scripts", "qa", "uat-artifact.js"), artifact: path.join("uat", "latest.json"), ttlSec: 21600 },
+};
+
+function producerRefreshPlan(root, policy, now = Date.now()) {
+  const sources = new Set(Array.isArray(policy.sources) ? policy.sources : []);
+  const runs = runsRoot(root);
+  const plan = [];
+  for (const [source, spec] of Object.entries(PRODUCERS)) {
+    if (!sources.has(source)) continue;
+    const artifact = path.join(runs, spec.artifact);
+    let mtime = 0;
+    try { mtime = fs.statSync(artifact).mtimeMs; } catch (_) { /* missing = due */ }
+    const ttlSec = Number((policy.source_freshness_sec || {})[source] || spec.ttlSec) || spec.ttlSec;
+    if (!mtime || now - mtime >= (ttlSec * 1000) / 2) {
+      plan.push({ source, script: path.join(root, spec.script), artifact, reason: mtime ? "stale" : "missing" });
+    }
+  }
+  return plan;
+}
+
+function refreshProducerArtifacts(root, policy, opts = {}) {
+  const now = opts.now == null ? Date.now() : opts.now;
+  const results = [];
+  for (const p of producerRefreshPlan(root, policy, now)) {
+    if (!fs.existsSync(p.script)) {
+      results.push({ source: p.source, ok: false, reason: "producer-missing" });
+      continue;
+    }
+    const r = spawnSync(process.execPath, [p.script, "--root", root], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 30000,
+    });
+    results.push({
+      source: p.source,
+      ok: r.status === 0,
+      exit: r.status == null ? null : r.status,
+      reason: r.status === 0 ? null : tailOut(r.stderr) || `exit ${r.status}`,
+    });
+  }
+  return results;
+}
+
 function boardRoot(root, args) {
   return args.boardRoot ? path.resolve(args.boardRoot) : store.mainCheckout(path.resolve(root));
 }
@@ -782,6 +833,7 @@ async function cmdRun(root, args) {
   for (const w of warnings || []) console.warn(`heal warning: ${w}`);
   const lockFile = acquireRunLock(root, storeOpts(args));
   try {
+    const producers = args.refreshSources && !args.dryRun ? refreshProducerArtifacts(root, policy) : null;
     const ingestResult = ingest(root, args);
     const detected = watchOnce(root, policy, args);
     const repair = await repairPass(root, policy, args, Date.now());
@@ -800,6 +852,7 @@ async function cmdRun(root, args) {
       samples_written: ingestResult.written.length,
       signals_detected: detected.items.length,
       signals_new: detected.created,
+      producers,
       detection: detected.refused || (args.dryRun ? "dry-run" : "ok"),
       board_rows: (detected.board || []).filter((b) => b.action === "add" && b.ok).length,
       items_open: state.items.filter((it) => !["closed", "quarantined"].includes(it.state)).length,
@@ -827,6 +880,7 @@ async function cmdRun(root, args) {
         `heal run — ${policy.mode}${args.dryRun ? " (dry-run)" : ""}`,
         `  samples: ${out.samples_written}/${out.samples_seen} written`,
         `  signals: ${out.signals_detected} detected, ${out.signals_new} new${out.detection !== "ok" ? ` (${out.detection})` : ""}`,
+        ...(producers ? [`  producers: ${producers.length ? producers.map((p) => `${p.source} ${p.ok ? "refreshed" : `unobserved (${p.reason})`}`).join(", ") : "none due"}`] : []),
         `  open signals: ${out.items_open}`,
         `  HHI: ${out.hhi == null ? "unobserved" : out.hhi}${out.top_driver ? ` · top driver: ${out.top_driver.label} (${out.top_driver.infinite ? "∞" : out.top_driver.burn + "×"})` : ""}`,
         repairLine,
@@ -924,7 +978,7 @@ function help() {
     "bounded model repair there and verifies the playbook before `verified`.",
     "T2/T3 never act; the loop never auto-lands.",
     "Not yet implemented (documented refusal): improve (phase 4).",
-    "Flags: --json --dry-run --no-write --no-repair --once --interval=5m --max-polls=N",
+    "Flags: --json --dry-run --no-write --no-repair --refresh-sources --once --interval=5m --max-polls=N",
     "       --agent opencode|agy|auto --no-board --board-root <dir> --root <dir>",
     "       --heal-dir <dir> --since=14d --allow-planned-sources --unit-dir <dir>",
     "       --with-nightly --no-systemctl",
@@ -980,6 +1034,8 @@ module.exports = {
   telemetrySamples,
   ingest,
   readSourceSignals,
+  producerRefreshPlan,
+  refreshProducerArtifacts,
   inspectSources,
   statusSnapshot,
   renderHealUnits,

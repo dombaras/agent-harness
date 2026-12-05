@@ -77,6 +77,7 @@
 
 ## Unreleased
 
+- Self-healing Phase 3 now actually observes CI and UAT on an installed repo (F-109): `heal run --refresh-sources` refreshes a missing or stale `ci`/`uat` producer artifact before ingest, at most once per half-TTL and bounded to 30 s, and reports a producer that cannot observe without writing a fake green; `heal init` passes the flag on the existing heal timer, so the sources no longer stay `unobserved` forever. Coverage in `tests/heal.test.js` and `tests/heal-deploy.test.js`; templates and deployed copies stay byte-identical.
 - `finalize --feature <id>` no longer refuses a board-only row whose id has no `.agents/features/<slug>/` directory. `check-diagnosis` gains `--allow-missing`: an unknown `--feature` passes with an advisory (`missingFeature` in `--json`) instead of exit 2, while the default CLI stays strict for typo detection. Finalize passes the flag, so "nothing declared diagnostic" is green rather than an "incomplete diagnosis" blocker. (F-094)
 
 - Read-only scout parallelism (F-073 Phase 2 of F-068): `orchestrator scout --feature <id>` journals a light prep job scoped to `.agents/features/**` that may overlap a running builder without consuming a builder slot; admission caps scouts with `maxScouts` (default 2, `0` disables), refuses a scout that declares code writes (`scout_write_scope`), and holds a feature's `implement` job until its own prep reports complete (`waiting_for_prep`). `status` now reports scout slots and queued scouts, and `plan` marks prep as the scout phase. (F-073)
