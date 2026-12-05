@@ -75,7 +75,6 @@ Sorted by priority (P1 → P4).
 | F-099 | P2 | unified-runtime | Unified runtime Phase 5b — orchestrator agy workers (/swarm + run_workflow) under capacity-lib.js, dual scheduler (systemd nightly + agy schedule), and live dual-CLI (opencode+agy) red→green drill; reserves 0.9.0 and builds on the 5a dispatch contract. | .agents/features/f-092/plan.md (5a/5b split); docs/unified-runtime-roadmap.md Phase 5 | F-092 |
 | F-100 | P2 | ? | [feedback:ci:df2954bb] [ci] CI failed @ cb86c5e (product/low) | fb-ci-df2954bb · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
 | F-101 | P2 | ? | [heal:doctor:8643cfa8] [doctor] doctor readiness failed (product/T1) | heal-doctor-8643cfa8 · product/T1 · repro in ledger | ? |
-| F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | heal-gate-3ceca075 · product/T1 · repro in ledger | ? |
 | F-103 | P2 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | feedback fb-ci-df2954bb · https://github.com/dombaras/agent-harness/actions/runs/47525510127 | ? |
 | F-104 | P2 | ? | [feedback:nightly:456109be] [nightly] device-e2e device-e2e failed (infra/low) | fb-nightly-456109be · infra/low · ops · .agents/qa-runs/nightly/2026-12-05T1621/report.json | ? |
 | F-105 | P2 | ? | [heal:nightly:456109be] [nightly] device-e2e device-e2e failed (infra/T2) | heal-nightly-456109be · infra/T2 · repro in ledger | ? |
@@ -191,6 +190,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-095 | ? | [heal:gate:0e4ecc67] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 | F-096 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 | F-098 | ? | [heal:gate:9cf1c59e] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
+| F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | green evidence 2026-12-05: run-gates quick PASS 16:28Z (test:quick) + doctor-artifact ok drift=0 16:26Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
