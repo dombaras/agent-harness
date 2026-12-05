@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-094 | ? | Finalize/check-diagnosis bug: check-diagnosis --feature <id> exits 2 when the feature has no .agents/features/<slug>/ directory (legacy/board-only features), so finalize refuses every such feature with 'incomplete diagnosis' even though nothing is declared diagnostic; it should warn and pass like a legacy no-meta feature (or finalize should skip the check when no feature dir exists). | .agents/handoffs/F-094.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -71,7 +72,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-079 | P2 | ? | F-076 Phases 3-5 — deployed-repo observe/drift repair, continuous improvement (reviewed playbook promotion + lesson capture), and opt-in fleet telemetry/governance; Phase 2 (bounded T0/T1 repair) shipped as F-078 | docs/self-healing.md §What comes next; board row F-078 (Phases 2-5 split after Phase 2 landed) | ? |
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
-| F-094 | P2 | ? | Finalize/check-diagnosis bug: check-diagnosis --feature <id> exits 2 when the feature has no .agents/features/<slug>/ directory (legacy/board-only features), so finalize refuses every such feature with 'incomplete diagnosis' even though nothing is declared diagnostic; it should warn and pass like a legacy no-meta feature (or finalize should skip the check when no feature dir exists). | F-080 finalize blocked 2026-12-04: `node scripts/qa/check-diagnosis.js --feature F-080` -> exit 2 'no feature matches'; fixed by adding .agents/features/f-080/meta.json kind=feature. scripts/qa/check-diagnosis.js:122-125 vs comment at :17 'no meta.json => legacy: WARN only, never fail'; scripts/finalize.js:671-680 treats any nonzero exit as a blocker. | ? |
 | F-095 | P2 | ? | [heal:gate:0e4ecc67] [gate] gate process failed (product/T1) | heal-gate-0e4ecc67 · product/T1 · repro in ledger | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | heal-gate-3e3fc377 · product/T1 · repro in ledger | ? |
 | F-097 | P2 | ? | [heal:doctor:e3244c69] [doctor] doctor readiness failed (product/T1) | heal-doctor-e3244c69 · product/T1 · repro in ledger | ? |
