@@ -1,11 +1,11 @@
 {
-  "version": "0.9.4",
+  "version": "0.9.5",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-06T20:59:45.866Z",
+  "updatedAt": "2026-12-06T21:14:43.915Z",
   "files": {
-    "package.json": "72ca0175ad05f1d714f9711b72496dc2a1bbe43740d00d698278622d253aa246",
+    "package.json": "0a46bfd773e49f01ebe5d0057932a0e6c981d7d6fdbae128d51e9fafb23242dd",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -127,7 +127,7 @@
     "scripts/qa/check-opencode-compat.js": "6ece7c36f35d8786f26f738fad2daa37ee54cc949ca6f9b160148838e92728fd",
     "scripts/qa/check-prefix-stability.js": "781aa6c84380608eb5a6442290d766fbe6bb11eb60196c822a983df2d701d710",
     "scripts/qa/check-product.js": "36d375fe0beeaa8711d687e094bc6c84ce4968a441869946328b2a6904183c68",
-    "scripts/qa/check-qa-plan.js": "66bbeb93a2d20952a761502bd77b6cedb0d5f7144e5bc9bbd64678ce6b5fd180",
+    "scripts/qa/check-qa-plan.js": "6eac060f69883daa5809bf697aa36ce6e9b1cd9dc8d9cdfa3f9ad5de6e9d1005",
     "scripts/qa/check-qa-scripts.js": "3ed6ddc96568939906c962d277b64f44e6d8a17bfebc1e39ffe316fdba3bb278",
     "scripts/qa/check-quality.js": "8a383eb38ed36596367159144596b370c37871d85909c7a3ae281116cee84a0d",
     "scripts/qa/check-test-wiring.js": "101d225939e1ae98eaccb4a2bb38400b42232294be242aab31168b25345b6742",
