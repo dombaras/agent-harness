@@ -144,6 +144,24 @@ test("E2E gate loop: real run-gates failure -> 1 routed item + 1 board row -> de
     assert.equal(g3.status, 0);
     const r3 = JSON.parse(runNode(HEAL_CLI, ["run", "--json", "--root", repo.dir], repo.dir).stdout);
     assert.equal(r3.signals_detected, 0, "green rerun must prevent replay of old gate failure");
+    assert.equal(r3.signals_resolved, 1, "green rerun must resolve the stale routed item");
+    const state3 = STORE.readState(repo.dir);
+    assert.equal(state3.items.length, 1, "resolving must close, not duplicate, the item");
+    assert.equal(state3.items[0].state, "closed");
+    const st3 = JSON.parse(runNode(HEAL_CLI, ["status", "--json", "--root", repo.dir], repo.dir).stdout);
+    assert.equal(st3.open, 0, "a closed item must not count as open");
+
+    // 5b. Same failure recurs -> the same item reopens (no duplicate board row).
+    pkg.scripts["test:quick"] = "node -e \"console.error('boom quick'); process.exit(1)\"";
+    fs.writeFileSync(path.join(repo.dir, "package.json"), JSON.stringify(pkg, null, 2));
+    assert.equal(runNode(GATES_CLI, ["--phase=quick", "--root", repo.dir], repo.dir).status, 1);
+    const r4 = JSON.parse(runNode(HEAL_CLI, ["run", "--json", "--root", repo.dir], repo.dir).stdout);
+    assert.equal(r4.signals_new, 0, "a recurrence keeps the same signature/item");
+    assert.equal(r4.signals_resolved, 0);
+    const state4 = STORE.readState(repo.dir);
+    assert.equal(state4.items.length, 1);
+    assert.equal(state4.items[0].state, "classified", "a recurrence reopens the closed item");
+    assert.equal(state4.items[0].occurrences, 3);
 
     // 6. Report has sample_count >= 1; after adding a baseline sample, top_driver is non-null.
     const rep1 = JSON.parse(runNode(HEAL_CLI, ["report", "--json", "--no-write", "--root", repo.dir], repo.dir).stdout);

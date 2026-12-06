@@ -433,6 +433,19 @@ function readSourceSignals(root, policy) {
   return out;
 }
 
+/* Green observations that can resolve earlier routed items. A reader's absent
+ * signal is not proof of green, so only an explicit timestamped pass qualifies. */
+function readSourceResolutions(root, policy) {
+  const sources = new Set(Array.isArray(policy.sources) ? policy.sources : []);
+  const runs = runsRoot(root);
+  const out = [];
+  if (sources.has("gate")) {
+    const { events } = store.readJsonl(path.join(runs, "gates", "ledger.jsonl"), { quarantine: false });
+    out.push(...healLib.gateResolutions(events));
+  }
+  return out;
+}
+
 /* Producer refresh: a reader can only observe a source if something writes its
  * artifact. The timer-driven `heal run --refresh-sources` refreshes a
  * missing/stale producer artifact at most once per half-TTL. A producer that
@@ -554,14 +567,39 @@ function applyBoard(items, root, args) {
   return applied;
 }
 
+/* A green rerun of the same check makes earlier routed items stale. Close those
+ * items (never delete them) so status/repair stop replaying a failure that no
+ * longer reproduces. A recurrence reopens the same item in recordItem. */
+function resolveItems(root, policy, args) {
+  const resolutions = readSourceResolutions(root, policy);
+  if (!resolutions.length) return [];
+  const state = store.readState(root, storeOpts(args));
+  const byTest = new Map(resolutions.map((res) => [res.test, res]));
+  const resolved = [];
+  for (const item of state.items) {
+    if (["closed", "quarantined"].includes(item.state)) continue;
+    const res = byTest.get(item.test);
+    if (!res) continue;
+    const seen = Date.parse(item.last_seen || "");
+    if (!Number.isFinite(seen) || res.at <= seen) continue;
+    const at = res.observed_at || new Date(res.at).toISOString();
+    resolved.push(store.updateItem(root, {
+      ...item,
+      state: "closed",
+      outcome: { kind: "resolved", reason: `${res.test} passed at ${at}`, source: res.source, resolved_at: at },
+    }, storeOpts(args)));
+  }
+  return resolved;
+}
+
 /* One bounded pass: read -> normalize -> dedupe -> route -> persist -> board.
  * No repair path exists here by design; observe/assist/auto only differ in what
  * a later phase may do with the routed item. */
 function watchOnce(root, policy, args, now = Date.now()) {
-  if (policy.kill_switch) return { refused: "kill switch is engaged", items: [], created: 0, board: [] };
-  if (policy.mode === "off") return { refused: "mode is off", items: [], created: 0, board: [] };
+  if (policy.kill_switch) return { refused: "kill switch is engaged", items: [], created: 0, resolved: [], board: [] };
+  if (policy.mode === "off") return { refused: "mode is off", items: [], created: 0, resolved: [], board: [] };
   const items = healLib.normalizeSignals(readSourceSignals(root, policy), { now, policy });
-  if (args.dryRun) return { refused: null, items, created: 0, board: [], dry_run: true };
+  if (args.dryRun) return { refused: null, items, created: 0, resolved: [], board: [], dry_run: true };
   const recorded = [];
   let created = 0;
   for (const item of items) {
@@ -573,7 +611,8 @@ function watchOnce(root, policy, args, now = Date.now()) {
       /* one malformed item never blocks the pass */
     }
   }
-  return { refused: null, items: recorded, created, board: applyBoard(recorded, root, args) };
+  const resolved = resolveItems(root, policy, args);
+  return { refused: null, items: recorded, created, resolved, board: applyBoard(recorded, root, args) };
 }
 
 /* ------------------------------------------------- Phase 2: bounded repair */
@@ -852,6 +891,7 @@ async function cmdRun(root, args) {
       samples_written: ingestResult.written.length,
       signals_detected: detected.items.length,
       signals_new: detected.created,
+      signals_resolved: (detected.resolved || []).length,
       producers,
       detection: detected.refused || (args.dryRun ? "dry-run" : "ok"),
       board_rows: (detected.board || []).filter((b) => b.action === "add" && b.ok).length,
@@ -879,7 +919,7 @@ async function cmdRun(root, args) {
       out: [
         `heal run — ${policy.mode}${args.dryRun ? " (dry-run)" : ""}`,
         `  samples: ${out.samples_written}/${out.samples_seen} written`,
-        `  signals: ${out.signals_detected} detected, ${out.signals_new} new${out.detection !== "ok" ? ` (${out.detection})` : ""}`,
+        `  signals: ${out.signals_detected} detected, ${out.signals_new} new${out.signals_resolved ? `, ${out.signals_resolved} resolved by green rerun` : ""}${out.detection !== "ok" ? ` (${out.detection})` : ""}`,
         ...(producers ? [`  producers: ${producers.length ? producers.map((p) => `${p.source} ${p.ok ? "refreshed" : `unobserved (${p.reason})`}`).join(", ") : "none due"}`] : []),
         `  open signals: ${out.items_open}`,
         `  HHI: ${out.hhi == null ? "unobserved" : out.hhi}${out.top_driver ? ` · top driver: ${out.top_driver.label} (${out.top_driver.infinite ? "∞" : out.top_driver.burn + "×"})` : ""}`,

@@ -78,6 +78,29 @@ test("ci source: latest run per workflow; a green rerun suppresses the old failu
   assert.equal(infra[0].kind, "infra");
 });
 
+test("gate source: a timestamped green rerun resolves the older failure", () => {
+  const fail = {
+    schema: "gate-event/1",
+    at: "2026-11-29T01:00:00.000Z",
+    phase: "pre-push",
+    result: "fail",
+    error: "test:docs: RESULT: 1 FAILURE(S)",
+    environment: "local",
+  };
+  const pass = { schema: "gate-event/1", at: "2026-11-29T02:00:00.000Z", phase: "pre-push", result: "pass", environment: "local" };
+
+  assert.equal(LIB.gateSignals([fail, pass]).length, 0, "a green rerun suppresses the older failure");
+  const resolutions = LIB.gateResolutions([fail, pass]);
+  assert.equal(resolutions.length, 1);
+  assert.equal(resolutions[0].test, "gate:pre-push");
+  assert.equal(resolutions[0].at, Date.parse(pass.at));
+
+  assert.equal(LIB.gateResolutions([fail]).length, 0, "a failure is not a resolution");
+  assert.equal(LIB.gateResolutions([pass]).length, 1);
+  const untimed = LIB.gateResolutions([{ ...pass, at: undefined }]);
+  assert.equal(untimed.length, 0, "absence of a timestamp is not proof of green");
+});
+
 test("ci producer: offline runs JSON writes a bounded artifact the reader consumes", () => {
   const CI_ARTIFACT = require("../templates/scripts/qa/ci-artifact.js");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-artifact-test-"));

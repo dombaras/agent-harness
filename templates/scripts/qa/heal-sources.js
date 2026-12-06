@@ -321,7 +321,7 @@ function nightlySignals(report, opts = {}) {
   return out;
 }
 
-function gateSignals(events, opts = {}) {
+function latestGateEvents(events) {
   const latest = new Map();
   for (const event of Array.isArray(events) ? events : []) {
     if (!event || !event.phase) continue;
@@ -329,10 +329,17 @@ function gateSignals(events, opts = {}) {
     const prev = latest.get(event.phase);
     if (!prev || !Number.isFinite(at) || at >= prev.at) latest.set(event.phase, { event, at: Number.isFinite(at) ? at : 0 });
   }
+  return latest;
+}
+
+function isGateFailure(event) {
+  return event.result === "fail" || event.ok === false || event.status === "fail";
+}
+
+function gateSignals(events, opts = {}) {
   const out = [];
-  for (const [phase, { event }] of latest) {
-    const failed = event.result === "fail" || event.ok === false || event.status === "fail";
-    if (!failed) continue;
+  for (const [phase, { event }] of latestGateEvents(events)) {
+    if (!isGateFailure(event)) continue;
     out.push({
       source: "gate",
       environment: event.environment || "local",
@@ -340,8 +347,26 @@ function gateSignals(events, opts = {}) {
       title: `gate ${phase} failed`.slice(0, 200),
       error: event.error || event.reason || `${phase} gate failed`,
       test: `gate:${phase}`,
+      phase,
       observed_at: event.at || null,
       evidence_pointer: event.log || event.pointer || opts.pointer || null,
+    });
+  }
+  return out;
+}
+
+/* A green event for a phase resolves earlier failures of that phase. Only a
+ * timestamped pass qualifies: the absence of a failure is not proof of green. */
+function gateResolutions(events) {
+  const out = [];
+  for (const [phase, { event, at }] of latestGateEvents(events)) {
+    if (isGateFailure(event) || !Number.isFinite(at) || at <= 0) continue;
+    out.push({
+      source: "gate",
+      test: `gate:${phase}`,
+      phase,
+      observed_at: event.at || event.generated_at || new Date(at).toISOString(),
+      at,
     });
   }
   return out;
@@ -499,6 +524,7 @@ module.exports = {
   runsRoot,
   nightlySignals,
   gateSignals,
+  gateResolutions,
   doctorSignals,
   ciSignals,
   uatSignals,

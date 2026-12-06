@@ -188,6 +188,9 @@ function recordItem(root, item, opts = {}) {
   const merged = existing
     ? {
         ...existing,
+        /* A fresh observation of a closed item is a recurrence: reopen it so the
+         * same signature routes again instead of staying silently suppressed. */
+        ...(existing.state === "closed" ? { state: "classified", outcome: null } : {}),
         last_seen: at,
         occurrences: (existing.occurrences || 1) + 1,
         severity: severityMax(existing.severity, item.severity),
