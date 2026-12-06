@@ -406,6 +406,28 @@ test("pause/resume write the kill switch; status reflects it; watch runs once; i
   }
 });
 
+test("heal board: a resolved item archives its open marker row and nothing else", () => {
+  const item = {
+    id: "heal-gate-abcdef12",
+    source: "gate",
+    sig8: "abcdef12",
+    test: "gate:pre-push",
+    state: "closed",
+    outcome: { kind: "resolved", resolved_at: "2026-12-06T18:14:39.412Z" },
+  };
+  const row = { id: "F-900", section: "open", task: "[heal:gate:abcdef12] [gate] gate pre-push failed (product/T1)" };
+
+  const decision = LIB.buildBoardResolveAction(item, [row]);
+  assert.equal(decision.action, "archive");
+  assert.equal(decision.id, "F-900");
+  assert.match(decision.reason, /resolved: gate:pre-push passed at 2026-12-06T18:14:39.412Z/);
+
+  assert.equal(LIB.buildBoardResolveAction({ ...item, state: "classified" }, [row]).action, "none", "a classified item is still open");
+  assert.equal(LIB.buildBoardResolveAction({ ...item, outcome: { kind: "failed" } }, [row]).action, "none", "only a resolved outcome archives");
+  assert.equal(LIB.buildBoardResolveAction(item, []).action, "none", "no row means no-op");
+  assert.equal(LIB.buildBoardResolveAction(item, [{ ...row, section: "archive" }]).action, "none", "an archived row is already closed");
+});
+
 function seedNightly(ctx, failures, at = NOW) {
   const dir = path.join(ctx.root, ".agents", "qa-runs", "nightly");
   fs.mkdirSync(dir, { recursive: true });

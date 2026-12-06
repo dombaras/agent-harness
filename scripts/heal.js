@@ -575,9 +575,50 @@ function applyBoard(items, root, args) {
   return applied;
 }
 
+/* A resolved item owns no open row. Archive the marker row with the resolution
+ * note (never delete it); a recurrence reopens the same row by marker. Scanning
+ * every resolved item (not only this pass) closes rows stranded by an earlier
+ * pass whose board write was unavailable. */
+function applyBoardResolutions(items, root, args) {
+  if (args.noBoard || !items.length) return [];
+  const board = boardRoot(root, args);
+  const script = path.join(__dirname, "backlog.js");
+  const snapshot = boardRows(board);
+  if (!snapshot.ok) {
+    console.warn(`heal: board unavailable (${snapshot.error}) — the ledger still holds the item(s)`);
+    return [];
+  }
+  const rows = snapshot.rows;
+  const applied = [];
+  for (const item of items) {
+    const decision = healLib.buildBoardResolveAction(item, rows);
+    if (decision.action !== "archive") continue;
+    const r = spawnSync(process.execPath, [script, "archive", decision.id, "--closed", decision.reason, "--root", board], {
+      cwd: board,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30000,
+    });
+    const ok = r.status === 0;
+    if (ok) {
+      const row = rows.find((x) => x.id === decision.id);
+      if (row) row.section = "archive";
+    }
+    applied.push({ ...decision, ok, out: tailOut(ok ? r.stdout : r.stderr) || `exit ${r.status}`, item: item.id });
+  }
+  return applied;
+}
+
 /* A green rerun of the same check makes earlier routed items stale. Close those
  * items (never delete them) so status/repair stop replaying a failure that no
  * longer reproduces. A recurrence reopens the same item in recordItem. */
+/* Every closed-resolved item is reconciled, not only this pass's: an earlier
+ * pass may have closed the item while the board write was unavailable. */
+function resolvedBoardItems(root, args) {
+  const state = store.readState(root, storeOpts(args));
+  return state.items.filter((item) => item.state === "closed" && item.outcome && item.outcome.kind === "resolved");
+}
+
 function resolveItems(root, policy, args) {
   const resolutions = readSourceResolutions(root, policy);
   if (!resolutions.length) return [];
@@ -620,7 +661,9 @@ function watchOnce(root, policy, args, now = Date.now()) {
     }
   }
   const resolved = resolveItems(root, policy, args);
-  return { refused: null, items: recorded, created, resolved, board: applyBoard(recorded, root, args) };
+  const resolvedBoard = resolvedBoardItems(root, args);
+  const board = [...applyBoard(recorded, root, args), ...applyBoardResolutions(resolvedBoard, root, args)];
+  return { refused: null, items: recorded, created, resolved, board };
 }
 
 /* ------------------------------------------------- Phase 2: bounded repair */
@@ -903,6 +946,7 @@ async function cmdRun(root, args) {
       producers,
       detection: detected.refused || (args.dryRun ? "dry-run" : "ok"),
       board_rows: (detected.board || []).filter((b) => b.action === "add" && b.ok).length,
+      board_resolved: (detected.board || []).filter((b) => b.action === "archive" && b.ok).length,
       items_open: state.items.filter((it) => !["closed", "quarantined"].includes(it.state)).length,
       pruned,
       hhi: report.hhi,

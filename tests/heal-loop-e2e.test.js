@@ -49,7 +49,7 @@ function makeTempGitRepo(prefix = "heal-e2e-") {
   fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "templates", "scripts", "backlog.js"), path.join(dir, "scripts", "backlog.js"));
   fs.mkdirSync(path.join(dir, "scripts", "qa"), { recursive: true });
-  for (const mod of ["board-lib.js", "board-client.js", "board-sync.js"]) {
+  for (const mod of ["board-lib.js", "board-client.js", "board-sync.js", "lease-lib.js"]) {
     const src = path.join(ROOT, "templates", "scripts", "qa", mod);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dir, "scripts", "qa", mod));
   }
@@ -80,6 +80,12 @@ function runNode(script, args, cwd, env = {}) {
     encoding: "utf8",
     env: { ...process.env, AGENT_HARNESS_HEAL_DIR: "", AGENT_HARNESS_GATE_LEDGER: "", ...env },
   });
+}
+
+function boardSnapshot(repo) {
+  const r = runNode(path.join(repo.dir, "scripts", "backlog.js"), ["list", "--all", "--json", "--root", repo.dir], repo.dir);
+  assert.equal(r.status, 0, `backlog list failed: ${r.stderr || r.stdout}`);
+  return JSON.parse(r.stdout);
 }
 
 test("E2E gate loop: real run-gates failure -> 1 routed item + 1 board row -> dedupe -> green clears replay -> pause blocks", () => {
@@ -150,6 +156,12 @@ test("E2E gate loop: real run-gates failure -> 1 routed item + 1 board row -> de
     assert.equal(state3.items[0].state, "closed");
     const st3 = JSON.parse(runNode(HEAL_CLI, ["status", "--json", "--root", repo.dir], repo.dir).stdout);
     assert.equal(st3.open, 0, "a closed item must not count as open");
+    const marker = `[heal:gate:${sig8}]`;
+    const board3 = boardSnapshot(repo);
+    assert.equal(r3.board_resolved, 1, "a resolved item must archive its tracked row");
+    assert.equal(board3.open.filter((r) => r.task.includes(marker)).length, 0, "the open row is gone");
+    assert.equal(board3.archive.filter((r) => r.task.includes(marker)).length, 1, "the row is archived, never deleted");
+    assert.match(fs.readFileSync(path.join(repo.dir, "BACKLOG.md"), "utf8"), /resolved: gate:quick passed at/);
 
     // 5b. Same failure recurs -> the same item reopens (no duplicate board row).
     pkg.scripts["test:quick"] = "node -e \"console.error('boom quick'); process.exit(1)\"";
@@ -162,6 +174,9 @@ test("E2E gate loop: real run-gates failure -> 1 routed item + 1 board row -> de
     assert.equal(state4.items.length, 1);
     assert.equal(state4.items[0].state, "classified", "a recurrence reopens the closed item");
     assert.equal(state4.items[0].occurrences, 3);
+    const board4 = boardSnapshot(repo);
+    assert.equal(board4.open.filter((r) => r.task.includes(marker)).length, 1, "a recurrence reopens the same row");
+    assert.equal(board4.archive.filter((r) => r.task.includes(marker)).length, 0, "no duplicate row");
 
     // 6. Report has sample_count >= 1; after adding a baseline sample, top_driver is non-null.
     const rep1 = JSON.parse(runNode(HEAL_CLI, ["report", "--json", "--no-write", "--root", repo.dir], repo.dir).stdout);

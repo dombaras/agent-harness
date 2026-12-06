@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-118 | ? | heal: a resolved item must archive its tracked board row — a green rerun closes the store item but leaves the [heal:*] row open (F-114 still open after static-unit closed at 18:14Z); recurrence reopens the same row | .agents/handoffs/F-118.md (worktree: ../.worktrees/agent-harness/f-118; branch: f-118) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -203,6 +202,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-116 | ? | [heal:gate:bdd0559f] [gate] gate pre-push failed (product/T1) | shipped |
 | F-117 | ? | heal: a green nightly phase or doctor run must close older routed items (only phases that ran and passed; explicit ok:true / numeric drift:0); a skipped phase never resolves | shipped |
 | F-114 | ? | [heal:nightly:00a0dd82] [nightly] static-unit static-unit failed (product/T1) | resolved: nightly:static-unit passed at 2026-12-06T18:14:39.412Z |
+| F-118 | ? | heal: a resolved item must archive its tracked board row — a green rerun closes the store item but leaves the [heal:*] row open (F-114 still open after static-unit closed at 18:14Z); recurrence reopens the same row | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

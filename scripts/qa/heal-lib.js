@@ -503,6 +503,26 @@ function buildBoardAction(item, rows) {
   };
 }
 
+/* The board decision for a resolved item: archive the open marker row (never
+ * delete it) so the durable board agrees with `heal status`. A row that is
+ * already archived is a no-op; a recurrence reopens it through
+ * buildBoardAction. */
+function buildBoardResolveAction(item, rows) {
+  if (String(item && item.state) !== "closed") return { action: "none", reason: "item is not closed" };
+  if (!item.outcome || item.outcome.kind !== "resolved") return { action: "none", reason: "item is not resolved" };
+  const marker = boardMarker(item);
+  const open = (Array.isArray(rows) ? rows : []).filter((row) => row && row.section !== "archive");
+  const marked = open.find((row) => String(row.task || "").includes(marker));
+  if (!marked) return { action: "none", marker, reason: "no open row tracks this signature" };
+  const at = item.outcome.resolved_at || item.last_seen || "unknown";
+  return {
+    action: "archive",
+    id: marked.id,
+    marker,
+    reason: `resolved: ${item.test || item.title || item.id} passed at ${at}`,
+  };
+}
+
 function tierAllowed(tier, policy) {
   return Array.isArray(policy?.risk?.auto_tiers) && policy.risk.auto_tiers.includes(tier);
 }
@@ -967,6 +987,7 @@ module.exports = {
   ciSignals,
   uatSignals,
   buildBoardAction,
+  buildBoardResolveAction,
   riskTier,
   tierAllowed,
   eligible,

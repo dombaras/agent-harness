@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.2 — 2026-12-06
+
+- A resolved heal item now archives its tracked board row (F-118): a green nightly/doctor/gate rerun closes the store item, and `heal run`/`heal watch` also archive the matching `[heal:<source>:<sig8>]` row with a bounded `resolved: <test> passed at <timestamp>` note (never delete it), so the durable board agrees with `heal status`. `buildBoardResolveAction` leaves absent or already-archived rows alone, every closed-resolved item is reconciled each pass (including a row stranded by an earlier unavailable board write), and a recurrence reopens the same row. Coverage in `tests/heal.test.js` and `tests/heal-loop-e2e.test.js`; templates and deployed copies stay byte-identical.
+
 ## 0.9.1 — 2026-12-06
 
 - A green nightly phase or doctor run now closes older routed heal items (F-117): `nightlyResolutions()` resolves only phases that actually ran and passed, and `doctorResolutions()` resolves readiness on an explicit `ok: true` and drift only on a numeric `drift: 0`. `readSourceResolutions()` wires both sources and matches an item by source+test, so `heal status` stops replaying failures that no longer reproduce; a skipped nightly phase (for example an absent mobile tier) never resolves. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.
