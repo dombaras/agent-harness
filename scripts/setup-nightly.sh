@@ -89,6 +89,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=$ROOT
+Environment=PATH=$(dirname "$(command -v node)"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=$(command -v node) $ROOT/scripts/nightly.js run --root $ROOT
 TimeoutStartSec=infinity
 Nice=10

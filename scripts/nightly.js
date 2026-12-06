@@ -365,10 +365,23 @@ function tail(text, lines = 15) {
   return arr.slice(-lines).join("\n");
 }
 
+/* A scheduler (systemd user unit, cron) starts us without the interactive PATH,
+ * so a bare `npm`/`git` spawn dies even though `node` was resolved. Prepend the
+ * running node's bin directory, which is where npm lives whenever node does. */
+function childEnv() {
+  const bin = path.dirname(process.execPath);
+  const parts = String(process.env.PATH || "")
+    .split(path.delimiter)
+    .filter(Boolean);
+  if (!parts.includes(bin)) parts.unshift(bin);
+  return { ...process.env, PATH: parts.join(path.delimiter) };
+}
+
 function run(root, cmd, timeoutMs) {
   const r = spawnSync(cmd, {
     cwd: root,
     shell: true,
+    env: childEnv(),
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: 32 * 1024 * 1024,
@@ -943,4 +956,5 @@ module.exports = {
   loadConfig,
   buildFailureList,
   parseArgs,
+  childEnv,
 };

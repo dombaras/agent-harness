@@ -38,6 +38,9 @@ function renderHealUnits(opts) {
   const root = path.resolve(opts.root);
   const slug = opts.slug || repoSlug(root);
   const nodeBin = opts.nodeBin || process.execPath;
+  // A scheduler has no interactive PATH: pin the node bin dir (where npm lives)
+  // plus the system dirs so any tool a heal producer shells out to resolves.
+  const unitPath = [path.dirname(nodeBin), "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"].join(":");
   const healScript = opts.healScript || resolveProjectScript(root, path.join("scripts", "heal.js"));
   const doctorScript = opts.doctorScript || resolveProjectScript(root, path.join("scripts", "qa", "doctor-artifact.js"));
   const intervalStr = formatSystemdInterval((opts.intervalSec || 300) * 1000);
@@ -63,6 +66,7 @@ function renderHealUnits(opts) {
         "[Service]",
         "Type=oneshot",
         `WorkingDirectory=${root}`,
+        `Environment=PATH=${unitPath}`,
         `ExecStart=${nodeBin} ${healScript} run --root ${root}${agentArg} --refresh-sources`,
         "TimeoutStartSec=300",
         `StandardOutput=append:${healOutLog}`,
@@ -91,6 +95,7 @@ function renderHealUnits(opts) {
         "[Service]",
         "Type=oneshot",
         `WorkingDirectory=${root}`,
+        `Environment=PATH=${unitPath}`,
         `ExecStart=${nodeBin} ${doctorScript} --root ${root}`,
         "TimeoutStartSec=120",
         `StandardOutput=append:${doctorOutLog}`,

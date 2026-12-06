@@ -84,6 +84,16 @@ test("heal init installs idempotent per-repo systemd units and isolates two repo
       assert.match(docTimer, /OnUnitActiveSec=6h/);
       assert.match(nightSvc, /nightly\.js run --root /);
       assert.match(nightTimer, /Persistent=true/);
+      // F-113: a scheduled unit has no login PATH, so every timer pins one that
+      // reaches the node/npm bin dir (the nightly failure was `npm: not found`).
+      for (const svc of [healSvc, docSvc, nightSvc]) {
+        const line = svc.split("\n").find((l) => l.startsWith("Environment=PATH="));
+        assert.ok(line, `unit must pin PATH:\n${svc}`);
+        const unitPath = line.slice("Environment=PATH=".length);
+        assert.ok(unitPath.split(":").includes("/usr/bin"), `PATH must keep system dirs: ${unitPath}`);
+        const probe = spawnSync("bash", ["-c", "command -v npm"], { env: { PATH: unitPath }, encoding: "utf8" });
+        assert.strictEqual(probe.status, 0, `npm must resolve under the unit PATH: ${unitPath}`);
+      }
     }
 
     // 3. Run doctor-artifact + heal run in repoA only; repoA becomes observed while repoB stays unobserved.

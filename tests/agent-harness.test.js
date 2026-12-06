@@ -14470,6 +14470,58 @@ test("nightly core: hasMobileTier needs a flows/matrix.yaml, not just the shippe
   assert.strictEqual(nightly.hasMobileTier(path.join(dir, "does-not-exist")), false);
 });
 
+test("nightly core: childEnv makes npm resolvable under a scheduler PATH (F-113)", () => {
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = "/usr/bin:/bin";
+    const env = nightly.childEnv();
+    const nodeBin = path.dirname(process.execPath);
+    assert.strictEqual(env.PATH.split(path.delimiter)[0], nodeBin, "node's own bin dir must lead the child PATH");
+    assert.ok(env.PATH.split(path.delimiter).includes("/usr/bin"), "the inherited PATH must be preserved");
+  } finally {
+    process.env.PATH = saved;
+  }
+});
+
+test("nightly run: a scheduler PATH without node's bin dir still resolves npm (F-113) and stays green", () => {
+  const dir = tmpdir();
+  fs.writeFileSync(
+    path.join(dir, "package.json"),
+    JSON.stringify({ name: "nightly-path-fixture", scripts: { "test:quick": "node --version" } }, null, 2)
+  );
+  const res = spawnSync(
+    process.execPath,
+    [path.join(h.TEMPLATES_DIR, "scripts", "nightly.js"), "run", "--root", dir, "--no-worktree"],
+    {
+      env: { ...process.env, PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 120000,
+    }
+  );
+  assert.strictEqual(res.status, 0, `nightly must run (stdout+stderr): ${res.stdout}\n${res.stderr}`);
+  const latest = JSON.parse(read(path.join(dir, ".agents", "qa-runs", "nightly", "latest.json")));
+  assert.strictEqual(latest.verdict, "pass", JSON.stringify(latest.failures));
+  assert.strictEqual(latest.phases[0].status, "pass", JSON.stringify(latest.phases[0]));
+});
+
+test("setup-nightly: the generated service unit carries a PATH that reaches npm (F-113)", () => {
+  const dir = tmpdir();
+  const unitDir = path.join(dir, "units");
+  const res = spawnSync("bash", [path.join(h.TEMPLATES_DIR, "scripts", "setup-nightly.sh"), "install", "--no-systemctl"], {
+    env: { ...process.env, AGENT_NIGHTLY_ROOT: dir, AGENT_NIGHTLY_UNIT_DIR: unitDir },
+    encoding: "utf8",
+  });
+  assert.strictEqual(res.status, 0, res.stderr || res.stdout);
+  const slug = path.basename(dir).toLowerCase().replace(/[^a-z0-9]/g, "-").replace(/-+$/, "");
+  const svc = read(path.join(unitDir, `agent-nightly-${slug}.service`));
+  const pathLine = svc.split("\n").find((l) => l.startsWith("Environment=PATH="));
+  assert.ok(pathLine, `service unit must pin PATH, got:\n${svc}`);
+  const unitPath = pathLine.slice("Environment=PATH=".length);
+  const nodeOnPath = spawnSync("bash", ["-c", "command -v node"], { encoding: "utf8" }).stdout.trim();
+  assert.ok(unitPath.split(":").includes(path.dirname(nodeOnPath)), `PATH must contain ${path.dirname(nodeOnPath)}: ${unitPath}`);
+  assert.ok(unitPath.split(":").includes("/usr/bin"), `PATH must keep system dirs: ${unitPath}`);
+});
+
 test("nightly core: decideReconcile validates, reopens, adds, and annotates at journey level", () => {
   const now = "2026-10-05T02:00:00Z";
   const d = nightly.decideReconcile({
