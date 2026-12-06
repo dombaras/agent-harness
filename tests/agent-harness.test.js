@@ -12675,6 +12675,34 @@ test("serve.js stop keeps the record when the process cannot be killed (no untra
   assert.match(r.stderr, /STILL running after teardown/);
 });
 
+test("serve.js isAlive reads a /proc entry that vanished after kill(0) as gone (CI stop flake)", () => {
+  const serve = require(path.join(h.TEMPLATES_DIR, "scripts", "serve.js"));
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 20000)"], { stdio: "ignore" });
+  const realRead = fs.readFileSync;
+  try {
+    assert.strictEqual(serve.isAlive(child.pid), true, "a live child reads as alive");
+    // The teardown race: kill(0) succeeds, then the process exits and is reaped
+    // before the state read. That is "gone"; the old fall-through said "alive"
+    // and failed a teardown that had actually completed (the CI stop flake).
+    fs.readFileSync = function (p, ...rest) {
+      if (String(p) === `/proc/${child.pid}/stat`) {
+        const err = new Error(`ENOENT: no such file or directory, open '/proc/${child.pid}/stat'`);
+        err.code = "ENOENT";
+        throw err;
+      }
+      return realRead.call(fs, p, ...rest);
+    };
+    assert.strictEqual(serve.isAlive(child.pid), false, "a vanished /proc entry is gone, not alive");
+  } finally {
+    fs.readFileSync = realRead;
+    try {
+      process.kill(child.pid, "SIGKILL");
+    } catch (_) {
+      /* already gone */
+    }
+  }
+});
+
 test("serve.js reap stops an unowned idle serve and keeps an owner-live one", () => {
   const target = tmpdir();
   fs.mkdirSync(path.join(target, ".serve", "sessions"), { recursive: true });

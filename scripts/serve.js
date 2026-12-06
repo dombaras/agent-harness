@@ -1083,15 +1083,19 @@ function isAlive(pid) {
   }
   // A zombie still answers kill(0) but is not running. Treat it as gone, or a
   // confirmed teardown reads as "still running" and its record is never removed.
+  // The same is true when the /proc entry vanishes between kill(0) and the read:
+  // the process exited in that window, so this is "gone", not "alive" — returning
+  // true there failed a teardown that had actually completed (the CI stop flake).
   if (process.platform === "linux") {
+    let stat;
     try {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-      const close = stat.lastIndexOf(")");
-      const state = close === -1 ? "" : stat.slice(close + 2).split(" ")[0];
-      if (state === "Z") return false;
+      stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     } catch (_) {
-      /* /proc entry gone → not alive */
+      return false;
     }
+    const close = stat.lastIndexOf(")");
+    const state = close === -1 ? "" : stat.slice(close + 2).split(" ")[0];
+    if (state === "Z") return false;
   }
   return true;
 }
@@ -1325,4 +1329,7 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) main();
+
+// Test seam: keep the liveness probe unit-testable without spawning the CLI.
+module.exports = { isAlive };
