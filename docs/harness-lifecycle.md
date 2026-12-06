@@ -98,6 +98,15 @@ oracle fails `test:qa-plan`, even when the diff is empty. The oracle is the
 proof that the work changed the product behavior, rather than merely producing
 a plausible patch.
 
+A feature marked `risk: "high"` or `requiresLiveProof: true` carries two more
+obligations in its QA plan: a `## Live proof` block (command, observation,
+timestamp, environment, what it proves) and a `## Falsification` block
+(strongest alternative, discriminating test, outcome). `test:qa-plan` enforces
+both when the feature's docs or plan change. It also rejects a changed feature
+doc or QA plan that names a repo-relative path which does not exist, unless the
+line carries an explicit `waived-ref: <path> reason: ...`. The check is
+forward-only: untouched legacy features are not retro-failed.
+
 ## The diagnosis gate
 
 Run the gate directly when checking an inquiry artifact:

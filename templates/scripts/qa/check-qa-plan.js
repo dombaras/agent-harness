@@ -334,6 +334,155 @@ function oracleFailures() {
   return out;
 }
 
+/* ------------------------------------------ high-risk DoD (F-081 postmortem)
+ * Corrective action 6: a high-risk (autonomy-adjacent) feature may not close on
+ * unit fixtures alone — its QA plan must carry a real `## Live proof`: command,
+ * observation, timestamp, environment and what it proves.
+ * Corrective action 7: every repo-relative path named in a CHANGED feature doc
+ * or QA plan must exist at land time, so a plan cannot cite a file that never
+ * shipped (the absent `.agents/qa-plans/F-076.md` that shipped green).
+ * Corrective action 8: a high-risk feature must record its strongest
+ * falsification (the "what if this is a no-op?" question) and the discriminating
+ * test that answered it.
+ *
+ * Forward-only: the check is scoped to features whose docs / QA plan are in this
+ * diff, so legacy high-risk features are not retro-failed.
+ */
+const PLACEHOLDER = /^(?:|[-—]*|todo|tbd|n\/?a|pending|unknown|\.\.\.|<.*>)$/i;
+
+function listFeatureDirs() {
+  const base = path.join(root, ".agents", "features");
+  if (!fs.existsSync(base)) return [];
+  return fs
+    .readdirSync(base, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name);
+}
+
+function readFeatureMeta(name) {
+  const file = path.join(root, ".agents", "features", name, "meta.json");
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (_) {
+    return null;
+  }
+}
+
+function sectionBullets(file, wanted) {
+  const out = {};
+  if (!fs.existsSync(file)) return out;
+  let inSec = false;
+  for (const raw of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^#{1,6}\s*Live proof\s*$/i.test(line) && wanted === "Live proof") {
+      inSec = true;
+      continue;
+    }
+    if (/^#{1,6}\s*Falsification\s*$/i.test(line) && wanted === "Falsification") {
+      inSec = true;
+      continue;
+    }
+    if (inSec && /^#{1,6}\s/.test(line)) inSec = false;
+    if (!inSec) continue;
+    const m = line.match(/^[-*+]\s*([^:]+):\s*(.*)$/);
+    if (m) out[m[1].trim().toLowerCase().replace(/\s+/g, "-")] = m[2].trim();
+  }
+  return out;
+}
+
+function highRiskFailures(changed) {
+  const out = [];
+  const touched = new Set();
+  for (const c of changed) {
+    const m = c.match(/^\.agents\/features\/([^/]+)\//);
+    if (m) touched.add(m[1]);
+  }
+  for (const name of listFeatureDirs()) {
+    const meta = readFeatureMeta(name);
+    if (!meta) continue;
+    const highRisk =
+      String(meta.risk || "").toLowerCase() === "high" ||
+      meta.requiresLiveProof === true;
+    if (!highRisk) continue;
+    const id = String(meta.id || meta.slug || name).toUpperCase();
+    const plan = planForFeature(id);
+    const planTouched = plan && changed.some((c) => path.resolve(root, c) === path.resolve(plan));
+    if (!touched.has(name) && !planTouched) continue;
+    if (!plan) {
+      out.push(`${id} is high-risk but has no QA plan (.agents/qa-plans/${id}.md with ## Live proof + ## Falsification)`);
+      continue;
+    }
+    const proof = sectionBullets(plan, "Live proof");
+    for (const key of ["command", "observation", "timestamp", "environment", "proves"]) {
+      const val = proof[key];
+      if (!val || PLACEHOLDER.test(val)) {
+        out.push(`${id} QA plan (${path.relative(root, plan)}): missing real "- ${key}:" in ## Live proof (high-risk feature)`);
+      }
+    }
+    const fals = sectionBullets(plan, "Falsification");
+    for (const key of ["strongest-alternative", "discriminating-test", "outcome"]) {
+      const val = fals[key];
+      if (!val || PLACEHOLDER.test(val)) {
+        out.push(`${id} QA plan (${path.relative(root, plan)}): missing real "- ${key}:" in ## Falsification (high-risk feature)`);
+      }
+    }
+  }
+  return out;
+}
+
+/* Corrective action 7 — reference integrity for changed docs. Backticked
+ * repo-relative paths must exist; a `waived-ref: <path> reason: ...` line opts
+ * a legitimate forward reference out explicitly. */
+function referenceFailures(changed) {
+  const out = [];
+  const docs = changed.filter((c) =>
+    /^\.agents\/(?:features\/[^/]+\/[^/]+\.md|qa-plans\/[^/]+\.md)$/.test(c)
+  );
+  for (const rel of docs) {
+    const abs = path.join(root, rel);
+    if (!fs.existsSync(abs)) continue;
+    const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
+    const waived = new Set();
+    for (const line of lines) {
+      const w = line.match(/\bwaived-ref:\s*["'`]?([^\s"'`,]+)/i);
+      if (w) waived.add(norm(w[1].replace(/:\d+(?:-\d+)?$/, "")));
+    }
+    let checked = 0;
+    let bad = 0;
+    for (const line of lines) {
+      const re = /`([^`\n]+)`/g;
+      let m;
+      while ((m = re.exec(line)) !== null) {
+        let tok = m[1]
+          .trim()
+          .replace(/^\.\//, "")
+          .replace(/::.*$/, "")
+          .replace(/#.*$/, "")
+          .replace(/:\d+(?:-\d+)?$/, "")
+          .replace(/[),.;:]+$/, "");
+        if (!tok || tok.length > 200) continue;
+        if (/[<>{}$|*?\s]/.test(tok)) continue;
+        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(tok)) continue;
+        if (tok.startsWith("/") || tok.startsWith("~") || tok.startsWith("-")) continue;
+        const looksLikePath =
+          tok.includes("/") ||
+          /^[\w.-]+\.(?:js|mjs|cjs|ts|tsx|jsx|json|md|sh|ya?ml|py)$/i.test(tok);
+        if (!looksLikePath) continue;
+        checked++;
+        if (waived.has(norm(tok))) continue;
+        if (!fs.existsSync(path.join(root, tok))) {
+          bad++;
+          out.push(
+            `${rel}: references missing path \`${tok}\` (F-081 reference integrity; ship it, fix the path, or add \`waived-ref: ${tok} reason: ...\`)`
+          );
+        }
+      }
+    }
+    if (checked && !bad) pass(`${rel}: referenced paths exist`);
+  }
+  return out;
+}
+
 console.log("diff-coverage gate \u2014 QA plan covers every changed code path");
 
 // Inquiry loop (F-040): the oracle check is metadata-scoped, so it must run even
@@ -356,6 +505,14 @@ if (changed.length === 0) {
     "\nRESULT: " + (failures.length ? `${failures.length} FAILURE(S)` : "green")
   );
   process.exit(failures.length ? 1 : 0);
+}
+
+// High-risk DoD + reference integrity (F-081): forward-only, scoped to the
+// feature docs / QA plans touched by this diff.
+const dodProblems = [...highRiskFailures(changed), ...referenceFailures(changed)];
+if (dodProblems.length) {
+  console.log("high-risk DoD gate \u2014 live proof, falsification, referenced paths");
+  for (const p of dodProblems) fail(p);
 }
 
 const plans = planFiles(root);

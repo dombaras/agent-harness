@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5 — 2026-12-06
+
+- High-risk changes can no longer land on fixture-only proof (F-081): `test:qa-plan` now requires a `## Live proof` (command, observation, timestamp, environment, proves) and a `## Falsification` (strongest alternative, discriminating test, outcome) in the QA plan of any feature marked `risk: "high"` or `requiresLiveProof: true` whose docs or plan are in the diff. It also enforces reference integrity for changed feature docs and QA plans — every backticked repo-relative path must exist at land time or carry an explicit `waived-ref: <path> reason: ...` — closing the postmortem's "referenced but never committed" gap. The check is forward-only, so untouched legacy features are not retro-failed. Coverage in `tests/live-proof-references.test.js`; templates and deployed copies stay byte-identical.
+
 ## 0.9.4 — 2026-12-06
 
 - `heal improve` now proposes one eval-backed improvement instead of refusing as unimplemented (F-076 Phase 4): it picks the top KPI shortfall from the existing health report, computes a bounded counterfactual HHI delta if that KPI reaches target, and writes `reports/<stamp>/improve.{json,md}` with an independent regression + capability-k3 plan. It never edits code, policy, evaluator thresholds, or a version, never auto-promotes, exits 1 for human approval, and supports `--dry-run` / `--min-hhi-delta`. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.

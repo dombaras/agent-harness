@@ -1,0 +1,8 @@
+{
+  "id": "F-081",
+  "slug": "high-risk-dod-gates",
+  "kind": "feature",
+  "risk": "high",
+  "requiresLiveProof": true,
+  "requiresDiagnosis": false
+}
