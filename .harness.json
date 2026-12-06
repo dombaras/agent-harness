@@ -1,11 +1,11 @@
 {
-  "version": "0.9.2",
+  "version": "0.9.3",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-06T20:25:16.655Z",
+  "updatedAt": "2026-12-06T20:46:54.731Z",
   "files": {
-    "package.json": "26ccec8cb414d1ec8c937e34aeb3d71bc8e85169ee72896f654b4ff4bda99f65",
+    "package.json": "0fbc22be84dce071452cc0bedd2f746759e1cd3ff523a7eaec45053974e991c0",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -159,7 +159,7 @@
     "scripts/qa/hash-file.js": "ce1429f49a2a2702e378398c1f447a2317acbcbc3920b50e1bdc883af88f7b5d",
     "scripts/qa/heal-act.js": "702007e82036518fe5e422815ac3b891c93668597821c555e8ef53c76c9d1cc7",
     "scripts/qa/heal-init.js": "498ebae79282021d476d4d1d8c3ef10ac0eda3a00ecb422697a41fb159a6c468",
-    "scripts/qa/heal-lib.js": "375f2352a80436c0369dd0b18a96984edac8d6521eb76a84acd89fe40094a19d",
+    "scripts/qa/heal-lib.js": "0cc19be25f3bf6d991c12f17a24c1033b0647f7ac5760643cce4b22bed871e07",
     "scripts/qa/heal-playbook.js": "f455b49ee15e47d882b3ddacad0404845f7d7ae55c39db850522c6771890256e",
     "scripts/qa/heal-sources.js": "769920dfc50c233792c9699e14404ba72bca3a13f3d42b1a7e999d1d1802c722",
     "scripts/qa/heal-store.js": "58aaef914f694371dc1d2f3b882bacdedf91e0ce23a98772d9e7d51af5bebca3",
