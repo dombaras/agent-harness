@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-055 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | ? (worktree: ../.worktrees/agent-harness/f-055; branch: f-055) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -206,6 +205,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-120 | ? | [F-120] heal status must name the actual block reason (mode/tier/escalation), not the risk rationale | shipped |
 | F-121 | ? | F-076 Phase 4 — heal improve: one eval-backed improvement proposal from the health report (candidate, counterfactual HHI delta, independent eval plan, human-gated promotion). No code/policy/threshold/version edits. | shipped |
 | F-081 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | shipped |
+| F-055 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

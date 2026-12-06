@@ -1050,8 +1050,26 @@ test("the TUI plugin graph is ESM-only (never imports .js/.cjs)", () => {
   // `tui.tsx` loads the decision module dynamically (F-064), so the decision
   // graph is walked from its own entry as well as the plugin entries. The F-067
   // fallback writer is another dynamic entry: it must stay pure ESM.
+  // F-055: every plugin TUI entry is guarded, not only context-resume, so a new
+  // badge/prompt plugin cannot introduce a CommonJS hop unnoticed.
+  const pluginsDir = path.join(REPO, "templates", ".opencode", "plugins");
+  const tuiEntries = fs
+    .readdirSync(pluginsDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(pluginsDir, entry.name, "tui.tsx"))
+    .filter((file) => fs.existsSync(file))
+    .sort();
+  assert.ok(
+    tuiEntries.some((file) => file.endsWith(path.join("context-resume", "tui.tsx"))),
+    "the context-resume TUI entry is discovered"
+  );
+  assert.ok(
+    tuiEntries.some((file) => file.endsWith(path.join("harness-version", "tui.tsx"))),
+    "the harness-version TUI entry is discovered"
+  );
   const entries = [
-    ...["tui.tsx", "index.ts", "resume-plan.mjs"].map((rel) => path.join(PLUGIN_DIR, rel)),
+    ...tuiEntries,
+    ...["index.ts", "resume-plan.mjs"].map((rel) => path.join(PLUGIN_DIR, rel)),
     path.join(REPO, "templates", "scripts", "qa", "checkpoint-fallback.mjs"),
   ];
   const { violations, visited } = esmGraphViolations(entries);
@@ -1076,6 +1094,10 @@ test("the TUI plugin graph is ESM-only (never imports .js/.cjs)", () => {
   assert.ok(
     visited.some((file) => file.endsWith(path.join("context-resume", "hot-import.mjs"))),
     "the loader plumbing is part of the entry graph"
+  );
+  assert.ok(
+    visited.some((file) => file.endsWith(path.join("harness-version", "version.mjs"))),
+    "the harness-version badge module is part of the TUI entry graph"
   );
   assert.ok(!/from\s+["'][^"']+\.(js|cjs)["']/.test(tui), "the entry itself never imports a CJS file");
 });

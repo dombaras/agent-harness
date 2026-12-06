@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6 — 2026-12-06
+
+- The TUI ESM-only graph guard now walks every plugin TUI entry, not just `context-resume` (F-055): the test discovers each `templates/.opencode/plugins/*/tui.tsx` entry, asserts both `context-resume` and `harness-version` are present, and includes the harness-version badge module (`version.mjs`) in the visited graph. A new prompt/badge plugin can no longer introduce a CommonJS hop unnoticed. Coverage in `tests/context-resume.test.js`; no product code changed.
+
 ## 0.9.5 — 2026-12-06
 
 - High-risk changes can no longer land on fixture-only proof (F-081): `test:qa-plan` now requires a `## Live proof` (command, observation, timestamp, environment, proves) and a `## Falsification` (strongest alternative, discriminating test, outcome) in the QA plan of any feature marked `risk: "high"` or `requiresLiveProof: true` whose docs or plan are in the diff. It also enforces reference integrity for changed feature docs and QA plans — every backticked repo-relative path must exist at land time or carry an explicit `waived-ref: <path> reason: ...` — closing the postmortem's "referenced but never committed" gap. The check is forward-only, so untouched legacy features are not retro-failed. Coverage in `tests/live-proof-references.test.js`; templates and deployed copies stay byte-identical.
