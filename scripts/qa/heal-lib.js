@@ -823,6 +823,19 @@ function newestLedgerObservationAt(state = {}) {
   return newestMs != null ? new Date(newestMs).toISOString() : null;
 }
 
+/* Why an item is blocked — the actual gate (escalation, mode, tier), never the
+ * risk rationale. "no high-risk path touched" explains the risk class; it does
+ * not explain why repair is blocked. */
+function blockedReason(item, policy = DEFAULT_POLICY) {
+  if (item.state === "escalated") {
+    return (item.outcome && item.outcome.reason) || item.escalation_reason || "escalated";
+  }
+  const tier = item.tier || riskTier(item, policy);
+  if (policy.mode === "observe") return "observe mode — no action may be attempted";
+  if (policy.mode === "off") return "mode is off";
+  return `tier ${tier} is not in risk.auto_tiers`;
+}
+
 /* One bounded answer: healthy / what is red / what is being fixed / what is
  * blocked. Never invents a pass: an unobserved or stale repo is never healthy. */
 function statusSummary(state = {}, policy = DEFAULT_POLICY, opts = {}) {
@@ -912,7 +925,7 @@ function statusSummary(state = {}, policy = DEFAULT_POLICY, opts = {}) {
       state: it.state,
     })),
     fixing_items: active.slice(0, 5).map((it) => ({ id: it.id, title: it.title, state: it.state, attempts: (it.attempts || []).length })),
-    blocked_items: blocked.slice(0, 5).map((it) => ({ id: it.id, title: it.title, reason: it.risk_reason || "escalated" })),
+    blocked_items: blocked.slice(0, 5).map((it) => ({ id: it.id, title: it.title, reason: blockedReason(it, policy) })),
     hhi: report ? report.hhi : null,
     hhi_trend: report ? report.trend || null : null,
     next_action,

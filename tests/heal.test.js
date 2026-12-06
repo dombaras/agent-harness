@@ -609,6 +609,58 @@ test("status is unobserved before producers run and stale/invalid when artifacts
   }
 });
 
+test("status names the real block reason, not the risk rationale (F-120)", () => {
+  const base = { ...LIB.DEFAULT_POLICY, risk: { ...LIB.DEFAULT_POLICY.risk, auto_tiers: ["T0"] } };
+  const sh = {
+    observed: true,
+    fresh_sources: ["nightly"],
+    stale_sources: [],
+    unobserved_sources: [],
+    invalid_sources: [],
+    last_observation_at: new Date(NOW).toISOString(),
+  };
+  const detected = {
+    id: "heal-nightly-abc12345",
+    title: "device-e2e device-e2e failed",
+    source: "nightly",
+    state: "classified",
+    tier: "T2",
+    class: "product",
+    risk_reason: "no high-risk path touched",
+    last_seen: new Date(NOW).toISOString(),
+  };
+
+  const observe = LIB.statusSummary(
+    { items: [detected] },
+    { ...base, mode: "observe" },
+    { sourceHealth: sh, at: new Date(NOW).toISOString() },
+  );
+  assert.equal(observe.blocked, 1);
+  assert.doesNotMatch(observe.blocked_items[0].reason, /no high-risk path touched/);
+  assert.match(observe.blocked_items[0].reason, /observe mode/);
+
+  const auto = LIB.statusSummary(
+    { items: [detected] },
+    { ...base, mode: "auto" },
+    { sourceHealth: sh, at: new Date(NOW).toISOString() },
+  );
+  assert.equal(auto.blocked_items[0].reason, "tier T2 is not in risk.auto_tiers");
+
+  const escalated = {
+    ...detected,
+    id: "heal-gate-def67890",
+    state: "escalated",
+    tier: "T1",
+    outcome: { kind: "escalated", reason: "attempt budget exhausted" },
+  };
+  const esc = LIB.statusSummary(
+    { items: [escalated] },
+    { ...base, mode: "auto" },
+    { sourceHealth: sh, at: new Date(NOW).toISOString() },
+  );
+  assert.equal(esc.blocked_items[0].reason, "attempt budget exhausted");
+});
+
 test("heal run closes older nightly/doctor items on a green observation, but never a skipped phase", () => {
   const ctx = tempProject({ mode: "observe", sources: ["nightly", "doctor", "drift"] });
   try {

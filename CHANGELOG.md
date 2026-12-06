@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.3 — 2026-12-06
+
+- `heal status` now names why an item is blocked instead of repeating its risk classification (F-120): a new pure `blockedReason()` reports `observe mode — no action may be attempted`, `tier <T> is not in risk.auto_tiers`, or the escalation's own reason, so an operator no longer reads `(no high-risk path touched)` as the block cause. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.
+
 ## 0.9.2 — 2026-12-06
 
 - A resolved heal item now archives its tracked board row (F-118): a green nightly/doctor/gate rerun closes the store item, and `heal run`/`heal watch` also archive the matching `[heal:<source>:<sig8>]` row with a bounded `resolved: <test> passed at <timestamp>` note (never delete it), so the durable board agrees with `heal status`. `buildBoardResolveAction` leaves absent or already-archived rows alone, every closed-resolved item is reconciled each pass (including a row stranded by an earlier unavailable board write), and a recurrence reopens the same row. Coverage in `tests/heal.test.js` and `tests/heal-loop-e2e.test.js`; templates and deployed copies stay byte-identical.

@@ -1,0 +1,7 @@
+{
+  "id": "F-120",
+  "slug": "f-120",
+  "kind": "fix",
+  "status": "open",
+  "symptom": "heal-status-blocked-reason-is-risk-rationale"
+}
