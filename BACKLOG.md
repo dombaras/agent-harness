@@ -199,7 +199,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | healed 2026-12-05: test:governance backfilled Dispatch log sections in 6 historical handoffs; process gate 18/18 green |
 | F-107 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | stale 2026-12-05: failing byte-identical worker/runtime tests pass on main; CI green @ 24540f4 |
 | F-103 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | shipped b010586 2026-12-06 — serve isAlive treats a vanished /proc entry as gone; CI green |
-| F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | in progress |
+| F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | nightly-validated 2026-12-06 (.agents/qa-runs/nightly/2026-12-06T1953/report.json) |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
