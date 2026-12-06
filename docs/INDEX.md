@@ -22,6 +22,7 @@
 - [Harness gaps round 3 plan](harness-gaps-round3-plan.md)
 - [Open work](open-work.md)
 - [OpenCode V2 migration](opencode-v2-migration.md)
+- [OpenCode 2.3+ CLI and config additions](opencode-cli-and-config.md)
 - [OpenCode V2.3 compatibility scan](opencode-v2.3-compat-scan.md)
 - [OpenCode V2 event remap plan](opencode-v2-event-remap-plan.md)
 - [Optimization implementation status](optimization-implementation-status.md)

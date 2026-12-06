@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7 — 2026-12-06
+
+- Documented the OpenCode 2.3+ CLI/config additions the harness had only audited (F-016): a new `docs/opencode-cli-and-config.md` covers `opencode plugin` (list/add/check/update/remove) and the top-level `plugins` key, the `opencode stats` flag set including `--json` as an independent telemetry oracle, and the optional MCP server `protocol` field. `docs/INDEX.md`, `README.md`, `docs/mcp-integrations.md`, and the compatibility scan now cross-link it; no product code changed.
+
 ## 0.9.6 — 2026-12-06
 
 - The TUI ESM-only graph guard now walks every plugin TUI entry, not just `context-resume` (F-055): the test discovers each `templates/.opencode/plugins/*/tui.tsx` entry, asserts both `context-resume` and `harness-version` are present, and includes the harness-version badge module (`version.mjs`) in the visited graph. A new prompt/badge plugin can no longer introduce a CommonJS hop unnoticed. Coverage in `tests/context-resume.test.js`; no product code changed.
