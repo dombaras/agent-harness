@@ -321,6 +321,54 @@ function nightlySignals(report, opts = {}) {
   return out;
 }
 
+/* A green nightly phase resolves earlier failures of that same phase. Only a
+ * phase that actually ran and passed qualifies: a skipped phase proves nothing,
+ * and the absence of a failure is not proof of green. */
+function nightlyResolutions(report, opts = {}) {
+  if (!report || typeof report !== "object") return [];
+  const failures = Array.isArray(report.failures) ? report.failures : [];
+  const green = report.verdict === "pass" || (report.ok === true && failures.length === 0);
+  if (!green) return [];
+  const atText =
+    firstParseableTs([report.finishedAt, report.startedAt, report.generated_at, report.at, report.stamp]) ||
+    opts.at ||
+    null;
+  const at = Date.parse(atText || "");
+  if (!Number.isFinite(at) || at <= 0) return [];
+  const out = [];
+  for (const phase of Array.isArray(report.phases) ? report.phases : []) {
+    if (!phase || typeof phase !== "object" || !phase.name) continue;
+    const status = String(phase.status || (phase.ok === true ? "pass" : "")).toLowerCase();
+    if (status !== "pass" && phase.ok !== true) continue;
+    out.push({
+      source: "nightly",
+      test: phase.name,
+      phase: phase.name,
+      observed_at: phase.at || atText,
+      at,
+    });
+  }
+  return out;
+}
+
+/* A green doctor run resolves earlier doctor/drift items. `ok: true` proves the
+ * readiness check; only an explicit numeric drift of 0 proves drift. A missing
+ * field is not proof, so an older item is never closed on absence alone. */
+function doctorResolutions(latest, opts = {}) {
+  if (!latest || typeof latest !== "object") return [];
+  const atText = firstParseableTs([latest.at, latest.generated_at, opts.at]) || null;
+  const at = Date.parse(atText || "");
+  if (!Number.isFinite(at) || at <= 0) return [];
+  const out = [];
+  if (latest.ok === true) {
+    out.push({ source: "doctor", test: "doctor", observed_at: atText, at });
+  }
+  if (typeof latest.drift === "number" && latest.drift === 0) {
+    out.push({ source: "doctor", test: "drift", observed_at: atText, at });
+  }
+  return out;
+}
+
 function latestGateEvents(events) {
   const latest = new Map();
   for (const event of Array.isArray(events) ? events : []) {
@@ -523,9 +571,11 @@ module.exports = {
   inspectSources,
   runsRoot,
   nightlySignals,
+  nightlyResolutions,
   gateSignals,
   gateResolutions,
   doctorSignals,
+  doctorResolutions,
   ciSignals,
   uatSignals,
   formatSourcesResult,

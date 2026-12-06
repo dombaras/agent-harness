@@ -439,9 +439,17 @@ function readSourceResolutions(root, policy) {
   const sources = new Set(Array.isArray(policy.sources) ? policy.sources : []);
   const runs = runsRoot(root);
   const out = [];
+  if (sources.has("nightly")) {
+    const latest = readJson(path.join(runs, "nightly", "latest.json"));
+    out.push(...healLib.nightlyResolutions(latest));
+  }
   if (sources.has("gate")) {
     const { events } = store.readJsonl(path.join(runs, "gates", "ledger.jsonl"), { quarantine: false });
     out.push(...healLib.gateResolutions(events));
+  }
+  if (sources.has("doctor") || sources.has("drift")) {
+    const latest = readJson(path.join(runs, "doctor", "latest.json"));
+    out.push(...healLib.doctorResolutions(latest).filter((res) => sources.has(res.source)));
   }
   return out;
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1 — 2026-12-06
+
+- A green nightly phase or doctor run now closes older routed heal items (F-117): `nightlyResolutions()` resolves only phases that actually ran and passed, and `doctorResolutions()` resolves readiness on an explicit `ok: true` and drift only on a numeric `drift: 0`. `readSourceResolutions()` wires both sources and matches an item by source+test, so `heal status` stops replaying failures that no longer reproduce; a skipped nightly phase (for example an absent mobile tier) never resolves. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.
+
 ## 0.9.0 — 2026-12-05
 
 - `serve stop` now treats a vanished `/proc` entry as gone, avoiding false teardown failures after the process has exited; covered by a deterministic regression test. `b010586` (F-103)

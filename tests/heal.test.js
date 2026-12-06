@@ -101,6 +101,64 @@ test("gate source: a timestamped green rerun resolves the older failure", () => 
   assert.equal(untimed.length, 0, "absence of a timestamp is not proof of green");
 });
 
+test("nightly source: a green phase resolves its older failure; a skipped phase proves nothing", () => {
+  const green = LIB.nightlyResolutions({
+    verdict: "pass",
+    finishedAt: "2026-12-06T18:14:39.412Z",
+    phases: [
+      { name: "static-unit", status: "pass" },
+      { name: "device-e2e", status: "fail" },
+    ],
+    skipped: [{ name: "web-e2e", reason: "tier not present" }],
+    failures: [],
+  });
+  assert.equal(green.length, 1, "only a phase that ran and passed is a resolution");
+  assert.equal(green[0].source, "nightly");
+  assert.equal(green[0].test, "static-unit");
+  assert.equal(green[0].at, Date.parse("2026-12-06T18:14:39.412Z"));
+
+  assert.equal(
+    LIB.nightlyResolutions({ verdict: "pass", phases: [{ name: "static-unit", status: "pass" }] }).length,
+    0,
+    "a pass without a timestamp is not proof of green"
+  );
+  assert.equal(
+    LIB.nightlyResolutions({ verdict: "fail", finishedAt: "2026-12-06T18:14:39.412Z", phases: [{ name: "static-unit", status: "pass" }] }).length,
+    0,
+    "a failed nightly run is not a resolution"
+  );
+  const okOnly = LIB.nightlyResolutions({
+    ok: true,
+    failures: [],
+    finishedAt: "2026-12-06T18:14:39.412Z",
+    phases: [{ name: "static-unit", ok: true }],
+  });
+  assert.equal(okOnly.length, 1, "a phase flagged ok is a pass even without a status string");
+});
+
+test("doctor source: a green run resolves readiness, and only an explicit drift=0 resolves drift", () => {
+  const green = LIB.doctorResolutions({ at: "2026-12-05T20:51:23.877Z", ok: true, drift: 0 });
+  assert.deepEqual(green.map((r) => r.test).sort(), ["doctor", "drift"]);
+  assert.equal(green[0].source, "doctor");
+
+  assert.deepEqual(
+    LIB.doctorResolutions({ at: "2026-12-05T20:51:23.877Z", ok: true }).map((r) => r.test),
+    ["doctor"],
+    "a missing drift field is not proof that drift is gone"
+  );
+  assert.deepEqual(
+    LIB.doctorResolutions({ at: "2026-12-05T20:51:23.877Z", ok: false, drift: 0 }).map((r) => r.test),
+    ["drift"],
+    "drift can be green even when readiness is not"
+  );
+  assert.deepEqual(
+    LIB.doctorResolutions({ at: "2026-12-05T20:51:23.877Z", ok: true, drift: 2 }).map((r) => r.test),
+    ["doctor"],
+    "a nonzero drift never resolves a drift item"
+  );
+  assert.equal(LIB.doctorResolutions({ ok: true, drift: 0 }).length, 0, "a green run without a timestamp is not proof");
+});
+
 test("ci producer: offline runs JSON writes a bounded artifact the reader consumes", () => {
   const CI_ARTIFACT = require("../templates/scripts/qa/ci-artifact.js");
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ci-artifact-test-"));
@@ -524,6 +582,57 @@ test("status is unobserved before producers run and stale/invalid when artifacts
     assert.equal(malJson.healthy, false);
     assert.equal(malJson.observed, false);
     assert.deepEqual(malJson.invalid_sources, ["doctor"]);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("heal run closes older nightly/doctor items on a green observation, but never a skipped phase", () => {
+  const ctx = tempProject({ mode: "observe", sources: ["nightly", "doctor", "drift"] });
+  try {
+    const seen = new Date(NOW).toISOString();
+    const runAt = new Date(NOW + 3600 * 1000).toISOString();
+    for (const signal of [
+      { source: "nightly", environment: "nightly", test: "static-unit", error: "boom" },
+      { source: "nightly", environment: "nightly", test: "device-e2e", error: "boom" },
+      { source: "doctor", environment: "local", test: "doctor", error: "not ready" },
+      { source: "doctor", environment: "local", test: "drift", error: "1 drifted file" },
+    ]) {
+      STORE.recordItem(ctx.root, LIB.normalizeSignal(signal, { now: NOW }), { healDir: ctx.store, now: NOW });
+    }
+    const runs = path.join(ctx.root, ".agents", "qa-runs");
+    fs.mkdirSync(path.join(runs, "nightly"), { recursive: true });
+    fs.mkdirSync(path.join(runs, "doctor"), { recursive: true });
+    fs.writeFileSync(
+      path.join(runs, "nightly", "latest.json"),
+      JSON.stringify({
+        schema: "nightly/1",
+        verdict: "pass",
+        finishedAt: runAt,
+        phases: [{ name: "static-unit", status: "pass" }],
+        skipped: [{ name: "device-e2e", reason: "mobile-e2e tier not present" }],
+        failures: [],
+      })
+    );
+    fs.writeFileSync(
+      path.join(runs, "doctor", "latest.json"),
+      JSON.stringify({ schema: "doctor-latest/1", at: runAt, ok: true, drift: 0, failures: 0 })
+    );
+
+    const run = runCli(ctx, ["run", "--json", "--no-repair"]);
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const out = JSON.parse(run.stdout);
+    assert.equal(out.signals_detected, 0, "a green artifact must not synthesize a failure");
+    assert.equal(out.signals_resolved, 3, "the green nightly phase + doctor + drift close their older items");
+
+    const state = STORE.readState(ctx.root, { healDir: ctx.store });
+    const byTest = new Map(state.items.map((item) => [item.test, item]));
+    assert.equal(byTest.get("static-unit").state, "closed");
+    assert.equal(byTest.get("doctor").state, "closed");
+    assert.equal(byTest.get("drift").state, "closed");
+    assert.notEqual(byTest.get("device-e2e").state, "closed", "a skipped phase is not proof of green");
+    assert.ok(state.items.filter((i) => i.state === "closed").every((i) => i.outcome && i.outcome.kind === "resolved"));
+    assert.ok(seen < runAt);
   } finally {
     ctx.cleanup();
   }
