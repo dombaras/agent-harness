@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.4 — 2026-12-06
+
+- `heal improve` now proposes one eval-backed improvement instead of refusing as unimplemented (F-076 Phase 4): it picks the top KPI shortfall from the existing health report, computes a bounded counterfactual HHI delta if that KPI reaches target, and writes `reports/<stamp>/improve.{json,md}` with an independent regression + capability-k3 plan. It never edits code, policy, evaluator thresholds, or a version, never auto-promotes, exits 1 for human approval, and supports `--dry-run` / `--min-hhi-delta`. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.
+
 ## 0.9.3 — 2026-12-06
 
 - `heal status` now names why an item is blocked instead of repeating its risk classification (F-120): a new pure `blockedReason()` reports `observe mode — no action may be attempted`, `tier <T> is not in risk.auto_tiers`, or the escalation's own reason, so an operator no longer reads `(no high-risk path touched)` as the block cause. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.

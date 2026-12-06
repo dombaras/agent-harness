@@ -383,7 +383,7 @@ test("observe mode records samples only; report computes HHI + top driver", () =
   }
 });
 
-test("pause/resume write the kill switch; status reflects it; watch runs once; improve refuses", () => {
+test("pause/resume write the kill switch; status reflects it; watch runs once; improve refuses without samples", () => {
   const ctx = tempProject();
   try {
     const pause = runCli(ctx, ["pause"]);
@@ -399,8 +399,55 @@ test("pause/resume write the kill switch; status reflects it; watch runs once; i
 
     const watch = runCli(ctx, ["watch", "--once", "--no-board"]);
     assert.equal(watch.status, 0, watch.stdout);
-    assert.equal(runCli(ctx, ["improve"]).status, 2);
+    const noSamples = runCli(ctx, ["improve", "--no-telemetry"]);
+    assert.equal(noSamples.status, 2);
+    assert.match(noSamples.stdout, /no KPI samples in the window/);
     assert.equal(runCli(ctx, ["nope"]).status, 2);
+  } finally {
+    ctx.cleanup();
+  }
+});
+
+test("improve proposes one eval-backed candidate, writes an artifact, and never promotes", () => {
+  const ctx = tempProject();
+  try {
+    const now = Date.now();
+    const at = (days) => new Date(now - days * DAY).toISOString();
+    sample(ctx, "gate_pass_rate", 0.8, at(15));
+    sample(ctx, "gate_pass_rate", 0.9, at(0.01));
+    sample(ctx, "drift_count", 1, at(15), "doctor");
+    sample(ctx, "drift_count", 0, at(0.01), "doctor");
+
+    const run = runCli(ctx, ["improve", "--json", "--no-telemetry"]);
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    const out = JSON.parse(run.stdout);
+    assert.equal(out.schema, "heal-improve/1");
+    assert.equal(out.status, "proposed");
+    assert.equal(out.candidate.kpi, "gate_pass_rate");
+    assert.equal(out.evidence.value, 0.9);
+    assert.equal(out.evidence.target, 0.95);
+    assert.equal(out.expected.kpi_to, 0.95);
+    assert.ok(out.expected.hhi_delta > 0, JSON.stringify(out.expected));
+    assert.equal(out.expected.improve, true);
+    assert.equal(out.approval.required, true);
+    assert.equal(out.approval.auto_promote, false);
+    assert.equal(out.guardrails.edits_code, false);
+    assert.equal(out.guardrails.may_promote, false);
+    assert.equal(out.eval.capability.k, 3);
+    assert.ok(out.artifact && out.artifact.json, JSON.stringify(out.artifact));
+    assert.ok(fs.existsSync(path.join(ctx.root, out.artifact.json)));
+    assert.ok(fs.existsSync(path.join(ctx.root, out.artifact.markdown)));
+
+    const dry = runCli(ctx, ["improve", "--json", "--dry-run", "--no-telemetry"]);
+    assert.equal(dry.status, 1, dry.stderr + dry.stdout);
+    const dryOut = JSON.parse(dry.stdout);
+    assert.equal(dryOut.artifact, null);
+
+    const bar = runCli(ctx, ["improve", "--json", "--dry-run", "--no-telemetry", "--min-hhi-delta=999"]);
+    assert.equal(bar.status, 1, bar.stderr + bar.stdout);
+    assert.equal(JSON.parse(bar.stdout).expected.improve, false);
+
+    assert.equal(runCli(ctx, ["improve", "--min-hhi-delta=not-a-number"]).status, 2);
   } finally {
     ctx.cleanup();
   }

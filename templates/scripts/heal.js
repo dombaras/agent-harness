@@ -19,7 +19,11 @@
  *   node scripts/heal.js plan    [--json]
  *   node scripts/heal.js pause | resume
  *   node scripts/heal.js playbook [list]
- *   node scripts/heal.js improve
+ *   node scripts/heal.js improve   [--json] [--dry-run] [--min-hhi-delta=0.5]
+ *
+ * Phase 4 `improve` is still human-gated: it proposes one KPI candidate, its
+ * expected HHI delta, and an independent eval plan. It never edits code,
+ * policy, thresholds, or promotes a version.
  *
  * Exit: 0 handled/healthy, 1 needs work/escalation, 2 invalid/refused.
  */
@@ -33,6 +37,7 @@ const store = require("./qa/heal-store.js");
 const healAct = require("./qa/heal-act.js");
 const healSources = require("./qa/heal-sources.js");
 const healInit = require("./qa/heal-init.js");
+const healImprove = require("./qa/heal-improve.js");
 
 const { inspectSources, runsRoot, formatSourcesResult } = healSources;
 const { repoSlug, renderHealUnits, acquireRunLock, releaseRunLock } = healInit;
@@ -76,6 +81,8 @@ function parseArgs(argv) {
     else if (a === "--heal-dir") args.healDir = argv[++i];
     else if (a.startsWith("--since=")) args.since = a.slice(8);
     else if (a === "--since") args.since = argv[++i];
+    else if (a.startsWith("--min-hhi-delta=")) args.minHhiDelta = a.slice(16);
+    else if (a === "--min-hhi-delta") args.minHhiDelta = argv[++i];
     else if (a.startsWith("--runtime=")) args.runtime = a.slice(10);
     else if (a === "--runtime") args.runtime = argv[++i];
     else if (a.startsWith("--agent=")) args.agent = a.slice(8);
@@ -1042,6 +1049,48 @@ function cmdPlaybook(root, args) {
   return { code: loaded.errors.length ? 2 : 0, out: lines.join("\n") };
 }
 
+/* Phase 4: one eval-backed improvement proposal. Read-only apart from the
+ * proposal artifact under reports/<stamp>/. A human owns promotion, so a valid
+ * proposal exits 1 (needs work) and never claims success. */
+function cmdImprove(root, args) {
+  const { policy } = loadPolicy(root, { allowPlannedSources: args.allowPlannedSources });
+  const minHhiDelta = args.minHhiDelta == null ? undefined : Number(args.minHhiDelta);
+  if (minHhiDelta != null && !Number.isFinite(minHhiDelta)) {
+    return { code: 2, out: `heal improve — refused: invalid --min-hhi-delta ${args.minHhiDelta}` };
+  }
+  const report = buildReport(root, args, { skipLiveTelemetry: args.noTelemetry === true });
+  const decision = healImprove.proposeImprovement(report, policy, {
+    now: Date.now(),
+    minHhiDelta,
+  });
+  if (!decision.ok) return { code: 2, out: `heal improve — refused: ${decision.reason}` };
+  const proposal = decision.proposal;
+  let artifact = null;
+  if (!args.dryRun) {
+    const paths = store.storePaths(root, storeOpts(args));
+    const stamp = proposal.generated_at.replace(/[:.]/g, "-");
+    const dir = path.join(paths.reports, stamp);
+    fs.mkdirSync(dir, { recursive: true });
+    const jsonPath = path.join(dir, "improve.json");
+    const mdPath = path.join(dir, "improve.md");
+    store.writeJsonAtomic(jsonPath, proposal);
+    fs.writeFileSync(mdPath, healImprove.renderProposal(proposal) + "\n", "utf8");
+    artifact = {
+      dir: path.relative(root, dir),
+      json: path.relative(root, jsonPath),
+      markdown: path.relative(root, mdPath),
+    };
+  }
+  if (args.json) {
+    return { code: 1, out: JSON.stringify({ ...proposal, artifact }, null, 2) };
+  }
+  const lines = [healImprove.renderProposal(proposal)];
+  lines.push(artifact
+    ? `  artifact: ${artifact.dir}`
+    : "  (dry-run — no artifact written)");
+  return { code: 1, out: lines.join("\n") };
+}
+
 function cmdInit(root, args) {
   return healInit.initHealRepo(root, args, { loadPolicy, savePolicy, parseInterval, policyRel: POLICY_REL });
 }
@@ -1064,15 +1113,17 @@ function help() {
     "  pause      engage the kill switch",
     "  resume     release the kill switch",
     "  playbook   list|validate|show .agents/playbooks/*.md",
+    "  improve    propose one eval-backed improvement; a human promotes it",
     "",
     "Auto repair executes allowlisted T0 playbook commands only. Assist prepares",
     "an isolated T1 worktree + handoff; --agent opencode|agy|auto dispatches one",
     "bounded model repair there and verifies the playbook before `verified`.",
-    "T2/T3 never act; the loop never auto-lands.",
-    "Not yet implemented (documented refusal): improve (phase 4).",
+    "T2/T3 never act; the loop never auto-lands. improve never edits code, the",
+    "evaluator, thresholds, or a version; it writes a proposal and exits 1 for",
+    "human approval.",
     "Flags: --json --dry-run --no-write --no-repair --refresh-sources --once --interval=5m --max-polls=N",
     "       --agent opencode|agy|auto --no-board --board-root <dir> --root <dir>",
-    "       --heal-dir <dir> --since=14d --allow-planned-sources --unit-dir <dir>",
+    "       --heal-dir <dir> --since=14d --min-hhi-delta=0.5 --allow-planned-sources --unit-dir <dir>",
     "       --with-nightly --no-systemctl",
     "Exit: 0 handled/healthy, 1 needs work, 2 invalid/refused.",
   ].join("\n");
@@ -1097,7 +1148,7 @@ async function main(argv = process.argv.slice(2)) {
       case "resume": return setKillSwitch(root, args, false);
       case "playbook": return cmdPlaybook(root, args);
       case "watch": return await cmdWatch(root, args);
-      case "improve": return { code: 2, out: "heal improve — not implemented (phase 4: eval-backed improvement proposal)" };
+      case "improve": return cmdImprove(root, args);
       default: return { code: 2, out: `unknown command: ${command}\n\n${help()}` };
     }
   } catch (e) {
@@ -1138,4 +1189,5 @@ module.exports = {
   parseInterval,
   boardRows,
   applyBoard,
+  cmdImprove,
 };

@@ -1,4 +1,4 @@
-# Self-healing loop (F-076, Phases 0–2)
+# Self-healing loop (F-076, Phases 0–4)
 
 The harness answers one bounded health question, builds a measured baseline,
 turns a red signal into one deduped, classified, reproducible work item, and —
@@ -15,6 +15,7 @@ node scripts/heal.js run --no-repair # ingest + detect only
 node scripts/heal.js report          # 14-day baseline, HHI, top burn driver
 node scripts/heal.js plan            # the one permitted action per open signal
 node scripts/heal.js playbook list|validate|show
+node scripts/heal.js improve         # one eval-backed improvement proposal (human promotes)
 node scripts/heal.js pause|resume    # kill switch
 node scripts/qa/doctor-artifact.js   # write .agents/qa-runs/doctor/latest.json
 npm run test:sources                 # verify policy sources match readers & producers
@@ -68,6 +69,12 @@ npm run test:sources                 # verify policy sources match readers & pro
   consecutive-failure breaker and in-flight kill-switch polling bound retries
   and interruption (`templates/scripts/qa/heal-lib.js`,
   `templates/scripts/qa/heal-act.js`).
+- **Improvement proposal (Phase 4).** `heal improve` turns the health report into
+  one bounded, eval-backed proposal: the top KPI shortfall, a counterfactual HHI
+  delta if it reaches target, and an independent regression + capability plan.
+  It writes `reports/<stamp>/improve.{json,md}`, never edits code, policy,
+  evaluator thresholds, or a version, and exits 1 for human approval. `--dry-run`
+  writes no artifact; `--min-hhi-delta` sets the "worth doing" bar.
 
 ## Policy & planned sources
 
@@ -83,7 +90,8 @@ Sources not yet wired with live readers/producers are listed under
 
 ## What comes next
 
-The remaining phases are deployed-repo observe/drift repair, session signal
-ingestion, continuous improvement, and fleet governance. The loop keeps earning
-trust in order: bounded repair first, then broader deployment and learning; no
-auto-land or telemetry before the evidence exists.
+The remaining work is the rest of continuous improvement (candidate authoring and
+eval execution stay human-led), session signal ingestion, and fleet governance.
+The loop keeps earning trust in order: bounded repair first, then broader
+deployment and learning; no auto-land, promotion, or telemetry before the
+evidence exists.
