@@ -70,7 +70,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-081 | P2 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | .agents/reviews/heal-loop/postmortem.md | ? |
-| F-121 | P2 | ? | F-076 Phase 4 — heal improve: one eval-backed improvement proposal from the health report (candidate, counterfactual HHI delta, independent eval plan, human-gated promotion). No code/policy/threshold/version edits. | .agents/qa-plans/F-076-phase4.md | ? |
 | F-055 | P3 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | tests/context-resume.test.js::the TUI plugin graph is ESM-only lists only context-resume entries; templates/.opencode/plugins/harness-version/tui.tsx imports ./version.mjs (clean today) | ? |
 | F-016 | P4 | ? | Document the 2.3.2 CLI/config additions the harness docs miss: `opencode plugin` (list/add/check/update/remove), `opencode stats` (--tools/--cost/--json), the top-level `plugins` config key, and the MCP server `protocol` field. | docs/opencode-v2.3-compat-scan.md §G4; `opencode plugin --help`; `opencode stats --help`; @opencode/schema@2.3.2 config.plugin | ? |
 | F-017 | P4 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | docs/opencode-v2.3-compat-scan.md §G5; `opencode stats --help` | ? |
@@ -206,6 +205,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-118 | ? | heal: a resolved item must archive its tracked board row — a green rerun closes the store item but leaves the [heal:*] row open (F-114 still open after static-unit closed at 18:14Z); recurrence reopens the same row | shipped |
 | F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-06T20:27:52.993Z |
 | F-120 | ? | [F-120] heal status must name the actual block reason (mode/tier/escalation), not the risk rationale | shipped |
+| F-121 | ? | F-076 Phase 4 — heal improve: one eval-backed improvement proposal from the health report (candidate, counterfactual HHI delta, independent eval plan, human-gated promotion). No code/policy/threshold/version edits. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
