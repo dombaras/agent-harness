@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-115 | ? | [heal:gate:a42c4c88] [gate] gate pre-push failed (product/T1) | .agents/handoffs/F-115.md (worktree: ../.worktrees/agent-harness/f-115; branch: f-115) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -201,6 +200,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-107 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | stale 2026-12-05: failing byte-identical worker/runtime tests pass on main; CI green @ 24540f4 |
 | F-103 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | shipped b010586 2026-12-06 — serve isAlive treats a vanished /proc entry as gone; CI green |
 | F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | nightly-validated 2026-12-06 (.agents/qa-runs/nightly/2026-12-06T1953/report.json) |
+| F-115 | ? | [heal:gate:a42c4c88] [gate] gate pre-push failed (product/T1) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
