@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-017 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | .agents/handoffs/F-017.md (worktree: ../.worktrees/agent-harness/f-017; branch: feat/f-017-stats-oracle) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -206,6 +205,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-081 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | shipped |
 | F-055 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | shipped |
 | F-016 | ? | Document the 2.3.2 CLI/config additions the harness docs miss: `opencode plugin` (list/add/check/update/remove), `opencode stats` (--tools/--cost/--json), the top-level `plugins` config key, and the MCP server `protocol` field. | shipped |
+| F-017 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

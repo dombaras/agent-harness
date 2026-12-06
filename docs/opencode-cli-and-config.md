@@ -72,6 +72,10 @@ opencode stats --json                  # machine-readable output
 - `opencode stats` covers OpenCode sessions only. Antigravity CLI (`agy`)
   sessions are reported by `npm run report:cost -- --runtime agy`; see
   [`unified-runtime-roadmap.md`](unified-runtime-roadmap.md).
+- The harness ships an opt-in parity check: `npm run report:verify` (or
+  `node scripts/qa/provider-stats.js --verify-oracle --runtime opencode
+  --since=14d`) compares its direct-store totals with
+  `opencode stats --json --full` and exits non-zero on drift.
 
 ## MCP server `protocol`
 

@@ -765,7 +765,7 @@ function writeFixture(file, stats) {
 // ---------------------------------------------------------------- CLI
 
 function parseArgs(argv) {
-  const out = { json: false, since: null, session: null, exportFile: null, fixture: null, opencode: null, root: null, runtime: null, help: false };
+  const out = { json: false, since: null, session: null, exportFile: null, fixture: null, opencode: null, root: null, runtime: null, verifyOracle: false, strictOracle: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--json") out.json = true;
@@ -779,6 +779,8 @@ function parseArgs(argv) {
     else if (a === "--root") out.root = argv[++i];
     else if (a === "--runtime") out.runtime = argv[++i];
     else if (a.startsWith("--runtime=")) out.runtime = a.slice("--runtime=".length);
+    else if (a === "--verify-oracle") out.verifyOracle = true;
+    else if (a === "--strict-oracle") out.strictOracle = true;
   }
   return out;
 }
@@ -876,7 +878,8 @@ function main() {
   if (args.help) {
     console.log(
       "Usage: node scripts/qa/provider-stats.js [--since=14d] [--session <id>] [--runtime opencode|agy|all] [--json]\n" +
-        "       [--export <file>] [--fixture <file>] [--root <dir>] [--opencode <path>]"
+        "       [--export <file>] [--fixture <file>] [--root <dir>] [--opencode <path>]\n" +
+        "       [--verify-oracle [--strict-oracle]]  cross-check totals against `opencode stats --json`"
     );
     return;
   }
@@ -895,8 +898,27 @@ function main() {
     const file = writeFixture(args.exportFile, stats);
     console.error(`provider-stats: wrote ${file}`);
   }
-  if (args.json) console.log(JSON.stringify({ schema: SCHEMA, ...stats, aggregates: agg }, null, 2));
-  else printHuman(stats, agg);
+  let oracle = null;
+  if (args.verifyOracle) {
+    const { verifyOracle } = require("./store-oracle.js");
+    const m = /^(\d+)d$/.exec(String(args.since || ""));
+    if (args.since != null && !m) throw new Error("--verify-oracle supports --since=<N>d (or no --since)");
+    if (stats.meta.runtimes && stats.meta.runtimes.agy && stats.meta.runtimes.agy.sessions) {
+      throw new Error("--verify-oracle compares the OpenCode store only; rerun with --runtime opencode");
+    }
+    oracle = verifyOracle(stats, {
+      opencode: args.opencode,
+      days: m ? Number(m[1]) : null,
+      cwd: stats.meta.root || defaultRoot(),
+      tolerance: args.strictOracle ? { ratio: 0, absolute: 0 } : undefined,
+    });
+  }
+  if (args.json) console.log(JSON.stringify({ schema: SCHEMA, ...stats, aggregates: agg, ...(oracle ? { oracle } : {}) }, null, 2));
+  else {
+    printHuman(stats, agg);
+    if (oracle) console.log("\n" + require("./store-oracle.js").formatReport(oracle));
+  }
+  if (oracle && !oracle.ok) process.exitCode = 1;
 }
 
 if (require.main === module) {

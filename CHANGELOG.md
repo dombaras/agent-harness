@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8 — 2026-12-06
+
+- The harness can now cross-check its direct OpenCode store read against the CLI's independent view (F-017): `scripts/qa/store-oracle.js` normalizes `opencode stats --json --full` and compares session/subagent/tool-call/token totals with a small live-store tolerance, and `provider-stats --verify-oracle` (or `npm run report:verify`) exits non-zero on drift. A frozen-V1 or dropped-part regression can no longer pass silently. Coverage in `tests/store-oracle.test.js`; docs updated in `docs/opencode-cli-and-config.md`.
+
 ## 0.9.7 — 2026-12-06
 
 - Documented the OpenCode 2.3+ CLI/config additions the harness had only audited (F-016): a new `docs/opencode-cli-and-config.md` covers `opencode plugin` (list/add/check/update/remove) and the top-level `plugins` key, the `opencode stats` flag set including `--json` as an independent telemetry oracle, and the optional MCP server `protocol` field. `docs/INDEX.md`, `README.md`, `docs/mcp-integrations.md`, and the compatibility scan now cross-link it; no product code changed.
