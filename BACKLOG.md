@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | ? |
+| F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | ? (worktree: ../.worktrees/agent-harness/f-113; branch: f-113) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
