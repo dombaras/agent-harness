@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-123 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | .agents/handoffs/F-123.md (worktree: ../.worktrees/agent-harness/f-123; branch: f-123) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-122 | P2 | ? | [feedback:ci:016f512e] [ci] CI failed @ 23c6470 (product/low) | fb-ci-016f512e · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47706299587 | ? |
-| F-123 | P2 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | heal-doctor-2c01ad9a · product/T0 · repro in ledger | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
