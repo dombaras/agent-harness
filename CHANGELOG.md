@@ -1,8 +1,13 @@
 # Changelog
 
+## 0.9.9 — 2026-12-07
+
+- Harness-owned doc drift repaired (F-123): the optional MCP server `protocol` field already documented in the deployed `docs/mcp-integrations.md` is now in the shipped template too, so `doctor`'s manifest drift check stays truthful after the next `update`. Templates and deployed copies are byte-identical; no product code changed.
+
 ## 0.9.8 — 2026-12-06
 
 - The harness can now cross-check its direct OpenCode store read against the CLI's independent view (F-017): `scripts/qa/store-oracle.js` normalizes `opencode stats --json --full` and compares session/subagent/tool-call/token totals with a small live-store tolerance, and `provider-stats --verify-oracle` (or `npm run report:verify`) exits non-zero on drift. A frozen-V1 or dropped-part regression can no longer pass silently. Coverage in `tests/store-oracle.test.js`; docs updated in `docs/opencode-cli-and-config.md`.
+- Follow-up `590c193` mirrored the store-oracle module and its `provider-stats.js` change into `templates/` (F-017), so the shipped copy matches the deployed copy; no behavior change beyond template parity.
 
 ## 0.9.7 — 2026-12-06
 

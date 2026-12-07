@@ -53,6 +53,10 @@ dev-only**. Read this before adding or changing an MCP server.
 - `--yes`/`-y` on `npx` avoids an interactive install prompt at startup.
 - Keep a secret URL out of the tracked config: use `{env:...}` or a local
   untracked override. `npx` servers inherit the project `.env` (dev) as usual.
+- A server may carry an optional `"protocol"` field (`"legacy"`, `"auto"`, or
+  `"2026-07-28"`); leave it unset unless that server needs a specific MCP
+  protocol version. The harness merge preserves it per server. See
+  [`opencode-cli-and-config.md`](opencode-cli-and-config.md).
 
 ## Included servers in this project
 
