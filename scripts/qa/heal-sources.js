@@ -348,6 +348,21 @@ function nightlyResolutions(report, opts = {}) {
       at,
     });
   }
+  /* An explicit absent-tier skip is positive evidence that the phase is not
+   * applicable: the failure can never recur without a new nightly run. Any
+   * other skip still proves nothing. */
+  for (const skipped of Array.isArray(report.skipped) ? report.skipped : []) {
+    if (!skipped || !skipped.name) continue;
+    if (String(skipped.reason || "") !== "mobile-e2e tier not present") continue;
+    out.push({
+      source: "nightly",
+      test: skipped.name,
+      phase: skipped.name,
+      observed_at: atText,
+      at,
+      reason: `${skipped.name} is not applicable — mobile-e2e tier not present`,
+    });
+  }
   return out;
 }
 

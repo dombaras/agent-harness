@@ -642,7 +642,7 @@ function resolveItems(root, policy, args) {
     resolved.push(store.updateItem(root, {
       ...item,
       state: "closed",
-      outcome: { kind: "resolved", reason: `${res.test} passed at ${at}`, source: res.source, resolved_at: at },
+      outcome: { kind: "resolved", reason: res.reason ? `${res.reason} at ${at}` : `${res.test} passed at ${at}`, source: res.source, resolved_at: at },
     }, storeOpts(args)));
   }
   return resolved;

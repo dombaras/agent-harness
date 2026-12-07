@@ -3,6 +3,7 @@
 ## 0.9.9 — 2026-12-07
 
 - Harness-owned doc drift repaired (F-123): the optional MCP server `protocol` field already documented in the deployed `docs/mcp-integrations.md` is now in the shipped template too, so `doctor`'s manifest drift check stays truthful after the next `update`. Templates and deployed copies are byte-identical; no product code changed.
+- A nightly `device-e2e` failure now closes when the mobile tier is explicitly absent (F-124): `heal` reads the explicit `mobile-e2e tier not present` skip as a "not applicable" resolution instead of leaving the stale signal open forever, while any other skipped phase still proves nothing. Coverage in `tests/heal.test.js`; templates and deployed copies stay byte-identical.
 
 ## 0.9.8 — 2026-12-06
 

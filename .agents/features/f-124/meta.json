@@ -1,0 +1,8 @@
+{
+  "id": "F-124",
+  "kind": "bug",
+  "risk": "low",
+  "requiresDiagnosis": true,
+  "createdAt": "2026-12-07T18:53:22.239Z",
+  "symptom": "nightly device-e2e failure never resolves when the mobile tier is absent"
+}

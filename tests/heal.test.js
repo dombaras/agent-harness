@@ -136,6 +136,25 @@ test("nightly source: a green phase resolves its older failure; a skipped phase 
   assert.equal(okOnly.length, 1, "a phase flagged ok is a pass even without a status string");
 });
 
+test("nightly source: an explicit absent mobile tier resolves the stale device-e2e signal", () => {
+  const at = "2026-12-07T00:05:47.770Z";
+  const res = LIB.nightlyResolutions({
+    verdict: "pass",
+    finishedAt: at,
+    phases: [{ name: "static-unit", status: "pass" }],
+    skipped: [
+      { name: "device-e2e", reason: "mobile-e2e tier not present" },
+      { name: "web-e2e", reason: "tier not present" },
+    ],
+    failures: [],
+  });
+  const device = res.find((r) => r.test === "device-e2e");
+  assert.ok(device, "the explicit absent-tier skip resolves the phase");
+  assert.match(device.reason, /not applicable/);
+  assert.equal(device.at, Date.parse(at));
+  assert.equal(res.some((r) => r.test === "web-e2e"), false, "other skips still prove nothing");
+});
+
 test("doctor source: a green run resolves readiness, and only an explicit drift=0 resolves drift", () => {
   const green = LIB.doctorResolutions({ at: "2026-12-05T20:51:23.877Z", ok: true, drift: 0 });
   assert.deepEqual(green.map((r) => r.test).sort(), ["doctor", "drift"]);
@@ -708,7 +727,7 @@ test("status names the real block reason, not the risk rationale (F-120)", () =>
   assert.equal(esc.blocked_items[0].reason, "attempt budget exhausted");
 });
 
-test("heal run closes older nightly/doctor items on a green observation, but never a skipped phase", () => {
+test("heal run closes older nightly/doctor items on a green observation, and resolves an explicitly absent mobile tier", () => {
   const ctx = tempProject({ mode: "observe", sources: ["nightly", "doctor", "drift"] });
   try {
     const seen = new Date(NOW).toISOString();
@@ -716,6 +735,7 @@ test("heal run closes older nightly/doctor items on a green observation, but nev
     for (const signal of [
       { source: "nightly", environment: "nightly", test: "static-unit", error: "boom" },
       { source: "nightly", environment: "nightly", test: "device-e2e", error: "boom" },
+      { source: "nightly", environment: "nightly", test: "web-e2e", error: "boom" },
       { source: "doctor", environment: "local", test: "doctor", error: "not ready" },
       { source: "doctor", environment: "local", test: "drift", error: "1 drifted file" },
     ]) {
@@ -731,7 +751,10 @@ test("heal run closes older nightly/doctor items on a green observation, but nev
         verdict: "pass",
         finishedAt: runAt,
         phases: [{ name: "static-unit", status: "pass" }],
-        skipped: [{ name: "device-e2e", reason: "mobile-e2e tier not present" }],
+        skipped: [
+          { name: "device-e2e", reason: "mobile-e2e tier not present" },
+          { name: "web-e2e", reason: "tier not present" },
+        ],
         failures: [],
       })
     );
@@ -744,14 +767,16 @@ test("heal run closes older nightly/doctor items on a green observation, but nev
     assert.equal(run.status, 0, run.stderr || run.stdout);
     const out = JSON.parse(run.stdout);
     assert.equal(out.signals_detected, 0, "a green artifact must not synthesize a failure");
-    assert.equal(out.signals_resolved, 3, "the green nightly phase + doctor + drift close their older items");
+    assert.equal(out.signals_resolved, 4, "the green nightly phase + explicit absent tier + doctor + drift close their older items");
 
     const state = STORE.readState(ctx.root, { healDir: ctx.store });
     const byTest = new Map(state.items.map((item) => [item.test, item]));
     assert.equal(byTest.get("static-unit").state, "closed");
     assert.equal(byTest.get("doctor").state, "closed");
     assert.equal(byTest.get("drift").state, "closed");
-    assert.notEqual(byTest.get("device-e2e").state, "closed", "a skipped phase is not proof of green");
+    assert.equal(byTest.get("device-e2e").state, "closed", "an explicit absent-tier skip is not applicable, not green-by-absence");
+    assert.match(byTest.get("device-e2e").outcome.reason, /not applicable/);
+    assert.notEqual(byTest.get("web-e2e").state, "closed", "a generic skipped phase is still not proof of green");
     assert.ok(state.items.filter((i) => i.state === "closed").every((i) => i.outcome && i.outcome.kind === "resolved"));
     assert.ok(seen < runAt);
   } finally {
