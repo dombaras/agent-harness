@@ -70,7 +70,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-122 | P2 | ? | [feedback:ci:016f512e] [ci] CI failed @ 23c6470 (product/low) | fb-ci-016f512e · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/47706299587 | ? |
-| F-123 | P2 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | recurrence of heal-doctor-2c01ad9a | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -208,6 +207,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-055 | ? | Extend the TUI ESM-only graph guard to every plugin TUI entry (harness-version/tui.tsx too), not just context-resume | shipped |
 | F-016 | ? | Document the 2.3.2 CLI/config additions the harness docs miss: `opencode plugin` (list/add/check/update/remove), `opencode stats` (--tools/--cost/--json), the top-level `plugins` config key, and the MCP server `protocol` field. | shipped |
 | F-017 | ? | Cross-check agent-report/store-lib against `opencode stats --json` as an independent oracle: the CLI now emits per-tool reliability + cost/token stats, so a parity assertion would catch store-shape drift the direct-DB reader silently misses. | shipped |
+| F-123 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | resolved: drift passed at 2026-12-07T04:52:17.902Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
