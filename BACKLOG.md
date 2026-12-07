@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-124 | ? | heal: resolve a nightly device-e2e signal when the mobile tier is absent — `heal status` permanently reports a T2 device-e2e failure (adb ENOENT, 2026-12-05) although nightly now skips the phase as `mobile-e2e tier not present`; `nightlyResolutions` ignores skipped phases and `resolveItems` only closes on a 'passed' reason. | .agents/handoffs/F-124.md (worktree: ../.worktrees/agent-harness/f-124; branch: f-124) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -69,7 +70,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-124 | P2 | ? | heal: resolve a nightly device-e2e signal when the mobile tier is absent — `heal status` permanently reports a T2 device-e2e failure (adb ENOENT, 2026-12-05) although nightly now skips the phase as `mobile-e2e tier not present`; `nightlyResolutions` ignores skipped phases and `resolveItems` only closes on a 'passed' reason. | .agents/qa-runs/nightly/2026-12-05T1621/report.json (fail) vs 2026-12-07T0204/report.json (skipped); .agents/qa-runs/heal/state.json item heal-nightly-456109be; scripts/nightly.js hasMobileTier; scripts/qa/heal-sources.js nightlyResolutions | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
