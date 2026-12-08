@@ -31,6 +31,7 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const boardLib = require("./qa/board-lib.js");
 const healLib = require("./qa/heal-lib.js");
 const kpiLib = require("./qa/kpi-lib.js");
 const store = require("./qa/heal-store.js");
@@ -533,11 +534,9 @@ function boardRows(root) {
   if (r.status !== 0) return { ok: false, rows: [], error: tailOut(r.stderr) || `exit ${r.status}` };
   try {
     const doc = JSON.parse(r.stdout || "[]");
-    if (Array.isArray(doc)) return { ok: true, rows: doc, error: null };
-    const rows = [];
-    for (const section of ["inprogress", "queued", "open", "frozen", "archive"]) {
-      for (const row of doc[section] || []) rows.push({ id: row.id, section, task: row.task || "", closed: row.closed || row.handoff || "" });
-    }
+    const rows = boardLib
+      .parseBoardList(doc, { includeFrozen: true, includeArchive: true })
+      .map((row) => ({ id: row.id, section: row.section, task: row.task || "", closed: row.closed || row.handoff || "" }));
     return { ok: true, rows, error: null };
   } catch (e) {
     return { ok: false, rows: [], error: `unreadable board: ${e.message}` };

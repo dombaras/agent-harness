@@ -25,6 +25,7 @@ const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
 const lib = require("./qa/orchestrator-lib");
+const boardLib = require("./qa/board-lib");
 const store = require("./qa/orchestrator-store");
 const capacityLib = require("./qa/capacity-lib");
 const worker = require("./qa/orchestrator-worker");
@@ -83,6 +84,26 @@ function qaPlanFor(root, id) {
   return fs.existsSync(p) ? p : null;
 }
 
+/* Read the canonical board document. A warning line on stdout must not make the
+ * sectioned JSON unreadable, so retry once from the first JSON delimiter. */
+function parseBoardOutput(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    const start = raw.search(/[\[{]/);
+    if (start < 0) return null;
+    const end = Math.max(raw.lastIndexOf("}"), raw.lastIndexOf("]"));
+    if (end <= start) return null;
+    try {
+      return JSON.parse(raw.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+}
+
 function boardRows(root) {
   try {
     const r = spawnSync(process.execPath, [path.join(root, "scripts", "backlog.js"), "list", "--json"], {
@@ -91,10 +112,7 @@ function boardRows(root) {
       timeout: 30000,
     });
     if (r.status !== 0 || !r.stdout) return [];
-    const parsed = JSON.parse(r.stdout);
-    if (Array.isArray(parsed)) return parsed;
-    if (Array.isArray(parsed.rows)) return parsed.rows;
-    return [];
+    return boardLib.parseBoardList(parseBoardOutput(r.stdout));
   } catch {
     return [];
   }
@@ -142,12 +160,14 @@ function usage() {
       "  status [--json]               queue, lander lease, pause, capacity\n" +
       "  why <id|feature> [--json]     one reason code + sentence\n" +
       "  enqueue --feature <id> --owns \"glob, ...\" [--contracts \"...\"]\n" +
-      "                                 validate + journal a ready job\n" +
+      "                                 validate + journal a queued job\n" +
+      "  admit [--feature <id>] [--dry-run]  queued/retry_wait -> admitted\n" +
       "  scout --feature <id> [--owns \".agents/features/<slug>/**\"]\n" +
       "                                 journal a read-only prep job (light slot)\n" +
       "  work --feature <id> [--runtime opencode|agy|auto]\n" +
       "                                 run one admitted job on a runtime worker\n" +
       "  land [--feature <id>] [--dry-run]  single lander: finalize, CI, archive\n" +
+      "  requeue --feature <id>        migrate a legacy ready-enqueue job to queued\n" +
       "  pause --reason funds|red-main|capacity [--detail \"...\"]\n" +
       "  resume\n\n" +
       "Feature flag: enabled in .agents/orchestrator.json (default off) or\n" +
@@ -200,6 +220,12 @@ function cmdStatus(root, args) {
   const ctx = schedulerContext(root);
   const summary = lib.statusSummary(ctx.jobs, ctx);
   const events = store.readEvents(root, 5);
+  const warnings = lib.legacyReadyJobs(ctx.jobs).map((job) => ({
+    code: "legacy_ready_job",
+    id: job.id,
+    feature: job.feature,
+    sentence: `${job.id} was enqueued as ready by an older harness; run orchestrator requeue --feature ${job.feature} if no worker completed it`,
+  }));
   const payload = {
     enabled: isEnabled(root, cfg),
     paused: ctx.pause,
@@ -207,6 +233,7 @@ function cmdStatus(root, args) {
     counts: summary.counts,
     queue: summary.queue,
     ready: summary.ready,
+    warnings,
     scouts: summary.scouts,
     starved: summary.starved,
     capacity: {
@@ -274,7 +301,8 @@ function cmdEnqueue(root, args) {
   const baseSha = git(root, ["rev-parse", "--verify", "origin/main"]).out || git(root, ["rev-parse", "HEAD"]).out;
   const plan = {
     feature: id,
-    phase: args.phase || "ready",
+    phase: args.phase || "implement",
+    state: "queued",
     enabled,
     branch,
     worktree: root,
@@ -309,7 +337,7 @@ function cmdEnqueue(root, args) {
     {
       feature: id,
       phase: plan.phase,
-      state: "ready",
+      state: "queued",
       priority: plan.priority,
       branch,
       worktree: root,
@@ -400,6 +428,127 @@ function cmdScout(root, args) {
     { now: Date.now() }
   );
   print({ created, job }, args.json);
+  return 0;
+}
+
+/* Deterministic admission step: compute the same decision `status`/`why`
+ * observe, then atomically claim only queued/retry_wait jobs. A dry run never
+ * writes, so tests and operators can inspect the decision first. */
+function cmdAdmit(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  const ctx = schedulerContext(root);
+  const focus = args.feature ? featureId(args.feature) : null;
+  if (focus && !findJob(ctx, focus)) {
+    console.error(`orchestrator admit: no job for ${focus}.`);
+    return 2;
+  }
+  const candidates = ctx.jobs.filter((j) => j && ["queued", "retry_wait"].includes(j.state));
+  if (focus && !candidates.some((j) => j.feature === focus || j.id === focus)) {
+    console.error(`orchestrator admit: ${focus} is not queued or retry_wait.`);
+    return 2;
+  }
+  const decision = lib.admission(ctx.jobs, ctx);
+  const candidateIds = new Set(candidates.map((j) => j.id));
+  const selected = decision.admitted.filter((item) => candidateIds.has(item.id));
+  const blocked = decision.blocked.slice();
+  const admitted = selected.map((item) => {
+    const job = ctx.jobs.find((j) => j.id === item.id);
+    return { id: item.id, feature: job ? job.feature : null, resource: item.resource };
+  });
+  const payload = { enabled, admitted, blocked, limits: decision.limits };
+  if (args.dryRun) {
+    print({ dryRun: true, ...payload }, args.json);
+    return 0;
+  }
+  if (!enabled) {
+    console.error("orchestrator admit: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const pauseReason = (ctx.pause && ctx.pause.reason) || null;
+  if (pauseReason === "provider_funds" || pauseReason === "capacity") {
+    print(payload, args.json);
+    console.error(`orchestrator admit: scheduler paused (${pauseReason})${ctx.pause.detail ? ` — ${ctx.pause.detail}` : ""}.`);
+    return 2;
+  }
+
+  const claimed = [];
+  for (const item of selected) {
+    const job = ctx.jobs.find((j) => j.id === item.id);
+    if (!job) continue;
+    if (focus && job.feature !== focus && job.id !== focus) continue;
+    const moved = store.transitionJob(root, job.id, "admitted", {
+      code: "admit",
+      reason: `admission: ${item.resource}`,
+    });
+    if (moved.ok) {
+      claimed.push({ id: job.id, feature: job.feature, resource: item.resource });
+    } else {
+      blocked.push({ id: job.id, code: moved.code, reason: moved.reason });
+    }
+  }
+  payload.admitted = claimed;
+  print(payload, args.json);
+  if (!claimed.length && (!ctx.capacity.ok || pauseReason === "provider_funds" || pauseReason === "capacity")) return 2;
+  return 0;
+}
+
+/* Explicit migration for a job created by harness <= 0.9.5. `ready` is
+ * ambiguous (worker-complete looks identical), so this never runs implicitly:
+ * the operator names the feature and status warns first. */
+function cmdRequeue(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator requeue: --feature <id> is required.");
+    return 2;
+  }
+  const ctx = schedulerContext(root);
+  const job = findJob(ctx, id);
+  if (!job) {
+    console.error(`orchestrator requeue: no job for ${id}.`);
+    return 2;
+  }
+  if (!lib.legacyReadyJobs([job]).length) {
+    console.error(
+      `orchestrator requeue: ${job.id} is ${job.state}/${job.phase}, not a legacy ready-enqueue job; refusing to reinterpret it.`
+    );
+    return 2;
+  }
+  if (args.dryRun) {
+    print(
+      {
+        dryRun: true,
+        enabled,
+        job: { id: job.id, feature: job.feature, state: job.state, phase: job.phase },
+        transitions: ["ready", "retry_wait", "queued"],
+      },
+      args.json
+    );
+    return 0;
+  }
+  if (!enabled) {
+    console.error("orchestrator requeue: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const first = store.transitionJob(root, job.id, "retry_wait", {
+    code: "migration_requeue",
+    reason: "legacy ready-enqueue job",
+  });
+  if (!first.ok) {
+    console.error(`orchestrator requeue: ${first.reason}`);
+    return 2;
+  }
+  const second = store.transitionJob(root, job.id, "queued", {
+    code: "migration_requeue",
+    reason: "ready for a real admission",
+  });
+  if (!second.ok) {
+    console.error(`orchestrator requeue: ${second.reason}`);
+    return 2;
+  }
+  print({ requeued: true, job: second.job }, args.json);
   return 0;
 }
 
@@ -514,7 +663,8 @@ async function cmdWork(root, args) {
     return 2;
   }
   if (job.state !== "admitted") {
-    console.error(`orchestrator work: ${job.id} is ${job.state}, not admitted.`);
+    const hint = job.state === "queued" || job.state === "retry_wait" ? " — run orchestrator admit first" : "";
+    console.error(`orchestrator work: ${job.id} is ${job.state}, not admitted${hint}.`);
     return 2;
   }
   const capacity = capacityContext(root, true);
@@ -539,6 +689,7 @@ async function cmdWork(root, args) {
     worktree,
     model: cfg.repair?.model,
     policy: cfg,
+    claimed: true,
   });
   const attempts = outcome.attempts || [];
   const attemptCount = Number(job.attempts || 0) + attempts.length;
@@ -603,6 +754,10 @@ async function main() {
       return cmdEnqueue(root, args);
     case "scout":
       return cmdScout(root, args);
+    case "admit":
+      return cmdAdmit(root, args);
+    case "requeue":
+      return cmdRequeue(root, args);
     case "work":
       return cmdWork(root, args);
     case "land":
@@ -629,4 +784,17 @@ if (require.main === module) {
     });
 }
 
-module.exports = { featureId, findRoot, readConfig, isEnabled, validateEnqueue, featureDocsGlob, chooseLandJob, cmdWork };
+module.exports = {
+  featureId,
+  findRoot,
+  readConfig,
+  isEnabled,
+  validateEnqueue,
+  featureDocsGlob,
+  parseBoardOutput,
+  boardRows,
+  chooseLandJob,
+  cmdAdmit,
+  cmdRequeue,
+  cmdWork,
+};

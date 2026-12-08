@@ -329,6 +329,15 @@ function countByResource(jobs, resource) {
   return activeJobs(jobs).filter((j) => resourceOf(j) === resource).length;
 }
 
+/* Jobs enqueued by harness <= 0.9.5 were written as state `ready` with phase
+ * `ready`, which is indistinguishable from a worker-complete job by state
+ * alone. The phase is the safe discriminator: a real completed implement job
+ * keeps phase `implement`. Never auto-requeue; surface it for an explicit
+ * migration. */
+function legacyReadyJobs(jobs) {
+  return (jobs || []).filter((job) => job && job.state === "ready" && job.phase === "ready");
+}
+
 function dependencyBlocked(job, byFeature) {
   const deps = asList(job && job.dependsOn);
   const missing = deps.filter((dep) => {
@@ -396,6 +405,10 @@ function admission(jobs, ctx = {}) {
   for (const job of queueOrder(list)) {
     if (pause.reason === "provider_funds") {
       blocked.push({ id: job.id, code: "provider_funds", reason: pause.detail || "provider funds exhausted" });
+      continue;
+    }
+    if (pause.reason === "capacity" && resourceOf(job) !== "light") {
+      blocked.push({ id: job.id, code: "capacity", reason: pause.detail || "scheduler paused on capacity" });
       continue;
     }
     if (job.state === "ready") {
@@ -722,6 +735,7 @@ module.exports = {
   compareJobs,
   queueOrder,
   starvationCandidates,
+  legacyReadyJobs,
   admission,
   aimd,
   retryDecision,
