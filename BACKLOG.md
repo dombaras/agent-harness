@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-128 | ? | Diagnose the update-diagnostic regression: the deploy-path test is red while the equivalent raw git sequence passes; reproduce through the agent-harness update/deploy wrapper, identify whether it is a wrapper bug or a fixture artifact, then ship the guard with a red->green oracle (W4, LibraryOS stale-checkout postmortem) | .agents/handoffs/F-128.md (worktree: ../.worktrees/agent-harness/f-128; branch: f-128) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-123 | P2 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | recurrence of heal-doctor-2c01ad9a | ? |
-| F-128 | P2 | ? | Diagnose the update-diagnostic regression: the deploy-path test is red while the equivalent raw git sequence passes; reproduce through the agent-harness update/deploy wrapper, identify whether it is a wrapper bug or a fixture artifact, then ship the guard with a red->green oracle (W4, LibraryOS stale-checkout postmortem) | F-126 checkpoint decision: deferred W4 and W1 rather than ship an unverified guard. Raw git sequence passes; deploy-path red not yet explained. Related green coverage: tests/agent-harness.test.js 'update refuses to commit onto a diverged branch' (W3). | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
