@@ -3292,13 +3292,38 @@ test("update refuses to commit onto a diverged branch (behind and ahead of origi
 
   await assert.rejects(
     h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false }),
-    /diverged/
+    (err) => {
+      assert.match(err.message, /diverged/, "the divergence is named first");
+      assert.match(err.message, /git pull --rebase/, "the remedy is the real one for divergence");
+      assert.doesNotMatch(
+        err.message,
+        /--accept-harness/,
+        "a divergence is not a hand-edit; --accept-harness cannot fix it (W3)"
+      );
+      return true;
+    }
   );
 
   assert.ok(
     !/chore\(harness\)/.test(git(target, ["log", "--oneline"])),
     "no harness commit was created on the diverged branch"
   );
+});
+
+test("update preserves a project-edited playbook (project-owned scaffolding)", async () => {
+  const target = tmpdir();
+  git(target, ["init", "-q", "-b", "main"]);
+  git(target, ["config", "user.email", "t@t.t"]);
+  git(target, ["config", "user.name", "t"]);
+  git(target, ["commit", "--allow-empty", "-q", "-m", "seed"]);
+  const pb = path.join(target, ".agents", "playbooks", "rerun.md");
+  fs.mkdirSync(path.dirname(pb), { recursive: true });
+  const own = "---\naction: rerun\ncommand: node own-verifier.js\n---\n";
+  fs.writeFileSync(pb, own, "utf8");
+
+  await h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: false });
+
+  assert.equal(fs.readFileSync(pb, "utf8"), own, "the project playbook is created-if-missing, never overwritten");
 });
 
 test("update force-adds harness files the project gitignores and still commits", async () => {

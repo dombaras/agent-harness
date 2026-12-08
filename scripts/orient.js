@@ -729,6 +729,17 @@ function renderDiagnosisLines(d) {
   return [line];
 }
 
+/* Read the durable `landed-unconverged` record ship writes beside the checkout.
+ * A record from another schema or a resolved landing is ignored. */
+function readLandingState(root) {
+  try {
+    const doc = JSON.parse(fs.readFileSync(path.join(root, ".serve", "landing-state.json"), "utf8"));
+    return doc && doc.schema === "landing-state/1" && doc.status === "landed-unconverged" ? doc : null;
+  } catch {
+    return null;
+  }
+}
+
 /* The whole orientation as a plain object. `deps` injects git/run for tests. */
 function collectOrient(opts = {}) {
   const root = path.resolve(opts.root || process.cwd());
@@ -740,6 +751,34 @@ function collectOrient(opts = {}) {
   const head = safe(() => runGit(["rev-parse", "--short", "HEAD"]), null);
   const status = safe(() => runGit(["status", "--porcelain"]), null);
   const dirty = status == null ? null : status.split(/\r?\n/).filter(Boolean).length;
+  /* Checkout freshness vs the upstream. A behind/diverged primary checkout makes
+   * every session read an older tree (the stale-checkout postmortem), so the
+   * session-start brief reports it and tells the agent to reconcile first. */
+  const upstream = safe(() => runGit(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]), null);
+  let ahead = null;
+  let behind = null;
+  if (upstream) {
+    const counts = safe(() => runGit(["rev-list", "--left-right", "--count", `HEAD...${upstream}`]), null);
+    if (counts) {
+      const [a, b] = counts.split(/\s+/).map((n) => parseInt(n, 10) || 0);
+      ahead = a;
+      behind = b;
+    }
+  }
+  const checkoutState =
+    ahead == null
+      ? "unknown"
+      : ahead > 0 && behind > 0
+        ? "diverged"
+        : behind > 0
+          ? "behind"
+          : ahead > 0
+            ? "ahead"
+            : "current";
+  /* ship records `landed-unconverged` beside the main checkout when it pushes a
+   * landing but cannot bring that checkout current. Surface it here so the next
+   * session is blocked instead of reading the stale tree (W2, postmortem). */
+  const landing = readLandingState(root);
 
   const board = runCmd ? boardSnapshot(root, (argv) => runCmd(argv)) : null;
   const inferred = inferFeatureDetailed(opts.feature, branch, root, board);
@@ -844,7 +883,12 @@ function collectOrient(opts = {}) {
       branch,
       head,
       dirty,
+      upstream,
+      ahead,
+      behind,
+      checkoutState,
     },
+    landing,
     feature,
     featureSource,
     // Non-null when the feature's work is in a linked worktree and this session
@@ -927,6 +971,28 @@ function printHuman(o) {
   }
   lines.push(`repo:    ${o.repo.kind || "outside-git"} @ ${o.repo.branch || "?"} (HEAD ${o.repo.head || "?"})`);
   lines.push(`dirty:   ${o.repo.dirty == null ? "unavailable" : o.repo.dirty + " file(s)"}`);
+  if (o.repo.upstream && o.repo.ahead != null) {
+    const sync = `${o.repo.branch || "?"}...${o.repo.upstream}`;
+    const counts = o.repo.checkoutState === "diverged" ? ` (${o.repo.ahead} ahead, ${o.repo.behind} behind)` : "";
+    lines.push(`sync:    ${sync} · ${o.repo.checkoutState}${counts}`);
+    if (o.repo.behind > 0 || o.repo.checkoutState === "diverged") {
+      const state = o.repo.checkoutState === "diverged" ? "DIVERGED" : "STALE";
+      lines.push(
+        `!! CHECKOUT ${state} — do not start feature work in this tree; reconcile first ` +
+          `(\`git pull --rebase\`), then re-run orient.`
+      );
+    }
+  }
+  if (o.landing) {
+    const sha = o.landing.sha ? ` ${String(o.landing.sha).slice(0, 7)}` : "";
+    lines.push(
+      `!! LANDING UNCONVERGED —${sha} landed on ${o.landing.upstream || "origin"} but this checkout is not current` +
+        (o.landing.reason ? ` (${o.landing.reason})` : "") +
+        (o.landing.at ? ` [${o.landing.at}]` : "")
+    );
+    if (o.landing.command) lines.push(`   Run: ${o.landing.command}`);
+    lines.push("   Do not start feature work from this tree until it is converged.");
+  }
   lines.push(`feature: ${o.feature ? `${o.feature}${o.featureSource ? ` (from ${o.featureSource})` : ""}${o.featureSource === "board" ? " — pass --feature <id> to override" : ""}` : "(none inferred — pass --feature <id>)"}`);
   lines.push(`owned:   ${o.ownedFiles || "unavailable"}`);
   lines.push(...renderFeatureDocs(o.featureDocs));
@@ -1030,6 +1096,23 @@ function printBrief(o) {
   lines.push(
     `${harnessStatus(o)}${o.harnessUpdate ? ` -> v${o.harnessUpdate.latest} available (${o.harnessUpdate.command})` : ""} · root ${o.root}`
   );
+  if (o.repo.upstream && o.repo.ahead != null) {
+    const counts = o.repo.checkoutState === "diverged" ? ` (${o.repo.ahead} ahead, ${o.repo.behind} behind)` : "";
+    const stale = o.repo.behind > 0 || o.repo.checkoutState === "diverged";
+    lines.push(
+      `sync ${o.repo.branch || "?"}...${o.repo.upstream}: ${o.repo.checkoutState}${counts}` +
+        (stale ? " — DO NOT start feature work until reconciled; run `git pull --rebase`, then re-run orient" : "")
+    );
+  }
+  if (o.landing) {
+    const sha = o.landing.sha ? ` ${String(o.landing.sha).slice(0, 7)}` : "";
+    lines.push(
+      `!! LANDING UNCONVERGED —${sha} landed on ${o.landing.upstream || "origin"} but this checkout is not current` +
+        (o.landing.reason ? ` (${o.landing.reason})` : "") +
+        (o.landing.command ? `; run: ${o.landing.command}` : "") +
+        ". Do NOT start feature work here until converged."
+    );
+  }
   if (o.rootMismatch) {
     lines.push(
       `!! ROOT MISMATCH — ${o.feature} lives in worktree ${o.featureWorktree.path}; move the session there BEFORE running anything (this root's tsc/status are a different tree).`
@@ -1141,6 +1224,7 @@ module.exports = {
   SCHEMA,
   MEMORY_FILES,
   collectOrient,
+  readLandingState,
   inferFeature,
   inferFeatureSource,
   featureWorktree,

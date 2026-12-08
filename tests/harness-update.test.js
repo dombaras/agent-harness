@@ -1182,3 +1182,151 @@ test("[drift-guard] F-065 keeps the ownership and notice contracts in the real p
   );
   assert.doesNotMatch(src, /notices\.delete\(sid\) \/\/ one-shot/, "no one-shot delete of the notice");
 });
+
+/* W6 (stale-checkout postmortem): a notice quotes the tree it was written
+ * against. After a reconcile moves HEAD, replaying that text describes a tree
+ * that no longer exists. The notice must be invalidated on HEAD change, not by
+ * a turn counter. */
+test("a persisted notice is invalidated once HEAD moves (W6)", () => {
+  const home = tmpdir();
+  fs.writeFileSync(
+    path.join(home, "package.json"),
+    JSON.stringify({ name: "opencode-agent-harness", version: "9.9.9" })
+  );
+  const tree = tmpdir();
+  fs.mkdirSync(path.join(tree, ".serve"), { recursive: true });
+  assert.strictEqual(spawnSync("git", ["-C", tree, "init", "-q", "-b", "main"]).status, 0);
+  fs.writeFileSync(
+    path.join(tree, "package.json"),
+    JSON.stringify({ name: "demo", version: "1.0.0" }) + "\n"
+  );
+  assert.strictEqual(
+    spawnSync(
+      "git",
+      ["-C", tree, "-c", "user.email=t@t.t", "-c", "user.name=t", "commit", "--allow-empty", "-q", "-m", "seed"],
+      { encoding: "utf8" }
+    ).status,
+    0
+  );
+  fs.writeFileSync(path.join(tree, ".harness.json"), JSON.stringify({ version: "9.0.0" }));
+
+  const TEXT =
+    "HARNESS UPDATED — v9.9.9 in " + tree + ".\n\nRestart it with: opencode service restart";
+  const driver = path.join(tmpdir(), "freshness-head-driver.mjs");
+  fs.writeFileSync(
+    driver,
+    [
+      'import { pathToFileURL } from "node:url";',
+      'import { execFileSync } from "node:child_process";',
+      'import fs from "node:fs";',
+      'import path from "node:path";',
+      "const [pluginPath, tree, text] = process.argv.slice(2);",
+      'const { default: plugin } = await import(pathToFileURL(pluginPath).href);',
+      "const shortHead = () => execFileSync('git', ['-C', tree, 'rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();",
+      "async function* stream(signal) {",
+      '  yield { type: "message.updated", data: { sessionID: "ses_head" }, location: { directory: tree } };',
+      "  await new Promise((resolve) => {",
+      "    if (signal.aborted) return resolve();",
+      '    signal.addEventListener("abort", resolve, { once: true });',
+      "  });",
+      "}",
+      "let contextHook = null;",
+      "const ctx = {",
+      "  location: { directory: tree },",
+      "  event: { subscribe: ({ signal }) => stream(signal) },",
+      '  session: { hook: (name, fn) => { if (name === "context") contextHook = fn; } },',
+      "};",
+      "const stop = await plugin.setup(ctx);",
+      'const verdictPath = path.join(tree, ".serve", "harness-freshness.json");',
+      'const probePath = path.join(tree, ".serve", "harness-update.json");',
+      'const noticePath = path.join(tree, ".serve", "harness-freshness-notice.json");',
+      "const deadline = Date.now() + 8000;",
+      "let probe = null;",
+      "let doc = null;",
+      "while (Date.now() < deadline) {",
+      "  try { probe = JSON.parse(fs.readFileSync(probePath, 'utf8')); } catch { probe = null; }",
+      "  try { doc = JSON.parse(fs.readFileSync(verdictPath, 'utf8')); } catch { doc = null; }",
+      '  if (probe && doc && doc.status === "stale-would-update") break;',
+      "  await new Promise((r) => setTimeout(r, 25));",
+      "}",
+      "if (!probe || !doc) {",
+      "  stop();",
+      "  console.log(JSON.stringify({ error: 'evaluation did not land' }));",
+      "  process.exit(1);",
+      "}",
+      "// The deploy is on disk and the tree owes a restart; the notice records",
+      "// the HEAD it was written against.",
+      'fs.writeFileSync(path.join(tree, ".harness.json"), JSON.stringify({ version: "9.9.9" }) + "\\n");',
+      'const wrote = fs.statSync(path.join(tree, ".harness.json")).mtimeMs;',
+      "fs.writeFileSync(",
+      "  verdictPath,",
+      "  JSON.stringify({ status: 'restart-needed', have: '9.9.9', latest: '9.9.9', wrote, pid: process.pid, startedAt: Date.now() }) + '\\n'",
+      ");",
+      "const headBefore = shortHead();",
+      "fs.writeFileSync(",
+      "  noticePath,",
+      "  JSON.stringify({ schema: 'harness-notice/1', tree, status: 'restart-needed', have: '9.9.9', latest: '9.9.9', text, at: new Date().toISOString(), head: headBefore }) + '\\n'",
+      ");",
+      "const first = [{ role: 'user', content: [{ type: 'text', text: 'continue' }] }];",
+      "await contextHook({ sessionID: 'ses_head', messages: first });",
+      "const injected = first.length > 1 ? first[first.length - 1].content[0].text : '';",
+      "const persisted = JSON.parse(fs.readFileSync(noticePath, 'utf8'));",
+      "// The operator reconciles the checkout: HEAD moves, the tree is current.",
+      "execFileSync('git', ['-C', tree, '-c', 'user.email=t@t.t', '-c', 'user.name=t', 'commit', '--allow-empty', '-q', '-m', 'reconcile'], { encoding: 'utf8' });",
+      "const headMoved = shortHead() !== headBefore;",
+      "const second = [{ role: 'user', content: [{ type: 'text', text: 'again' }] }];",
+      "await contextHook({ sessionID: 'ses_head', messages: second });",
+      "const repeated = second.length > 1;",
+      "const cleared = !fs.existsSync(noticePath);",
+      "stop();",
+      "console.log(JSON.stringify({ injected, headBefore, noticeHead: persisted.head, headMoved, repeated, cleared }));",
+      "process.exit(injected === text && persisted.head === headBefore && headMoved && !repeated && cleared ? 0 : 1);",
+    ].join("\n")
+  );
+
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      driver,
+      path.join(__dirname, "..", "contrib", "global-plugins", "harness-freshness.ts"),
+      tree,
+      TEXT,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 30000,
+      env: {
+        ...process.env,
+        AGENT_HARNESS_HOME: home,
+        AGENT_HARNESS_NO_UPDATE_CHECK: "1",
+        AGENT_HARNESS_FRESHNESS: "dry",
+        AGENT_HARNESS_RECHECK_MS: "900000",
+        AGENT_HARNESS_NOTICE_WAIT_MS: "50",
+        XDG_STATE_HOME: tmpdir(),
+      },
+    }
+  );
+  assert.strictEqual(r.status, 0, (r.stdout || "") + (r.stderr || ""));
+  const out = JSON.parse((r.stdout || "").trim().split(/\r?\n/).pop());
+  assert.strictEqual(out.injected, TEXT, "the notice still rides the request while HEAD is unchanged");
+  assert.strictEqual(out.noticeHead, out.headBefore, "the notice records the HEAD it quotes");
+  assert.strictEqual(out.headMoved, true, "the fixture actually moved HEAD");
+  assert.strictEqual(out.repeated, false, "a notice written before a reconcile is never replayed");
+  assert.strictEqual(out.cleared, true, "the stale notice is removed once HEAD moves");
+
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "contrib", "global-plugins", "harness-freshness.ts"),
+    "utf8"
+  );
+  assert.match(
+    src,
+    /head: git\(tree, \["rev-parse", "--short", "HEAD"\]\)\.out \|\| null/,
+    "writeTreeNotice stamps the notice with HEAD"
+  );
+  assert.match(
+    src,
+    /doc\.head && head && doc\.head !== head/,
+    "liveTreeNotice invalidates a notice whose HEAD moved"
+  );
+});

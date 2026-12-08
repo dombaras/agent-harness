@@ -397,7 +397,16 @@ const HarnessFreshness: Plugin = {
         atomicWrite(
           noticeFile(tree),
           JSON.stringify(
-            { schema: "harness-notice/1", tree, status, have, latest, text, at: new Date().toISOString() },
+            {
+              schema: "harness-notice/1",
+              tree,
+              status,
+              have,
+              latest,
+              text,
+              at: new Date().toISOString(),
+              head: git(tree, ["rev-parse", "--short", "HEAD"]).out || null,
+            },
             null,
             2
           ) + "\n"
@@ -427,6 +436,15 @@ const HarnessFreshness: Plugin = {
     const liveTreeNotice = (tree: string): string | null => {
       const doc = readTreeNotice(tree)
       if (!doc) return null
+      /* A notice captures the failure state at write time. Once HEAD moves (the
+       * operator rebased or merged), replaying it quotes a tree that no longer
+       * exists — the stale-checkout postmortem's repeated "2 behind and 1 ahead"
+       * after reconciliation. Invalidate on change, not on turn count. */
+      const head = git(tree, ["rev-parse", "--short", "HEAD"]).out || null
+      if (doc.head && head && doc.head !== head) {
+        clearTreeNotice(tree)
+        return null
+      }
       const have = readVersion(path.join(tree, ".harness.json"))
       if (!have || (typeof doc.have === "string" && doc.have !== have)) {
         clearTreeNotice(tree)

@@ -267,6 +267,38 @@ function mainWorktreeRoot(root) {
   return first ? first.slice("worktree ".length).trim() : null;
 }
 
+/* A push is not a landing: the transaction ends only when the checkout the next
+ * session will use is current. When convergence fails, record that fact beside
+ * the checkout so `orient` blocks the next session instead of letting it read a
+ * stale tree (W2, stale-checkout postmortem). The record is cleared on the next
+ * successful convergence. */
+const LANDING_STATE_REL = path.join(".serve", "landing-state.json");
+
+function writeLandingState(main, state) {
+  try {
+    const file = path.join(main, LANDING_STATE_REL);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const doc = {
+      schema: "landing-state/1",
+      status: "landed-unconverged",
+      at: new Date().toISOString(),
+      ...state,
+    };
+    fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf8");
+    console.warn(`[ship] recorded landed-unconverged in ${file}`);
+  } catch (e) {
+    console.warn(`[ship] could not record the landed-unconverged state: ${e.message}`);
+  }
+}
+
+function clearLandingState(main) {
+  try {
+    fs.rmSync(path.join(main, LANDING_STATE_REL), { force: true });
+  } catch {
+    /* observability only */
+  }
+}
+
 /* After a confirmed landing, bring the MAIN checkout level with origin/<base> so
  * its BACKLOG.md reflects the archived row. The shared board-sync module owns
  * the logic — reconcile the board row-aware (an archived-upstream row wins over
@@ -274,14 +306,25 @@ function mainWorktreeRoot(root) {
  * fast-forward, and publish local-only rows so a later `git checkout --` cannot
  * wipe them (the F-147 incident). The short read-modify-write is serialized with
  * the board lock so it cannot race a concurrent `backlog` command. Any OTHER
- * dirty/detached/diverged main is reported with the exact manual fix, never
- * force-resolved. */
-function convergeMainCheckout(root, base, cachedMain) {
+ * dirty/detached/diverged main is reported with the exact manual fix and left
+ * `landed-unconverged`, never force-resolved. */
+function convergeMainCheckout(root, base, cachedMain, sha) {
   // Accept the main path resolved before landing: if the feature worktree was
   // pruned mid-watch, walking it again here would fail and lose the reconcile.
   const main = cachedMain || mainWorktreeRoot(root);
-  if (!main) return;
+  if (!main) {
+    console.warn("[ship] landed, but no main checkout was found to converge — the next session may read a stale tree.");
+    return;
+  }
   const upstream = `origin/${base}`;
+  const blocked = (reason) =>
+    writeLandingState(main, {
+      sha: sha || null,
+      base,
+      upstream,
+      reason: reason || "the main checkout is not current",
+      command: `git -C ${main} pull --rebase && git -C ${main} merge --ff-only ${upstream}`,
+    });
   try {
     withLock(main, () => {
       const conv = boardSync.convergeCanonical(main, upstream, { fetch: true });
@@ -290,10 +333,12 @@ function convergeMainCheckout(root, base, cachedMain) {
         console.warn(
           `[ship] landed, but the main checkout could not be converged — resolve it, then: git -C ${main} merge --ff-only ${upstream}`
         );
+        blocked((conv.notes || []).join("; ") || "convergence failed");
         return;
       }
       if (conv.canPublish === false) {
         console.warn(`[ship] main checkout board reconciled but main is diverged — not publishing`);
+        blocked("main is diverged");
         return;
       }
       const pub = boardSync.publishBoard(
@@ -310,9 +355,11 @@ function convergeMainCheckout(root, base, cachedMain) {
       } else {
         console.log(`\n[ship] fast-forwarded the main checkout — its board now reflects the landed row.`);
       }
+      clearLandingState(main);
     });
   } catch (e) {
     console.warn(`[ship] could not lock the main checkout to converge its board: ${e.message}`);
+    blocked(e.message);
   }
 }
 
@@ -525,7 +572,7 @@ function main() {
       "  CI is NOT confirmed (deliberate --no-ci-wait pause). Verify with:\n" +
         `    gh run list --workflow "${ciWorkflow(root) || "CI"}" --commit ${sha}`
     );
-    convergeMainCheckout(root, base, mainRoot);
+    convergeMainCheckout(root, base, mainRoot, sha);
     return;
   }
 
@@ -538,7 +585,7 @@ function main() {
   });
   // Converge the main checkout even when CI is red: a failed/flaky run must not
   // strand main's board behind (that is how it silently drifts stale).
-  convergeMainCheckout(root, base, mainRoot);
+  convergeMainCheckout(root, base, mainRoot, sha);
   if (code !== 0) {
     // Feedback loop (F-050 Phase 1): a red landed CI is a signal, not a dead end.
     // Capture exactly one item (best effort, bounded) and print the next command;
@@ -650,4 +697,11 @@ function pruneShippedWorktree(mainRoot, branch, worktreeDir) {
   for (const line of text.split(/\r?\n/).filter(Boolean)) console.log(`  ${line}`);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = {
+  LANDING_STATE_REL,
+  writeLandingState,
+  clearLandingState,
+  convergeMainCheckout,
+};

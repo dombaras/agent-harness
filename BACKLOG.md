@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-126 | ? | Harness corrective actions from the LibraryOS stale-checkout postmortem: orient ahead/behind freshness, durable landed-unconverged state, stale freshness-notice invalidation, redundant BACKLOG.md clearing, update-diagnostic regression | .agents/handoffs/F-126.md (worktree: ../.worktrees/agent-harness/f-126; branch: f-126) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -213,6 +212,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-122 | ? | [feedback:ci:016f512e] [ci] CI failed @ 23c6470 (product/low) | feedback fb-ci-016f512e resolved 2026-12-07: CI green on 47fe5e6; the 23c6470 failure was the store-oracle template gap fixed by 590c193 |
 | F-124 | ? | heal: resolve a nightly device-e2e signal when the mobile tier is absent — `heal status` permanently reports a T2 device-e2e failure (adb ENOENT, 2026-12-05) although nightly now skips the phase as `mobile-e2e tier not present`; `nightlyResolutions` ignores skipped phases and `resolveItems` only closes on a 'passed' reason. | shipped |
 | F-125 | parallel-orchestration | orchestrator board parsing + admission wiring | shipped |
+| F-126 | ? | Harness corrective actions from the LibraryOS stale-checkout postmortem: orient ahead/behind freshness, durable landed-unconverged state, stale freshness-notice invalidation, redundant BACKLOG.md clearing, update-diagnostic regression | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
