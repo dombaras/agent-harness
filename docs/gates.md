@@ -93,8 +93,8 @@ failure. Phase 4 also evaluates the fixture table with mutation probes
 and playbook markers/fields/cap, and checks bounded feedback health. A missing
 ledger emits a warning because a clean project may not have captured a signal.
 **Satisfy:** keep the policy within budget and the fixture truth table correct.
-**Waive:** none — the fixtures are the contract. See
-[`docs/feedback-loop.md`](feedback-loop.md) for the learning and measurement flow.
+**Waive:** none — the fixtures are the contract. See the learning and
+measurement flow in `.agents/rules/00-operating.md`.
 
 ## `test:concurrency` — cross-session working-tree guard
 `node scripts/qa/check-concurrency.js`

@@ -56,7 +56,7 @@ dev-only**. Read this before adding or changing an MCP server.
 - A server may carry an optional `"protocol"` field (`"legacy"`, `"auto"`, or
   `"2026-07-28"`); leave it unset unless that server needs a specific MCP
   protocol version. The harness merge preserves it per server. See
-  [`opencode-cli-and-config.md`](opencode-cli-and-config.md).
+  `.agents/rules/00-operating.md` for the OpenCode CLI/config contract.
 
 ## Included servers in this project
 
