@@ -1,5 +1,5 @@
 {
-  "version": "0.9.11",
+  "version": "0.9.12",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
@@ -83,7 +83,7 @@
     ".opencode/skills/bounded-explore/SKILL.md": "0cdf39d9e77e3b6688550af561a433ca983bc02688e5cc1f7d80df1ab7301999",
     ".opencode/skills/dev-loop/SKILL.md": "e7f173990aaf0803f999e21e53c17beb0598bcec1dbdd67aa5edd8993b46e493",
     ".opencode/skills/diagnose/SKILL.md": "500c66475dd52e90c21e04d258ba9ba6f35a5b7f45c62cce2f554884a6ec0d4f",
-    "AGENTS.md": "dd65e1c6f734209a8a7e05be0da744e0ce6e4cc26b07475be32fd42725403a8e",
+    "AGENTS.md": "addfcf2bb2b18f0a2986e41dd4e57d1ee612f11ba2e0347a0169ad3513add7b1",
     "docs/gates.md": "146e089cee0fe85ef88514d57c03ffe95a08f185457b81e4324a3da3816e8756",
     "docs/mcp-integrations.md": "0f50b46b854bcb230f51d0bc8327d5f16995a0d4ee39568cd246238e312a9e4b",
     "docs/mobile-testing.md": "8f403e10658e77dfff0d4d14c4cbf3e26c7c882a379c166880f99067bb795edb",

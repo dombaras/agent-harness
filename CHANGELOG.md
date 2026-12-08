@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.12 — 2026-12-08
+
+- Explanations in every harness-managed project now default to plain English: the shipped `AGENTS.md` gains the same explanation-register rule already active in the global config — lead with what happened, what it means, and what to do next; anchor one unfamiliar concept with a concrete analogy; name an internal identifier only to act and gloss it in plain words; keep code, commands, and schema exact; switch to low-level technical language on request or while debugging there. `templates/AGENTS.md` and the deployed copy stay byte-identical; `AGENTS.md` grows to 10531 / 11264 bytes of the always-loaded prefix budget with no ceiling change.
+
 ## 0.9.11 — 2026-12-08
 
 - `.agents/playbooks/*.md` are now project-owned scaffolding (F-393): seeded create-if-missing and never overwritten or checksum-gated, so a project's `command:`/`timeout_sec:` settings survive `update`. The shipped template text already instructs projects to set `command:`, so treating the playbooks as harness-owned made every correctly configured project fail the hand-edit gate — the LibraryOS `rerun` playbook armed with `.agents/qa/heal-verify.js` was the first live case.
