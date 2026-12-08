@@ -1,0 +1,7 @@
+{
+  "id": "F-127",
+  "kind": "fix",
+  "risk": "medium",
+  "requiresDiagnosis": true,
+  "symptom": "board-clear-drops-local-rows"
+}

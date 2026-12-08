@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-127 | ? | board-sync convergeCanonical clears BACKLOG.md with `git checkout --` before rewriting the reconciled board it already holds in memory; make the clear conditional (or skip it when rec.board is written unconditionally) so an interrupted or failed fast-forward can never drop local board rows (W1, LibraryOS stale-checkout postmortem) | .agents/handoffs/F-127.md (worktree: ../.worktrees/agent-harness/f-127; branch: f-127) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -213,6 +212,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-124 | ? | heal: resolve a nightly device-e2e signal when the mobile tier is absent — `heal status` permanently reports a T2 device-e2e failure (adb ENOENT, 2026-12-05) although nightly now skips the phase as `mobile-e2e tier not present`; `nightlyResolutions` ignores skipped phases and `resolveItems` only closes on a 'passed' reason. | shipped |
 | F-125 | parallel-orchestration | orchestrator board parsing + admission wiring | shipped |
 | F-126 | ? | Harness corrective actions from the LibraryOS stale-checkout postmortem: orient ahead/behind freshness, durable landed-unconverged state, stale freshness-notice invalidation, redundant BACKLOG.md clearing, update-diagnostic regression | shipped |
+| F-127 | ? | board-sync convergeCanonical clears BACKLOG.md with `git checkout --` before rewriting the reconciled board it already holds in memory; make the clear conditional (or skip it when rec.board is written unconditionally) so an interrupted or failed fast-forward can never drop local board rows (W1, LibraryOS stale-checkout postmortem) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

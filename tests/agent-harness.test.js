@@ -10714,6 +10714,141 @@ test("board-sync fast-forwards main past unrelated tracked dirt (F-008)", () => 
   assert.ok(exists(path.join(target, "feature.txt")), "main fast-forwarded onto the landing");
 });
 
+/* F-127: convergeCanonical used to clear BACKLOG.md with `git checkout --` while
+ * the only copy of the uncommitted rows lived in memory. A process kill between
+ * the clear and the rewrite lost them. The clear is now conditional and backed
+ * by a durable copy in the git dir; the next converge consumes it. */
+function boardSyncFixture() {
+  const origin = tmpdir();
+  execFileSync("git", ["init", "--bare", "-q", "-b", "main"], { cwd: origin });
+  const target = tmpdir();
+  execFileSync("git", ["clone", "-q", origin, target]);
+  git(target, ["config", "user.email", "t@t.t"]);
+  git(target, ["config", "user.name", "t"]);
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), VALID_BACKLOG, "utf8");
+  fs.writeFileSync(path.join(target, "local.cfg"), "base\n", "utf8");
+  git(target, ["add", "-A"]);
+  git(target, ["commit", "-q", "-m", "seed"]);
+  git(target, ["push", "-q", "origin", "main"]);
+  return { origin, target };
+}
+
+function advanceOrigin(origin) {
+  const other = tmpdir();
+  execFileSync("git", ["clone", "-q", origin, other]);
+  git(other, ["config", "user.email", "o@o.o"]);
+  git(other, ["config", "user.name", "o"]);
+  fs.writeFileSync(path.join(other, "feature.txt"), "f\n", "utf8");
+  fs.writeFileSync(
+    path.join(other, "BACKLOG.md"),
+    read(path.join(other, "BACKLOG.md")).replace("| F-001 | P1 | flow | block something | user report |\n", ""),
+    "utf8"
+  );
+  git(other, ["add", "-A"]);
+  git(other, ["commit", "-q", "-m", "feat: landing"]);
+  git(other, ["push", "-q", "origin", "main"]);
+}
+
+const LOCAL_BOARD_ROW = "| F-900 | P2 | flow | local uncommitted row | this test |\n";
+function withLocalRow(board) {
+  return board.replace("| F-003 | P2 | flow | do a thing | file.ts |\n", "| F-003 | P2 | flow | do a thing | file.ts |\n" + LOCAL_BOARD_ROW);
+}
+
+/* Run converge in a child process whose git ff/reset is interrupted at the exact
+ * point a killed process would leave the tree: after the destructive clear. */
+function interruptedConverge(target, onArgs) {
+  const script = `
+    const cp = require("child_process");
+    const real = cp.spawnSync;
+    cp.spawnSync = function (cmd, args) {
+      if (cmd === "git" && Array.isArray(args) && (${onArgs})) {
+        ${onArgs.includes("--ff-only") ? "throw new Error(\"interrupted after clear\");" : "real.apply(this, arguments); throw new Error(\"interrupted after reset\");"}
+      }
+      return real.apply(this, arguments);
+    };
+    const bs = require(${JSON.stringify(path.join(h.TEMPLATES_DIR, "scripts", "qa", "board-sync.js"))});
+    try { bs.convergeCanonical(${JSON.stringify(target)}, "origin/main"); } catch (_) {}`;
+  return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" });
+}
+
+test("board-sync recovers local rows after an interrupted clear (F-127)", () => {
+  const { origin, target } = boardSyncFixture();
+  advanceOrigin(origin);
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), withLocalRow(VALID_BACKLOG), "utf8");
+
+  const child = interruptedConverge(target, `args.includes("--ff-only")`);
+  assert.strictEqual(child.status, 0, child.stderr);
+  assert.doesNotMatch(read(path.join(target, "BACKLOG.md")), /F-900/, "the interruption cleared the working board");
+  const backup = path.join(target, ".git", "board-sync-backup.json");
+  assert.ok(exists(backup), "the clear left a durable backup in the git dir");
+
+  const bs = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "board-sync.js"));
+  const res = bs.convergeCanonical(target, "origin/main");
+  assert.strictEqual(res.ok, true, JSON.stringify(res.notes));
+  assert.ok(res.notes.some((n) => /recovered local board rows/.test(n)), res.notes.join(" | "));
+  const after = read(path.join(target, "BACKLOG.md"));
+  assert.match(after, /F-900/, "the uncommitted local row survives the interruption");
+  assert.doesNotMatch(after, /\| F-001 \|/, "an upstream-archived row is still dropped");
+  assert.ok(exists(path.join(target, "feature.txt")), "the fast-forward still lands");
+  assert.ok(!exists(backup), "recovery consumes the backup");
+});
+
+test("board-sync restores the working board when the fast-forward fails (F-127)", () => {
+  const { origin, target } = boardSyncFixture();
+  const other = tmpdir();
+  execFileSync("git", ["clone", "-q", origin, other]);
+  git(other, ["config", "user.email", "o@o.o"]);
+  git(other, ["config", "user.name", "o"]);
+  fs.writeFileSync(path.join(other, "local.cfg"), "upstream\n", "utf8");
+  fs.writeFileSync(path.join(other, "feature.txt"), "f\n", "utf8");
+  git(other, ["add", "-A"]);
+  git(other, ["commit", "-q", "-m", "feat: touch local.cfg"]);
+  git(other, ["push", "-q", "origin", "main"]);
+
+  fs.writeFileSync(path.join(target, "local.cfg"), "local-only\n", "utf8");
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), withLocalRow(VALID_BACKLOG), "utf8");
+
+  const bs = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "board-sync.js"));
+  const res = bs.convergeCanonical(target, "origin/main");
+  assert.strictEqual(res.ok, false, JSON.stringify(res.notes));
+  assert.ok(res.notes.some((n) => /local changes to local\.cfg/.test(n)), res.notes.join(" | "));
+  assert.match(read(path.join(target, "BACKLOG.md")), /F-900/, "the working row is restored byte-for-byte");
+  assert.ok(!exists(path.join(target, ".git", "board-sync-backup.json")), "the failed ff consumes the backup");
+});
+
+test("board-sync does not clear a board already equal to HEAD (F-127)", () => {
+  const { origin, target } = boardSyncFixture();
+  advanceOrigin(origin);
+
+  const child = interruptedConverge(target, `args.includes("--ff-only")`);
+  assert.strictEqual(child.status, 0, child.stderr);
+  const after = read(path.join(target, "BACKLOG.md"));
+  assert.match(after, /F-001/, "no local row means nothing to clear");
+  assert.match(after, /F-003/);
+  assert.ok(!exists(path.join(target, ".git", "board-sync-backup.json")), "a clean board is not copied aside");
+});
+
+test("board-sync recovers a board-only replay interrupted after reset (F-127)", () => {
+  const { origin, target } = boardSyncFixture();
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), withLocalRow(VALID_BACKLOG), "utf8");
+  git(target, ["add", "BACKLOG.md"]);
+  git(target, ["commit", "-q", "-m", "chore(board): add local row"]);
+  advanceOrigin(origin);
+
+  const child = interruptedConverge(target, `args.includes("reset") && args.includes("--hard")`);
+  assert.strictEqual(child.status, 0, child.stderr);
+  assert.doesNotMatch(read(path.join(target, "BACKLOG.md")), /F-900/, "the reset discarded the board-only commit's row");
+  const backup = path.join(target, ".git", "board-sync-backup.json");
+  assert.ok(exists(backup), "the reset left a durable backup");
+
+  const bs = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "board-sync.js"));
+  const res = bs.convergeCanonical(target, "origin/main");
+  assert.strictEqual(res.ok, true, JSON.stringify(res.notes));
+  assert.ok(res.notes.some((n) => /recovered local board rows/.test(n)), res.notes.join(" | "));
+  assert.match(read(path.join(target, "BACKLOG.md")), /F-900/, "the replayed row survives the reset interruption");
+  assert.ok(!exists(backup), "recovery consumes the backup");
+});
+
 test("[drift-guard] ship runs the process gates itself; CI is the post-land gate", () => {
   const src = read(path.join(h.TEMPLATES_DIR, "scripts", "ship.js"));
   assert.match(src, /PROCESS_GATES/, "process gates are owned by ship, not only the git hook");

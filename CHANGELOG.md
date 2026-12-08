@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.14 — 2026-12-08
+
+- F-127: the canonical board sync can no longer drop uncommitted local `BACKLOG.md` rows. The fast-forward and board-only replay now clear the working board only when it differs from HEAD and only after writing the exact bytes to a durable backup in the git dir; the next sync merges a leftover backup back before any fast path returns, so a killed or interrupted sync recovers the rows instead of losing them. Board rewrites are atomic (tmp + rename). Coverage in `tests/agent-harness.test.js`.
+
 ## 0.9.13 — 2026-12-08
 
 - F-126: `orient` now reports stale or diverged checkouts with a `CHECKOUT STALE/DIVERGED` block and directs the operator to reconcile with `git pull --rebase` before feature work. After a landing that cannot converge the main checkout, `.serve/landing-state.json` preserves the `landing-state/1` `landed-unconverged` state for the next `orient`.

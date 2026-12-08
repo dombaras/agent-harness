@@ -111,6 +111,102 @@ function readWorkingBoard(root) {
   }
 }
 
+/* ---- durable board-clear guard (F-127) ---------------------------------
+ * `git checkout -- BACKLOG.md` / `git reset --hard` discard the working board,
+ * and its uncommitted rows may exist nowhere else. Every clear therefore runs
+ * behind a copy of the exact bytes in the git dir; if the process dies before
+ * the reconciled board is written, the next converge merges those rows back
+ * before any fast path can return. */
+const BOARD_BACKUP_SCHEMA = "board-sync-backup/1";
+
+function boardBackupPath(root) {
+  const dir = gitOut(root, ["rev-parse", "--absolute-git-dir"]);
+  return dir ? path.join(dir, "board-sync-backup.json") : "";
+}
+
+/* Tmp-file + rename: a torn write would itself destroy the recovery state. */
+function writeFileAtomic(file, content) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(tmp, content, "utf8");
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch (_) {}
+    throw e;
+  }
+}
+
+function writeBoardBackup(root, base, ours) {
+  const file = boardBackupPath(root);
+  if (!file) return "";
+  writeFileAtomic(file, JSON.stringify({ schema: BOARD_BACKUP_SCHEMA, base, ours }));
+  return file;
+}
+
+function readBoardBackup(root) {
+  const file = boardBackupPath(root);
+  if (!file || !fs.existsSync(file)) return null;
+  try {
+    const rec = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (rec && rec.schema === BOARD_BACKUP_SCHEMA && typeof rec.base === "string" && typeof rec.ours === "string") {
+      return { ...rec, file };
+    }
+  } catch (_) {}
+  return { file, corrupt: true };
+}
+
+function dropBoardBackup(root) {
+  const file = boardBackupPath(root);
+  if (!file) return;
+  try {
+    fs.unlinkSync(file);
+  } catch (_) {}
+}
+
+/* Merge the rows an interrupted clear left only in the backup back onto the
+ * board now on disk. The saved HEAD board is the base and the on-disk board is
+ * `theirs`, so a row archived upstream still wins. Returns
+ * `{ ok:true, recovered }`, `{ ok:false, ... }`, or null when no backup exists. */
+function recoverBoardBackup(root) {
+  const backup = readBoardBackup(root);
+  if (!backup) return null;
+  if (backup.corrupt) return { ok: false, detail: `unreadable backup at ${backup.file}` };
+  const current = readWorkingBoard(root);
+  let rec;
+  try {
+    rec = require("./merge-backlog.js").reconcileBoard(backup.base, backup.ours, current);
+  } catch (e) {
+    return { ok: false, detail: e.message };
+  }
+  if (!rec || !rec.ok) return { ok: false, conflicts: (rec && rec.conflicts) || [] };
+  try {
+    writeFileAtomic(path.join(root, "BACKLOG.md"), rec.board);
+    dropBoardBackup(root);
+  } catch (e) {
+    return { ok: false, detail: e.message };
+  }
+  return { ok: true, recovered: true };
+}
+
+/* Clear the working board only when it differs from HEAD, and only behind a
+ * durable backup. Returns `{ ok, saved, backup, reason }`; `backup` is "" for a
+ * board already equal to HEAD (nothing to lose, no checkout needed). */
+function beginBoardClear(root) {
+  const saved = readWorkingBoard(root);
+  const base = gitShow(root, "HEAD:BACKLOG.md");
+  if (saved === base) return { ok: true, saved, backup: "" };
+  const backup = writeBoardBackup(root, base, saved);
+  if (!backup) return { ok: false, saved, reason: "could not write the board backup" };
+  const clear = gitCmd(root, ["checkout", "--", "BACKLOG.md"]);
+  if (clear.status !== 0) {
+    dropBoardBackup(root);
+    return { ok: false, saved, reason: firstLine(clear) || "git checkout failed" };
+  }
+  return { ok: true, saved, backup };
+}
+
 /* A porcelain v2-ish path from a `git status --porcelain` line: strips the XY
  * status, any rename arrow, and surrounding quotes. */
 function porcelainPath(line) {
@@ -255,9 +351,15 @@ function replayBoardOnly(root, upstream) {
     return { ok: true, changed: false };
   }
 
+  // `reset --hard` discards the working board exactly like the checkout in
+  // convergeCanonical; keep the same durable backup so a kill between the reset
+  // and the rewrite is recovered on the next sync (F-127).
+  const backup = writeBoardBackup(root, base, ours);
+  if (!backup) return { ok: false, conflicts: [], blockedBy: [] };
   const reset = gitCmd(root, ["reset", "--hard", upstream]);
   if (reset.status !== 0) return { ok: false, conflicts: [], blockedBy: [] };
-  fs.writeFileSync(path.join(root, "BACKLOG.md"), rec.board, "utf8");
+  writeFileAtomic(path.join(root, "BACKLOG.md"), rec.board);
+  dropBoardBackup(root);
   gitCmd(root, ["add", "--", "BACKLOG.md"]);
   const staged = gitCmd(root, ["diff", "--cached", "--quiet", "--", "BACKLOG.md"]);
   if (staged.status === 0) return { ok: true, changed: false };
@@ -283,6 +385,19 @@ function convergeCanonical(root, upstream, opts) {
   if (!opts || opts.fetch !== false) {
     gitCmd(root, ["fetch", "--quiet", "origin"], { timeout: 10000 });
   }
+  // A previous run may have died between clearing BACKLOG.md and writing the
+  // reconciled board. Recover those rows before ANY fast path can return, so a
+  // sync that is now level (behind === 0) still consumes the backup (F-127).
+  const recovered = recoverBoardBackup(root);
+  if (recovered && !recovered.ok) {
+    const detail = recovered.conflicts && recovered.conflicts.length ? ` [${recovered.conflicts.join(", ")}]` : recovered.detail ? ` (${recovered.detail})` : "";
+    notes.push(
+      `a previous sync was interrupted while clearing BACKLOG.md and its saved rows could not be re-merged${detail} — ` +
+        `resolve BACKLOG.md, then delete ${boardBackupPath(root)}`
+    );
+    return { ok: false, behind: 0, ahead: 0, notes, board: readWorkingBoard(root) };
+  }
+  if (recovered) notes.push("recovered local board rows from an interrupted sync");
   const counts = gitCmd(root, ["rev-list", "--left-right", "--count", `HEAD...${upstream}`]);
   if (counts.status !== 0) {
     return { ok: true, behind: 0, ahead: 0, notes, board: readWorkingBoard(root), canPublish: false };
@@ -333,18 +448,26 @@ function convergeCanonical(root, upstream, opts) {
       return { ok: false, behind, ahead, blockedBy: rec.conflicts || [], notes, board: readWorkingBoard(root) };
     }
     let rebased = false;
+    let backup = "";
     if (dirty.genuine.length === 0 && aheadOnlyHarness(root, upstream)) {
-      const saved = readWorkingBoard(root);
-      gitCmd(root, ["checkout", "--", "BACKLOG.md"]);
+      const clear = beginBoardClear(root);
+      if (!clear.ok) {
+        notes.push(`could not clear BACKLOG.md safely (${clear.reason}) — not rebasing automatically`);
+        return { ok: false, behind, ahead, blockedBy: ["BACKLOG.md"], notes, board: clear.saved };
+      }
+      backup = clear.backup;
       const rebase = gitCmd(root, ["rebase", upstream]);
       if (rebase.status === 0) {
         rebased = true;
       } else {
         gitCmd(root, ["rebase", "--abort"]);
-        fs.writeFileSync(path.join(root, "BACKLOG.md"), saved, "utf8");
+        writeFileAtomic(path.join(root, "BACKLOG.md"), clear.saved);
+        dropBoardBackup(root);
+        backup = "";
       }
     }
-    fs.writeFileSync(path.join(root, "BACKLOG.md"), rec.board, "utf8");
+    writeFileAtomic(path.join(root, "BACKLOG.md"), rec.board);
+    if (backup) dropBoardBackup(root);
     if (rebased) {
       notes.push(`rebased ${ahead} local commit(s) onto ${upstream}`);
       if (rec.dropped.length) notes.push(`reconciled its board (archived upstream: ${rec.dropped.join(", ")})`);
@@ -368,12 +491,16 @@ function convergeCanonical(root, upstream, opts) {
     notes.push(`main checkout board has conflicting rows (${(rec.conflicts || []).join(", ") || "unknown"}) — resolve manually`);
     return { ok: false, behind, ahead: 0, blockedBy: rec.conflicts || [], notes, board: readWorkingBoard(root) };
   }
-  const saved = readWorkingBoard(root);
   if (dirty.redundant.length) clearRedundant(root, upstream, dirty.redundant);
-  gitCmd(root, ["checkout", "--", "BACKLOG.md"]);
+  const clear = beginBoardClear(root);
+  if (!clear.ok) {
+    notes.push(`could not clear BACKLOG.md safely (${clear.reason}) — no board change was made`);
+    return { ok: false, behind, ahead: 0, blockedBy: ["BACKLOG.md"], notes, board: clear.saved };
+  }
   const ff = gitCmd(root, ["merge", "--ff-only", upstream]);
   if (ff.status !== 0) {
-    fs.writeFileSync(path.join(root, "BACKLOG.md"), saved, "utf8");
+    writeFileAtomic(path.join(root, "BACKLOG.md"), clear.saved);
+    dropBoardBackup(root);
     // Unrelated dirt is carried across a fast-forward (git preserves files the
     // landing does not touch); only a file the landing WOULD overwrite makes git
     // refuse. Pre-refusing every behind checkout with unrelated dirt stranded
@@ -384,9 +511,10 @@ function convergeCanonical(root, upstream, opts) {
         ? `main is ${behind} behind ${upstream} but has local changes to ${dirty.genuine.join(", ")} that the fast-forward would overwrite — commit or discard them, then run: node scripts/backlog.js sync (git: ${firstLine(ff)})`
         : `main is ${behind} behind ${upstream} — could not fast-forward: ${(ff.stderr || ff.stdout || "").trim()}`
     );
-    return { ok: false, behind, ahead: 0, blockedBy: dirty.genuine, notes, board: saved };
+    return { ok: false, behind, ahead: 0, blockedBy: dirty.genuine, notes, board: clear.saved };
   }
-  fs.writeFileSync(path.join(root, "BACKLOG.md"), rec.board, "utf8");
+  writeFileAtomic(path.join(root, "BACKLOG.md"), rec.board);
+  if (clear.backup) dropBoardBackup(root);
   notes.push(`fast-forwarded main to ${upstream} (${behind} commit(s))`);
   if (rec.dropped.length) notes.push(`reconciled its board (archived upstream: ${rec.dropped.join(", ")})`);
   return { ok: true, behind: 0, ahead: 0, notes, board: rec.board, dropped: rec.dropped, canPublish: true };
