@@ -141,7 +141,7 @@ function bump(state) {
  * job that is not failed/quarantined is returned untouched, so a retried
  * `enqueue` never forks a second job or loses history. */
 function createJob(root, input, opts = {}) {
-  const phase = input.phase || "ready";
+  const phase = input.phase || "implement";
   const id = input.id || lib.jobId(input.feature, phase);
   const state = readState(root);
   const existing = state.jobs[id];
@@ -153,7 +153,7 @@ function createJob(root, input, opts = {}) {
     id,
     feature: String(input.feature || "").toUpperCase(),
     phase,
-    state: input.state || "ready",
+    state: input.state || "queued",
     priority: input.priority || "P3",
     resourceClass: input.resourceClass || lib.resourceOf({ phase }),
     branch: input.branch || null,

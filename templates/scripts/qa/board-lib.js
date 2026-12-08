@@ -64,6 +64,43 @@ function formatRow(cells) {
  * (Map<id, string[]>), or null. A cycle leaves every member permanently
  * "blocked" with no mechanical signal, so the board write path and the gate
  * both reject it. Pure — shared by backlog.js and check-backlog.js. */
+/* The machine-readable board document has one key per section. `heal` needs
+ * every section; admission planning needs only the live lanes (no archive, no
+ * frozen). One parser keeps those callers from drifting apart. */
+const BOARD_SECTIONS = Object.freeze(["inprogress", "queued", "open", "frozen", "archive"]);
+
+/*
+ * Flatten `backlog.js list --json` output into one row list. Accepts the
+ * sectioned document (`{ inprogress, queued, open, frozen, archive, ... }`) and
+ * the two legacy shapes (a bare array, `{ rows: [...] }`). Rows keep their
+ * fields and gain the `section` they came from; archive and frozen are opt-in.
+ * Malformed input returns [] — a caller never turns an unreadable board into a
+ * crash.
+ */
+function parseBoardList(doc, opts = {}) {
+  if (!doc || typeof doc !== "object") return [];
+  if (Array.isArray(doc)) return doc.filter((row) => row && typeof row === "object");
+  if (Array.isArray(doc.rows)) return doc.rows.filter((row) => row && typeof row === "object");
+  const includeArchive = opts.includeArchive === true;
+  const includeFrozen = opts.includeFrozen === true;
+  const rows = [];
+  for (const section of BOARD_SECTIONS) {
+    if (section === "archive" && !includeArchive) continue;
+    if (section === "frozen" && !includeFrozen) continue;
+    const list = doc[section];
+    if (!Array.isArray(list)) continue;
+    for (const row of list) {
+      if (!row || typeof row !== "object") continue;
+      rows.push({
+        ...row,
+        section: row.section || section,
+        closed: row.closed || row.handoff || "",
+      });
+    }
+  }
+  return rows;
+}
+
 function findCycle(graph) {
   const WHITE = 0;
   const GRAY = 1;
@@ -93,4 +130,4 @@ function findCycle(graph) {
   return cycle;
 }
 
-module.exports = { splitCells, isSep, sanitizeCell, formatRow, findCycle };
+module.exports = { splitCells, isSep, sanitizeCell, formatRow, findCycle, BOARD_SECTIONS, parseBoardList };

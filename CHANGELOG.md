@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.10 — 2026-12-08
+
+- `orchestrator plan` now reads the real sectioned board document (F-125): one pure `parseBoardList()` in `qa/board-lib.js` flattens `inprogress`/`queued`/`open` (and frozen/archive on request) while keeping the legacy bare-array and `{ rows }` shapes, so a 21-row board no longer plans as 0 features. `heal` shares the same parser; malformed or warning-prefixed output degrades to `[]` instead of throwing.
+- Enqueue now journals `queued` / phase `implement`, and a new deterministic `orchestrator admit [--feature <id>] [--dry-run] [--json]` performs the missing `queued|retry_wait -> admitted` step with the existing admission reason codes (pause, capacity, builder slots, heavy lock, dependencies, owned-file/contract conflicts). `work` still refuses non-admitted jobs (and now accepts its own running claim), `land` still selects only `ready`, and the e2e path enqueue → admit → work → ready → land --dry-run is covered.
+- Legacy jobs enqueued as `ready` by 0.9.5 and earlier are never silently reinterpreted: `status` emits a `legacy_ready_job` warning and the explicit `orchestrator requeue --feature <id>` command migrates one back to `queued` after human review. Also fixes a latent worker refusal (`running` was rejected after the admitted→running claim), so `work` can actually complete.
+- Coverage in `tests/orchestrator-lib.test.js`, `tests/orchestrator-cli.test.js`, and `tests/orchestrator-store.test.js`.
+
 ## 0.9.9 — 2026-12-07
 
 - Harness-owned doc drift repaired (F-123): the optional MCP server `protocol` field already documented in the deployed `docs/mcp-integrations.md` is now in the shipped template too, so `doctor`'s manifest drift check stays truthful after the next `update`. Templates and deployed copies are byte-identical; no product code changed.

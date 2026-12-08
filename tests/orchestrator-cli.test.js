@@ -1,5 +1,5 @@
 "use strict";
-/* CLI contract for orchestrate: status, why, enqueue --dry-run, flag off. */
+/* CLI contract for orchestrate: plan parsing, enqueue, admit, work, land, why. */
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -9,6 +9,8 @@ const { spawnSync } = require("child_process");
 
 const CLI = path.join(__dirname, "..", "templates", "scripts", "orchestrator.js");
 const ROOT = path.join(__dirname, "..");
+const cli = require(CLI);
+const store = require(path.join(ROOT, "templates", "scripts", "qa", "orchestrator-store"));
 
 function repo() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orch-cli-"));
@@ -17,7 +19,7 @@ function repo() {
   git(["config", "user.email", "test@example.com"]);
   git(["config", "user.name", "test"]);
   fs.writeFileSync(path.join(dir, "README.md"), "# test\n");
-  fs.writeFileSync(path.join(dir, ".gitignore"), ".agents/\n.serve/\n");
+  fs.writeFileSync(path.join(dir, ".gitignore"), ".agents/\n.serve/\nscripts/backlog.js\n");
   git(["add", "."]);
   git(["commit", "-qm", "init"]);
   return dir;
@@ -29,6 +31,17 @@ function run(cwd, args, env = {}) {
     env: { ...process.env, ...env },
   });
 }
+function seed(dir, id = "F-1") {
+  fs.mkdirSync(path.join(dir, ".agents", "handoffs"), { recursive: true });
+  fs.mkdirSync(path.join(dir, ".agents", "qa-plans"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".agents", "orchestrator.json"), JSON.stringify({ enabled: true }));
+  fs.writeFileSync(path.join(dir, ".agents", "handoffs", `${id}.md`), "# handoff\n");
+  fs.writeFileSync(path.join(dir, ".agents", "qa-plans", `${id}.md`), "# qa\n");
+}
+function boardScript(dir, source) {
+  fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "scripts", "backlog.js"), source);
+}
 
 test("status --json is bounded and writes nothing", () => {
   const dir = repo();
@@ -36,6 +49,7 @@ test("status --json is bounded and writes nothing", () => {
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   assert.equal(out.enabled, false);
+  assert.deepEqual(out.warnings, []);
   assert.ok(out.capacity);
   assert.equal(fs.existsSync(path.join(dir, ".serve", "orchestrator", "state.json")), false);
 });
@@ -48,6 +62,38 @@ test("plan --json works with no board and mutates nothing", () => {
   assert.equal(out.enabled, false);
   assert.deepEqual(out.rows, []);
   assert.equal(fs.existsSync(path.join(dir, ".serve")), false);
+});
+
+test("board parser reads the sectioned document and excludes archive/frozen", () => {
+  const dir = repo();
+  boardScript(
+    dir,
+    "console.log(JSON.stringify({epics:[],active:[],inprogress:[{id:'F-1',epic:'e',task:'one',handoff:'h'}],queued:[{id:'F-2',priority:'P1',epic:'e',task:'two',evidence:'ev',dependsOn:'F-1'}],open:[{id:'F-3',priority:'P3',epic:'e',task:'three',evidence:'?',dependsOn:'?'}],frozen:[{id:'F-4',task:'four'}],archive:[{id:'F-5',task:'five',closed:'shipped'}]}));"
+  );
+  const rows = cli.boardRows(dir);
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  assert.deepEqual(rows.map((r) => r.id).sort(), ["F-1", "F-2", "F-3"]);
+  assert.deepEqual(rows.map((r) => r.section).sort(), ["inprogress", "open", "queued"]);
+  assert.equal(byId["F-2"].dependsOn, "F-1");
+  assert.equal(byId["F-2"].priority, "P1");
+
+  const plan = JSON.parse(run(dir, ["plan", "--json"]).stdout);
+  assert.deepEqual(plan.rows.map((r) => r.feature).sort(), ["F-1", "F-2", "F-3"]);
+});
+
+test("board parser keeps array/{rows} compatibility and tolerates malformed output", () => {
+  const dir = repo();
+  boardScript(dir, "console.log(JSON.stringify([{id:'A',task:'a'}]));");
+  assert.deepEqual(cli.boardRows(dir).map((r) => r.id), ["A"]);
+
+  boardScript(dir, "console.log(JSON.stringify({rows:[{id:'B',task:'b'}]}));");
+  assert.deepEqual(cli.boardRows(dir).map((r) => r.id), ["B"]);
+
+  boardScript(dir, "console.log('warning: board service slow');");
+  assert.deepEqual(cli.boardRows(dir), []);
+
+  boardScript(dir, "console.log('warning: board service slow'); console.log(JSON.stringify({open:[{id:'F-9'}]}));");
+  assert.deepEqual(cli.boardRows(dir).map((r) => r.id), ["F-9"]);
 });
 
 test("why for an unknown job exits 2 with a machine-readable code", () => {
@@ -64,28 +110,97 @@ test("enqueue refuses when the feature flag is off", () => {
   assert.match(r.stderr, /flag is OFF/);
 });
 
-test("enqueue validates handoff, QA plan and owned files before writing", () => {
+test("enqueue creates a queued implement job; work and land refuse it before admission", () => {
   const dir = repo();
-  fs.mkdirSync(path.join(dir, ".agents"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".agents", "orchestrator.json"), JSON.stringify({ enabled: true }));
-  const missing = run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js"]);
-  assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /missing handoff/);
-  assert.match(missing.stderr, /missing QA plan/);
-
-  fs.mkdirSync(path.join(dir, ".agents", "handoffs"), { recursive: true });
-  fs.mkdirSync(path.join(dir, ".agents", "qa-plans"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".agents", "handoffs", "F-1.md"), "# handoff\n");
-  fs.writeFileSync(path.join(dir, ".agents", "qa-plans", "F-1.md"), "# qa\n");
+  seed(dir);
   const ok = run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js"]);
   assert.equal(ok.status, 0, ok.stderr);
   const job = JSON.parse(ok.stdout).job;
-  assert.equal(job.state, "ready");
+  assert.equal(job.state, "queued");
+  assert.equal(job.phase, "implement");
   assert.deepEqual(job.owned, ["src/a.js"]);
+
+  const work = run(dir, ["work", "--feature", "F-1"]);
+  assert.equal(work.status, 2);
+  assert.match(work.stderr, /is queued, not admitted — run orchestrator admit first/);
+
+  const land = run(dir, ["land", "--dry-run", "--json"]);
+  assert.equal(land.status, 2);
+  assert.match(land.stderr, /no ready job/);
+
+  const status = JSON.parse(run(dir, ["status", "--json"]).stdout);
+  assert.equal(status.counts.queued, 1);
+  assert.equal(status.queue[0].feature, "F-1");
+});
+
+test("admit claims an eligible queued job, then work reaches ready and land sees it", () => {
+  const dir = repo();
+  seed(dir);
+  assert.equal(run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js"]).status, 0);
+
+  const dry = run(dir, ["admit", "--dry-run", "--json"]);
+  assert.equal(dry.status, 0, dry.stderr);
+  const dryOut = JSON.parse(dry.stdout);
+  assert.equal(dryOut.dryRun, true);
+  assert.deepEqual(dryOut.admitted.map((a) => a.id), ["F-1:implement"]);
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "queued", "dry run must not write");
+
+  const admitted = run(dir, ["admit", "--json"]);
+  assert.equal(admitted.status, 0, admitted.stderr);
+  assert.deepEqual(JSON.parse(admitted.stdout).admitted.map((a) => a.id), ["F-1:implement"]);
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "admitted");
+
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "orch-bin-"));
+  fs.writeFileSync(path.join(bin, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const worked = run(dir, ["work", "--feature", "F-1", "--runtime", "opencode"], {
+    PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+  });
+  assert.equal(worked.status, 0, worked.stderr);
+  assert.equal(JSON.parse(worked.stdout).state, "ready");
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "ready");
 
   const land = run(dir, ["land", "--dry-run", "--json"]);
   assert.equal(land.status, 0, land.stderr);
   assert.equal(JSON.parse(land.stdout).job.feature, "F-1");
+
+  const why = JSON.parse(run(dir, ["why", "F-1", "--json"]).stdout);
+  assert.equal(why.state, "ready");
+  assert.equal(why.code, "ready_to_land");
+});
+
+test("admit refuses a paused scheduler and reports the reason code", () => {
+  const dir = repo();
+  seed(dir);
+  assert.equal(run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js"]).status, 0);
+  assert.equal(run(dir, ["pause", "--reason", "funds", "--detail", "insufficient balance"]).status, 0);
+
+  const r = run(dir, ["admit", "--json"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /scheduler paused \(provider_funds\)/);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.blocked.find((b) => b.id === "F-1:implement").code, "provider_funds");
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "queued");
+});
+
+test("status warns about a legacy ready-enqueue job and requeue migrates it", () => {
+  const dir = repo();
+  seed(dir);
+  fs.writeFileSync(path.join(dir, ".agents", "orchestrator.json"), JSON.stringify({ enabled: true }));
+  store.createJob(
+    dir,
+    { feature: "F-7", phase: "ready", state: "ready", priority: "P2", owned: ["src/a.js"] },
+    { now: 1000 }
+  );
+
+  const status = JSON.parse(run(dir, ["status", "--json"]).stdout);
+  assert.equal(status.warnings[0].code, "legacy_ready_job");
+  assert.equal(status.warnings[0].feature, "F-7");
+
+  const requeued = run(dir, ["requeue", "--feature", "F-7", "--json"]);
+  assert.equal(requeued.status, 0, requeued.stderr);
+  assert.equal(JSON.parse(requeued.stdout).job.state, "queued");
+  assert.equal(store.readState(dir).jobs["F-7:ready"].state, "queued");
+  assert.deepEqual(JSON.parse(run(dir, ["status", "--json"]).stdout).warnings, []);
 });
 
 test("scout journals a read-only prep job scoped to feature docs", () => {

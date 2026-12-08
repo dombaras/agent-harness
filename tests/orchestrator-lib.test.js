@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const lib = require("../templates/scripts/qa/orchestrator-lib");
+const board = require("../templates/scripts/qa/board-lib");
 
 const NOW = 1_700_000_000_000;
 function job(over = {}) {
@@ -155,6 +156,48 @@ test("statusSummary exposes scout slots separately from builders", () => {
   assert.equal(summary.scouts.active[0].id, "B:prep");
   assert.equal(summary.scouts.active[0].readOnly, true);
   assert.equal(summary.scouts.queued[0].id, "C:prep");
+});
+
+test("the shared board parser flattens sections and keeps legacy shapes", () => {
+  const doc = {
+    epics: [{ key: "e" }],
+    active: [],
+    inprogress: [{ id: "F-1", epic: "e", task: "one", handoff: ".agents/handoffs/F-1.md" }],
+    queued: [{ id: "F-2", priority: "P1", epic: "e", task: "two", evidence: "ev", dependsOn: "F-1" }],
+    open: [{ id: "F-3", priority: "P3", epic: "e", task: "three", evidence: "?", dependsOn: "?" }],
+    frozen: [{ id: "F-4", epic: "e", task: "four", condition: "later" }],
+    archive: [{ id: "F-5", epic: "e", task: "five", closed: "shipped" }],
+  };
+  const live = board.parseBoardList(doc);
+  assert.deepEqual(live.map((r) => r.id), ["F-1", "F-2", "F-3"]);
+  assert.deepEqual(live.map((r) => r.section), ["inprogress", "queued", "open"]);
+  assert.equal(live[0].closed, ".agents/handoffs/F-1.md");
+  assert.equal(live[1].priority, "P1");
+  assert.equal(live[1].dependsOn, "F-1");
+  assert.equal(live[1].evidence, "ev");
+
+  const all = board.parseBoardList(doc, { includeFrozen: true, includeArchive: true });
+  assert.deepEqual(all.map((r) => r.id), ["F-1", "F-2", "F-3", "F-4", "F-5"]);
+  assert.equal(all.find((r) => r.id === "F-5").closed, "shipped");
+
+  assert.deepEqual(board.parseBoardList([{ id: "A" }]), [{ id: "A" }]);
+  assert.deepEqual(board.parseBoardList({ rows: [{ id: "B" }] }), [{ id: "B" }]);
+  assert.deepEqual(board.parseBoardList(null), []);
+  assert.deepEqual(board.parseBoardList("not json"), []);
+  assert.deepEqual(board.parseBoardList({ open: "oops" }), []);
+});
+
+test("capacity pause blocks builders but not light scouts; legacy ready jobs are explicit", () => {
+  const builder = job({ id: "A:implement" });
+  const scout = job({ id: "B:prep", feature: "B", phase: "prep", worker: "scout" });
+  const decision = lib.admission([builder, scout], ctx({ pause: { reason: "capacity", detail: "low mem" } }));
+  assert.equal(decision.blocked.find((b) => b.id === "A:implement").code, "capacity");
+  assert.ok(decision.admitted.some((a) => a.id === "B:prep"));
+
+  const legacy = job({ state: "ready", phase: "ready" });
+  const workerDone = job({ state: "ready", phase: "implement", worker_attempts: [{}] });
+  assert.deepEqual(lib.legacyReadyJobs([legacy, workerDone]).map((j) => j.id), ["F-1:implement"]);
+  assert.deepEqual(lib.legacyReadyJobs([workerDone]), []);
 });
 
 test("provider funds pause stops every admission; red main stops landings only", () => {

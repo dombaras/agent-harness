@@ -59,7 +59,10 @@ function workerPrompt(job) {
  * spawning when the flag state, job state, runtime, capacity or lease is wrong. */
 function workerPlan(job, ctx = {}) {
   if (!job) return { ok: false, code: "not_found", reason: "no job" };
-  if (job.state !== "admitted") {
+  // `work` claims admitted -> running before spawning. It passes `claimed` so
+  // the worker accepts that already-owned running job; any other state refusal
+  // stays in force.
+  if (job.state !== "admitted" && !(ctx.claimed === true && job.state === "running")) {
     return { ok: false, code: "not_admitted", reason: `job ${job.id} is ${job.state}, not admitted` };
   }
   if (job.readOnly === true || job.worker === "scout") {

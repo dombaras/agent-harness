@@ -25,10 +25,11 @@ function input(over = {}) {
 
 test("createJob is idempotent and persists one journal entry", () => {
   const root = tmpRoot();
-  const first = store.createJob(root, input(), { now: 1000 });
+  const first = store.createJob(root, input({ phase: undefined }), { now: 1000 });
   assert.equal(first.created, true);
-  assert.equal(first.job.state, "ready");
-  const again = store.createJob(root, input(), { now: 2000 });
+  assert.equal(first.job.state, "queued");
+  assert.equal(first.job.phase, "implement");
+  const again = store.createJob(root, input({ phase: undefined }), { now: 2000 });
   assert.equal(again.created, false);
   assert.equal(again.job.enqueuedAt, 1000);
   const state = store.readState(root);
@@ -38,7 +39,7 @@ test("createJob is idempotent and persists one journal entry", () => {
 
 test("transitionJob enforces the state machine and appends an event", () => {
   const root = tmpRoot();
-  store.createJob(root, input(), { now: 1000 });
+  store.createJob(root, input({ state: "ready" }), { now: 1000 });
   const ok = store.transitionJob(root, "F-1:ready", "landing", { code: "land" }, { now: 1100 });
   assert.equal(ok.ok, true);
   const bad = store.transitionJob(root, "F-1:ready", "running", {}, { now: 1200 });
