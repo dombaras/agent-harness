@@ -3,7 +3,7 @@
 ## 0.9.13 — 2026-12-08
 
 - F-126: `orient` now reports stale or diverged checkouts with a `CHECKOUT STALE/DIVERGED` block and directs the operator to reconcile with `git pull --rebase` before feature work. After a landing that cannot converge the main checkout, `.serve/landing-state.json` preserves the `landing-state/1` `landed-unconverged` state for the next `orient`.
-- Harness-freshness notices are invalidated when HEAD moves, and divergence guidance no longer suggests `--accept-harness`; project-edited `.agents/playbooks/rerun.md` remains preserved. Coverage in `tests/orient-checkout.test.js` and `tests/agent-harness.test.js`.
+- Harness-freshness notices are invalidated when HEAD moves, and divergence guidance no longer suggests `--accept-harness`; project-edited `.agents/playbooks/rerun.md` remains preserved. Coverage in `tests/orient-checkout.test.js`, `tests/harness-update.test.js` (the notice is neither repeated nor retained after a reconcile moves HEAD), and `tests/agent-harness.test.js`.
 
 ## 0.9.12 — 2026-12-08
 
