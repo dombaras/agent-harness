@@ -184,10 +184,22 @@ function isReleaseScaffold(rel) {
   if (key.startsWith(".github/workflows/") && /\.ya?ml$/i.test(key)) return true;
   return false;
 }
+/* Playbooks are per-project configuration, not harness-owned content: the
+ * template text itself instructs the project to set `command:` for its own
+ * verifier. Seed them create-if-missing (never overwrite or checksum-gate) so a
+ * project's playbook settings survive `update` (F-393 rerun/patch). */
+function isPlaybookFile(rel) {
+  return /^\.agents\/playbooks\/[^/]+\.md$/.test(relKey(rel));
+}
 /* Combined: any file that must be scaffolded create-if-missing rather than
  * overwritten. */
 function isCreateIfMissing(rel) {
-  return isProjectScaffold(rel) || isBacklogFile(rel) || isReleaseScaffold(rel);
+  return (
+    isProjectScaffold(rel) ||
+    isBacklogFile(rel) ||
+    isReleaseScaffold(rel) ||
+    isPlaybookFile(rel)
+  );
 }
 /* Back-compat alias (kept for any external caller referencing the old name). */
 function isMemoryFile(rel) {

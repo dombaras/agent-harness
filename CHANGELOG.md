@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.11 — 2026-12-08
+
+- `.agents/playbooks/*.md` are now project-owned scaffolding (F-393): seeded create-if-missing and never overwritten or checksum-gated, so a project's `command:`/`timeout_sec:` settings survive `update`. The shipped template text already instructs projects to set `command:`, so treating the playbooks as harness-owned made every correctly configured project fail the hand-edit gate — the LibraryOS `rerun` playbook armed with `.agents/qa/heal-verify.js` was the first live case.
+- Shipped template doc links no longer point at files absent from a target: `docs/gates.md` and `docs/mcp-integrations.md` route the learning/CLI references to `.agents/rules/00-operating.md` instead of nonexistent `docs/feedback-loop.md` and `docs/opencode-cli-and-config.md`.
+
 ## 0.9.10 — 2026-12-08
 
 - `orchestrator plan` now reads the real sectioned board document (F-125): one pure `parseBoardList()` in `qa/board-lib.js` flattens `inprogress`/`queued`/`open` (and frozen/archive on request) while keeping the legacy bare-array and `{ rows }` shapes, so a 21-row board no longer plans as 0 features. `heal` shares the same parser; malformed or warning-prefixed output degrades to `[]` instead of throwing.
