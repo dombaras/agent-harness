@@ -1071,17 +1071,28 @@ function syncTargetBranch(target, dryRun) {
   return { blocked: false, notes, state: st, synced: true };
 }
 
-/* Restore tracked non-board files whose working content already matches
- * `upstream` — they carry no local information, so clearing them is lossless and
- * lets the fast-forward proceed. Genuine local edits are left untouched (the
- * merge then fails and the operator reconciles). */
+/* Restore tracked files whose working content already matches `upstream` — they
+ * carry no local information, so clearing them is lossless and lets the
+ * fast-forward proceed. This includes the board projection: an identical
+ * BACKLOG.md is not a local row (the earlier unconditional board skip left the
+ * one file that caused the stale-checkout divergence permanently un-clearable,
+ * W4). Genuine local edits — board rows included — differ from upstream and are
+ * left untouched (the merge then fails and the operator reconciles). */
 function clearRedundantDirty(target, upstream) {
-  const status = runGit(target, ["status", "--porcelain", "--untracked-files=no"]);
-  if (!status.ok || !status.out) return [];
+  // `-z` keeps the exact two status columns: runGit trims stdout, which used to
+  // strip the leading space of the first line and corrupt that path
+  // ("M BACKLOG.md" -> "ACKLOG.md"), so the first dirty file was never cleared.
+  // `--no-renames` keeps every entry a plain "XY <path>".
+  const status = require("child_process").spawnSync(
+    "git",
+    ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames"],
+    { cwd: target, encoding: "utf8" }
+  );
+  if (status.status !== 0 || !status.stdout) return [];
   const cleared = [];
-  for (const line of status.out.split(/\r?\n/).filter(Boolean)) {
-    const p = line.slice(3).trim();
-    if (!p || p === "BACKLOG.md") continue;
+  for (const entry of status.stdout.split("\0").filter(Boolean)) {
+    const p = entry.slice(3).trim();
+    if (!p) continue;
     const diff = runGit(target, ["diff", "--quiet", upstream, "--", p]);
     if (diff.status !== 0) continue;
     if (runGit(target, ["checkout", upstream, "--", p]).ok) cleared.push(p);

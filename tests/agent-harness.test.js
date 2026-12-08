@@ -3281,6 +3281,61 @@ test("update fast-forwards a clean stale branch, then commits on the current bas
   assert.match(git(target, ["log", "--oneline", "-5"]), /origin advance/, "the origin commit is an ancestor");
 });
 
+test("update fast-forwards past a redundant dirty BACKLOG.md (W4)", async () => {
+  const { target, advanceOrigin } = trackedRepoFixture();
+  // Ship the board in history: a real checkout tracks BACKLOG.md, so the dirty
+  // state below is an edit, not a new untracked file.
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), "board v1\n", "utf8");
+  git(target, ["add", "-A"]);
+  git(target, ["commit", "-q", "-m", "seed board"]);
+  git(target, ["push", "-q", "origin", "main"]);
+  advanceOrigin("BACKLOG.md");
+  // The board file is dirty locally but byte-identical to upstream: it carries
+  // no local information, so the update must clear it and fast-forward instead
+  // of freezing the primary checkout behind origin (stale-checkout postmortem W4).
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), "from origin\n", "utf8");
+
+  const result = await h.deploy(target, {
+    name: "Demo",
+    yes: true,
+    isUpdate: true,
+    commit: true,
+    push: true,
+  });
+
+  assert.ok(result.syncResult && result.syncResult.synced, "the stale branch was fast-forwarded");
+  assert.strictEqual(
+    git(target, ["rev-parse", "HEAD"]),
+    git(target, ["rev-parse", "origin/main"]),
+    "HEAD is current after the redundant board dirt is cleared"
+  );
+  assert.strictEqual(git(target, ["status", "--porcelain", "--untracked-files=no"]), "", "tree clean");
+  assert.strictEqual(read(path.join(target, "BACKLOG.md")), "from origin\n", "board bytes equal upstream");
+});
+
+test("update still refuses to overwrite a genuine local board edit (W4)", async () => {
+  const { target, advanceOrigin } = trackedRepoFixture();
+  // Ship the board in history: a real checkout tracks BACKLOG.md, so the dirty
+  // state below is an edit, not a new untracked file.
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), "board v1\n", "utf8");
+  git(target, ["add", "-A"]);
+  git(target, ["commit", "-q", "-m", "seed board"]);
+  git(target, ["push", "-q", "origin", "main"]);
+  advanceOrigin("BACKLOG.md");
+  // A board edit that differs from upstream is real local information: it must
+  // still block convergence, not be cleared as redundant dirt.
+  fs.writeFileSync(path.join(target, "BACKLOG.md"), "local board row\n", "utf8");
+
+  await assert.rejects(
+    h.deploy(target, { name: "Demo", yes: true, isUpdate: true, commit: true, push: false }),
+    (err) => {
+      assert.match(err.message, /could not fast-forward \(uncommitted changes overlap\)/);
+      return true;
+    }
+  );
+  assert.strictEqual(read(path.join(target, "BACKLOG.md")), "local board row\n", "the local board edit is preserved");
+});
+
 test("update refuses to commit onto a diverged branch (behind and ahead of origin)", async () => {
   const { target, advanceOrigin } = trackedRepoFixture();
   advanceOrigin("origin-only.txt");

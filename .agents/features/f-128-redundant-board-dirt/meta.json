@@ -1,0 +1,8 @@
+{
+  "id": "F-128",
+  "kind": "fix",
+  "risk": "low",
+  "requiresDiagnosis": true,
+  "createdAt": "2026-12-08T21:25:02.084Z",
+  "symptom": "update-blocked-by-redundant-board-dirt"
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.15 — 2026-12-08
+
+- F-128: `agent-harness update` now clears a redundant dirty `BACKLOG.md` whose working bytes already equal upstream, so a stale primary checkout can fast-forward instead of freezing behind `origin/main` (W4, LibraryOS stale-checkout postmortem). This also fixes the first porcelain status line being misparsed after stdout trimming (`M BACKLOG.md` → `ACKLOG.md`), which left the first dirty file un-clearable; a genuine local board edit still blocks convergence. Coverage in `tests/agent-harness.test.js`.
+
 ## 0.9.14 — 2026-12-08
 
 - F-127: the canonical board sync can no longer drop uncommitted local `BACKLOG.md` rows. The fast-forward and board-only replay now clear the working board only when it differs from HEAD and only after writing the exact bytes to a durable backup in the git dir; the next sync merges a leftover backup back before any fast path returns, so a killed or interrupted sync recovers the rows instead of losing them. Board rewrites are atomic (tmp + rename). Coverage in `tests/agent-harness.test.js`.
