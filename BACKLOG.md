@@ -71,6 +71,7 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-123 | P2 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | recurrence of heal-doctor-2c01ad9a | ? |
+| F-127 | P2 | ? | board-sync convergeCanonical clears BACKLOG.md with `git checkout --` before rewriting the reconciled board it already holds in memory; make the clear conditional (or skip it when rec.board is written unconditionally) so an interrupted or failed fast-forward can never drop local board rows (W1, LibraryOS stale-checkout postmortem) | scripts/qa/board-sync.js:338 and :373 — saved=readWorkingBoard(); git checkout -- BACKLOG.md; ...; writeFileSync(rec.board). Deferred by F-126 with W4 rather than ship an unverified guard; no failing scenario reproduced yet. | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
