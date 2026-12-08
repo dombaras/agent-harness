@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-126 | ? | Harness corrective actions from the LibraryOS stale-checkout postmortem: orient ahead/behind freshness, durable landed-unconverged state, stale freshness-notice invalidation, redundant BACKLOG.md clearing, update-diagnostic regression | .agents/handoffs/F-126.md (worktree: ../.worktrees/agent-harness/f-126; branch: f-126) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-123 | P2 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | recurrence of heal-doctor-2c01ad9a | ? |
-| F-126 | P2 | ? | Harness corrective actions from the LibraryOS stale-checkout postmortem: orient ahead/behind freshness, durable landed-unconverged state, stale freshness-notice invalidation, redundant BACKLOG.md clearing, update-diagnostic regression | /home/ronen/develop/publicvirtuallibrary/.agents/reviews/stale-checkout-2026-12/REPORT.md W2/W3/W4/W6/W7 | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
