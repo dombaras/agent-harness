@@ -1,11 +1,11 @@
 {
-  "version": "0.9.13",
+  "version": "0.9.14",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-08T20:56:35.681Z",
+  "updatedAt": "2026-12-08T21:19:20.046Z",
   "files": {
-    "package.json": "02a26b517af8fbfbec95768dd81f43bbba97bf94f8ffe154b98e23d8f138571f",
+    "package.json": "82242366fc417d91e22643a5835bbb3d094ec7a510ed40f0b1434ab0f5c39010",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -107,7 +107,7 @@
     "scripts/qa/agy-store-lib.js": "bfd4f72490c04e0d4fbd2aa6283db1b63133064220b5e0d01f7b48560ace55b8",
     "scripts/qa/board-client.js": "b7338934164f98d41350e61d84128e43cd6586e530b62ad521a2d2f536638f7c",
     "scripts/qa/board-lib.js": "7b2f462d007f55e94426bdc41f255bba161cbd378561f94c1d0eec94c0cd29c6",
-    "scripts/qa/board-sync.js": "630a47e38675d6053cc0a67378483d9841f26508adb6b0f5261aeb0d197d7ac5",
+    "scripts/qa/board-sync.js": "ce3f27d24090a17b7f10a43449339f64a93e4493b9c2953ba14e90dda9fc7285",
     "scripts/qa/capacity-lib.js": "f39cb20da9b71d8e19919d5413dbee756e9a33c40a28a7479e3de97207d19313",
     "scripts/qa/check-backlog.js": "2e78b19cc864a3fc4f8e2a0458ab28c6b12c5a216f344cf86af855e1312d41dc",
     "scripts/qa/check-capacity.js": "819a4deb406f0e8a69f3e5ef87df3dc2ef61e0646d84c028262a694dc0c177ea",
