@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-129 | ? | harness-freshness: apply a behind checkout at per-location setup and keep the sweep activation-aware (LibraryOS 0.9.15 stuck on update pending) | .agents/handoffs/F-129.md (worktree: ../.worktrees/agent-harness/f-129; branch: f-129) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -69,7 +70,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-129 | P1 | ? | harness-freshness: apply a behind checkout at per-location setup and keep the sweep activation-aware (LibraryOS 0.9.15 stuck on update pending) | session_v2: no LibraryOS activity 18:58Z-21:57Z; sweep writes blocked by design; service pid 3127403 started 21:54:44Z before deploy 21:59:30Z | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
