@@ -256,7 +256,7 @@ test("dry-run planner is bounded and emits the phase pipeline", () => {
   assert.equal(plan.length, 5);
   assert.deepEqual(
     plan[0].phases.map((p) => p.phase),
-    ["prep", "implement", "verify", "ready", "land", "deploy", "done"]
+    ["design", "prep", "implement", "verify", "ready", "land", "deploy", "done"]
   );
   assert.equal(lib.dryRunPlan([{ id: "F-9", status: "archived" }]).length, 0);
 });
