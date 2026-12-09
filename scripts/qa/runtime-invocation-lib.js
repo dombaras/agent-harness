@@ -44,8 +44,14 @@ function buildRepairInvocation(runtime, opts = {}) {
     return { runtime, bin, args, label };
   }
   const bin = opts.bin || "opencode";
-  const args = ["run", ...(model ? ["-m", model] : []), prompt];
-  return { runtime, bin, args, label: `${bin} run${model ? ` -m ${model}` : ""} <prompt>` };
+  const agent = opts.agent ? String(opts.agent) : null;
+  const args = ["run", ...(agent ? ["--agent", agent] : []), ...(model ? ["-m", model] : []), prompt];
+  return {
+    runtime,
+    bin,
+    args,
+    label: `${bin} run${agent ? ` --agent ${agent}` : ""}${model ? ` -m ${model}` : ""} <prompt>`,
+  };
 }
 
 /* Classify a headless attempt. A quota/funds stop is the only failure that may

@@ -17,6 +17,7 @@
 
 const { spawn } = require("child_process");
 const runtimeLib = require("./runtime-invocation-lib");
+const lib = require("./orchestrator-lib");
 
 const WORKER_TIMEOUT_MS = 45 * 60 * 1000;
 const MAX_OUTPUT = 64 * 1024;
@@ -38,10 +39,75 @@ function tail(text) {
   return String(text || "").slice(-MAX_OUTPUT);
 }
 
+/* Each design step authors exactly one artifact. The persona names match the
+ * dispatch contract, so a headless worker is scoped the same way the operator
+ * would scope a manual dispatch. */
+const DESIGN_STEP_DOCS = Object.freeze({
+  product: { rel: "intent.md", what: "the actor, need, outcome and acceptance criteria" },
+  scope: { rel: "scope.md", what: "the technical constraints and blast radius" },
+  plan: { rel: "plan.md", what: "the value-first sequence and the owned write surface" },
+  qa: { rel: null, what: "the per-change coverage plan and test budget" },
+});
+
+function designStepsFor(job) {
+  const steps = job && Array.isArray(job.steps) && job.steps.length ? job.steps : lib.designSteps(job && job.risk);
+  return steps;
+}
+
+/* The step the job is currently authoring. A job without a step pointer starts
+ * at the first step; an exhausted pointer returns null (nothing left to write). */
+function designStep(job) {
+  const steps = designStepsFor(job);
+  const index = Math.max(0, Math.min(Number(job && job.step) || 0, steps.length));
+  return index < steps.length ? steps[index] : null;
+}
+
+function designArtifactPath(job, step) {
+  const feature = String((job && job.feature) || "").toUpperCase() || "FEATURE";
+  if (step === "qa") return `.agents/qa-plans/${feature}.md`;
+  const doc = DESIGN_STEP_DOCS[step];
+  return `.agents/features/${feature.toLowerCase()}/${doc ? doc.rel : "intent.md"}`;
+}
+
+/* A design prompt is phase-scoped: one persona, one artifact, no code. */
+function designPrompt(job, step) {
+  const feature = String((job && job.feature) || "").toUpperCase() || "feature";
+  const slug = feature.toLowerCase();
+  const persona = lib.designPersona(step);
+  const artifact = designArtifactPath(job, step);
+  const what = (DESIGN_STEP_DOCS[step] || DESIGN_STEP_DOCS.product).what;
+  return [
+    `You are the ${persona} preparing ${feature} for implementation.`,
+    `Read the existing docs under .agents/features/${slug}/ and .agents/handoffs/${feature}.md first.`,
+    `Author only ${artifact}: ${what}. Keep every section the gate checks, and no placeholders.`,
+    `Write only .agents/features/${slug}/**, .agents/qa-plans/${feature}.md and .agents/handoffs/${feature}.md. Never touch code, tests, the board, secrets or CI.`,
+    "Do not create jobs, admit work, merge, push or land.",
+    'Finish with JSON: {result: "ready"|"blocked", files_changed: string[], evidence: string, deferred_risks: string[]}.',
+  ].join("\n");
+}
+
+/* Verification is deterministic: the declared gate, not a model, decides. The
+ * verifier may write evidence to the handoff and nothing else. */
+function verifyPrompt(job) {
+  const feature = String((job && job.feature) || "").toUpperCase() || "feature";
+  return [
+    `You are the independent verifier for ${feature} (orchestrator job ${job && job.id}).`,
+    `Run the declared gate: ${(job && job.gate) || "test:quick"}.`,
+    `Record the exact command and result in .agents/handoffs/${feature}.md. Do not edit product code or tests.`,
+    'Finish with JSON: {result: "ready"|"blocked", files_changed: string[], evidence: string, deferred_risks: string[]}.',
+  ].join("\n");
+}
+
 /* Bounded reproduce-first prompt. It carries the feature docs, the declared
  * write surface and the finish schema, and repeats the human-approval boundary
  * so a worker never lands on its own. */
 function workerPrompt(job) {
+  if (lib.isDesign(job)) {
+    const step = designStep(job);
+    if (!step) return designPrompt(job, "product");
+    return designPrompt(job, step);
+  }
+  if (job && job.phase === "verify") return verifyPrompt(job);
   const feature = String((job && job.feature) || "").toUpperCase() || "feature";
   const slug = feature.toLowerCase();
   const owned = Array.isArray(job && job.owned) && job.owned.length ? job.owned.join(", ") : "(none declared)";
@@ -68,6 +134,11 @@ function workerPlan(job, ctx = {}) {
   if (job.readOnly === true || job.worker === "scout") {
     return { ok: false, code: "read_only", reason: "a read-only scout job has no runtime worker" };
   }
+  const design = lib.isDesign(job);
+  const step = design ? designStep(job) : null;
+  if (design && !step) {
+    return { ok: false, code: "no_step", reason: `design job ${job.id} has no step left to author` };
+  }
 
   let choice;
   try {
@@ -91,9 +162,11 @@ function workerPlan(job, ctx = {}) {
 
   const runtime = choice.order[0];
   const prompt = workerPrompt(job);
+  const agent = design ? lib.designPersona(step) : ctx.agent || undefined;
   const invocation = runtimeLib.buildRepairInvocation(runtime, {
     prompt,
     model: ctx.model,
+    agent,
     schemaPath: runtime === "agy" ? ctx.schemaPath : undefined,
     bin: ctx.bins && ctx.bins[runtime],
   });
@@ -107,6 +180,9 @@ function workerPlan(job, ctx = {}) {
     invocation,
     worktree,
     prompt,
+    agent: agent || null,
+    step: step || null,
+    phase: job.phase || null,
     surface: ctx.surface || "headless",
   };
 }
@@ -207,6 +283,7 @@ async function runWorker(root, job, opts = {}) {
     const invocation = runtimeLib.buildRepairInvocation(runtime, {
       prompt: plan.prompt,
       model: opts.model,
+      agent: plan.agent || undefined,
       schemaPath: runtime === "agy" ? opts.schemaPath : undefined,
       bin: opts.bins && opts.bins[runtime],
     });
@@ -260,11 +337,55 @@ async function runWorker(root, job, opts = {}) {
   };
 }
 
+/* Deterministic verification: the declared gate command decides, never a model
+ * claim. Returns the same attempt record shape as a runtime attempt. */
+function verifyInvocation(job) {
+  const gate = String((job && job.gate) || "test:quick");
+  return { bin: "npm", args: ["run", gate], label: `npm run ${gate}` };
+}
+
+async function runVerify(root, job, opts = {}) {
+  const execute = typeof opts.execute === "function" ? opts.execute : executeCommand;
+  const invocation = verifyInvocation(job);
+  const started = Date.now();
+  const result = await execute([invocation.bin, ...invocation.args], {
+    root: opts.worktree || (job && job.worktree) || root,
+    timeoutMs: opts.timeoutMs || WORKER_TIMEOUT_MS,
+    pollMs: opts.pollMs,
+    shouldAbort: opts.shouldAbort,
+  });
+  const attempt = {
+    id: `verify-${job && job.id}-${started}`,
+    runtime: "local",
+    surface: "deterministic",
+    argv_label: invocation.label,
+    argv: invocation.args,
+    started_at: new Date(started).toISOString(),
+    finished_at: new Date(started + (result.duration_ms || 0)).toISOString(),
+    ok: Boolean(result.ok),
+    exit_code: result.exit_code,
+    timed_out: Boolean(result.timed_out),
+    aborted: Boolean(result.aborted),
+    duration_ms: result.duration_ms == null ? null : result.duration_ms,
+    reason: result.ok ? "gate green" : `gate failed (exit ${result.exit_code == null ? "?" : result.exit_code})`,
+    gate: job && job.gate ? job.gate : "test:quick",
+  };
+  return { ok: Boolean(result.ok), job, attempts: [attempt], final: attempt };
+}
+
 module.exports = {
   WORKER_TIMEOUT_MS,
   WORKER_RESULT_SCHEMA,
+  DESIGN_STEP_DOCS,
+  designStepsFor,
+  designStep,
+  designArtifactPath,
+  designPrompt,
+  verifyPrompt,
+  verifyInvocation,
   workerPrompt,
   workerPlan,
   executeCommand,
   runWorker,
+  runVerify,
 };

@@ -29,6 +29,7 @@ const boardLib = require("./qa/board-lib");
 const store = require("./qa/orchestrator-store");
 const capacityLib = require("./qa/capacity-lib");
 const worker = require("./qa/orchestrator-worker");
+const featureScaffold = require("./qa/feature-scaffold");
 
 const LAND_TTL_MS = 2 * 60 * 60 * 1000;
 const ENV_FLAG = "AGENT_HARNESS_ORCHESTRATOR";
@@ -159,8 +160,15 @@ function usage() {
       "  plan [--json]                 dry-run: phase pipeline for board rows\n" +
       "  status [--json]               queue, lander lease, pause, capacity\n" +
       "  why <id|feature> [--json]     one reason code + sentence\n" +
-      "  enqueue --feature <id> --owns \"glob, ...\" [--contracts \"...\"]\n" +
+      "  take --feature <id> [--worktree path] [--slug s] [--risk low|high]\n" +
+      "                                 claim the row, create worktree, scaffold docs, enqueue design\n" +
+      "  check --feature <id> [--json] read-only readiness: worktree/docs/QA/owned\n" +
+      "  enqueue --feature <id> --owns \"glob, ...\" [--contracts \"...\"] [--worktree path] [--phase design]\n" +
       "                                 validate + journal a queued job\n" +
+      "  advance [--feature <id>] [--dry-run]  create the next phase job or report what is missing\n" +
+      "  approve --feature <id> [--kind plan] [--by who]  record a high-risk plan approval\n" +
+      "  run [--feature <id>] [--max-steps N] [--dry-run]  bounded advance/admit/work/land/deploy loop\n" +
+      "  deploy --feature <id> [--dry-run]  observe the UAT deploy (production is human-gated)\n" +
       "  admit [--feature <id>] [--dry-run]  queued/retry_wait -> admitted\n" +
       "  scout --feature <id> [--owns \".agents/features/<slug>/**\"]\n" +
       "                                 journal a read-only prep job (light slot)\n" +
@@ -188,6 +196,14 @@ function parseArgs(argv) {
     else if (a === "--reason") args.reason = argv[++i];
     else if (a === "--detail") args.detail = argv[++i];
     else if (a === "--runtime") args.runtime = argv[++i];
+    else if (a === "--worktree") args.worktree = argv[++i];
+    else if (a === "--kind") args.kind = argv[++i];
+    else if (a === "--risk") args.risk = argv[++i];
+    else if (a === "--slug") args.slug = argv[++i];
+    else if (a === "--title") args.title = argv[++i];
+    else if (a === "--by") args.by = argv[++i];
+    else if (a === "--max-steps") args.maxSteps = Number(argv[++i]);
+    else if (a === "--unattended") args.unattended = true;
     else if (a === "--json") args.json = true;
     else if (a === "--dry-run") args.dryRun = true;
     else if (a === "--help" || a === "-h") args.help = true;
@@ -247,11 +263,13 @@ function cmdStatus(root, args) {
   return 0;
 }
 
-function findJob(ctx, key) {
+function findJob(ctx, key, phase) {
   if (!key) return null;
   const id = featureId(key);
+  const byPhase = (list) => (phase ? list.find((j) => j.phase === phase) : undefined);
   return (
     ctx.jobs.find((j) => j.id === String(key) || j.id === id) ||
+    byPhase(ctx.jobs.filter((j) => j.feature === id)) ||
     ctx.jobs.find((j) => j.feature === id) ||
     null
   );
@@ -271,21 +289,31 @@ function cmdWhy(root, args) {
   return 0;
 }
 
-function validateEnqueue(root, id, args) {
+/* Phase-aware enqueue preconditions. Design only needs a clean worktree and a
+ * handoff (the docs it is about to author do not exist yet); implement needs all
+ * four — clean tree, handoff, QA plan and a non-empty owned surface. Validation
+ * happens in the target worktree, not whichever checkout ran the command. */
+function validateEnqueue(root, id, args = {}, opts = {}) {
+  const worktree = path.resolve(opts.worktree || args.worktree || root);
+  const phase = opts.phase || args.phase || "implement";
+  const design = phase === "design";
   const failures = [];
-  const dirty = git(root, ["status", "--porcelain", "--untracked-files=normal"]);
-  if (!dirty.ok) failures.push("not a git checkout");
+  const dirty = git(worktree, ["status", "--porcelain", "--untracked-files=normal"]);
+  if (!dirty.ok) failures.push(`not a git checkout: ${worktree}`);
   else if (dirty.out) failures.push(`working tree is not clean (${dirty.out.split(/\r?\n/).length} path(s))`);
-  if (!git(root, ["rev-parse", "--verify", "HEAD"]).ok) failures.push("no commit on HEAD");
-  if (!handoffFor(root, id)) failures.push(`missing handoff .agents/handoffs/${id}.md`);
-  if (!qaPlanFor(root, id)) failures.push(`missing QA plan .agents/qa-plans/${id}.md`);
+  if (!git(worktree, ["rev-parse", "--verify", "HEAD"]).ok) failures.push("no commit on HEAD");
+  if (!handoffFor(worktree, id)) failures.push(`missing handoff .agents/handoffs/${id}.md`);
+  if (!design && !qaPlanFor(worktree, id)) failures.push(`missing QA plan .agents/qa-plans/${id}.md`);
   const owned = lib
-    .normalizePath(args.owns || "")
-    .split(",")
+    .normalizePath(String(args.owns || "").split(",").join("\n"))
+    .split("\n")
     .map((x) => x.trim())
     .filter(Boolean);
-  if (!owned.length) failures.push('missing owned files; pass --owns "glob, ..."');
-  return { failures, owned };
+  if (!design && !owned.length) failures.push('missing owned files; pass --owns "glob, ..."');
+  if (design && owned.length && !lib.designScopeOk({ owned })) {
+    failures.push("design jobs may only write .agents/features/**, .agents/qa-plans/** and .agents/handoffs/**");
+  }
+  return { failures, owned, worktree, phase };
 }
 
 function cmdEnqueue(root, args) {
@@ -296,16 +324,17 @@ function cmdEnqueue(root, args) {
     console.error("orchestrator enqueue: --feature <id> is required.");
     return 2;
   }
-  const validation = validateEnqueue(root, id, args);
-  const branch = git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).out;
-  const baseSha = git(root, ["rev-parse", "--verify", "origin/main"]).out || git(root, ["rev-parse", "HEAD"]).out;
+  const worktree = path.resolve(args.worktree || root);
+  const validation = validateEnqueue(root, id, args, { worktree, phase: args.phase || "implement" });
+  const branch = git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]).out;
+  const baseSha = git(worktree, ["rev-parse", "--verify", "origin/main"]).out || git(worktree, ["rev-parse", "HEAD"]).out;
   const plan = {
     feature: id,
     phase: args.phase || "implement",
     state: "queued",
     enabled,
     branch,
-    worktree: root,
+    worktree,
     owned: validation.owned,
     contracts: lib
       .normalizePath(args.contracts || "")
@@ -332,6 +361,7 @@ function cmdEnqueue(root, args) {
     for (const f of validation.failures) console.error(`  - ${f}`);
     return 2;
   }
+  const design = plan.phase === "design";
   const { job, created } = store.createJob(
     root,
     {
@@ -340,11 +370,15 @@ function cmdEnqueue(root, args) {
       state: "queued",
       priority: plan.priority,
       branch,
-      worktree: root,
+      worktree,
       baseSha,
       owned: plan.owned,
       contracts: plan.contracts,
       dependsOn: plan.dependsOn,
+      worker: design ? "design" : undefined,
+      risk: args.risk || null,
+      steps: design ? lib.designSteps(args.risk || "low") : null,
+      step: design ? 0 : 0,
     },
     { now: Date.now() }
   );
@@ -428,6 +462,342 @@ function cmdScout(root, args) {
     { now: Date.now() }
   );
   print({ created, job }, args.json);
+  return 0;
+}
+
+/* --------------------------------------------------------------- intake */
+
+/* Feature slug: prefer the folder whose meta.json names the feature, else the
+ * lower-cased id. Pure read of the feature tree. */
+function featureSlug(root, id, args = {}) {
+  if (args.slug) return String(args.slug);
+  const match = featureDocsGlob(root, id).match(/features\/([^/]+)\//);
+  return match ? match[1] : id.toLowerCase();
+}
+
+/* Which design artifacts exist in the worktree. `nextPhase` consumes this map. */
+function designArtifacts(root, id, slug) {
+  const base = path.join(root, ".agents", "features", slug);
+  return {
+    product: fs.existsSync(path.join(base, "intent.md")),
+    scope: fs.existsSync(path.join(base, "scope.md")),
+    plan: fs.existsSync(path.join(base, "plan.md")),
+    tests: fs.existsSync(path.join(base, "tests.md")),
+    qa: fs.existsSync(path.join(root, ".agents", "qa-plans", `${id}.md`)),
+  };
+}
+
+/* Derive the implement write surface from the plan's owned table. Backticked
+ * repo paths outside `.agents/` are the owned files; `--owns` overrides. */
+function deriveOwned(root, id, slug, args = {}) {
+  if (args.owns) {
+    return String(args.owns)
+      .split(",")
+      .map((x) => lib.normalizePath(x))
+      .filter(Boolean);
+  }
+  try {
+    const plan = fs.readFileSync(path.join(root, ".agents", "features", slug, "plan.md"), "utf8");
+    const seen = new Set();
+    for (const m of plan.matchAll(/`([^`]+\/[^`]*)`/g)) {
+      const p = lib.normalizePath(m[1]);
+      if (!p || p.startsWith(".agents/") || p.includes("://") || p.includes(" ")) continue;
+      seen.add(p);
+    }
+    return [...seen];
+  } catch {
+    return [];
+  }
+}
+
+/* Create or reuse the feature worktree. Default path is a sibling
+ * `.worktrees/<repo>/<id>` checked out from origin/main (fallback HEAD). */
+function ensureWorktree(root, id, opts = {}) {
+  if (opts.worktree) {
+    const dir = path.resolve(root, opts.worktree);
+    return { path: dir, branch: git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).out || null, created: false };
+  }
+  const dir = path.join(path.dirname(root), ".worktrees", path.basename(root), id.toLowerCase());
+  if (fs.existsSync(path.join(dir, ".git"))) {
+    return { path: dir, branch: git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]).out || null, created: false };
+  }
+  const branch = `f-${(id.match(/\d+/) || [id.toLowerCase()])[0]}`;
+  const ref = git(root, ["rev-parse", "--verify", "origin/main"]).ok ? "origin/main" : "HEAD";
+  fs.mkdirSync(path.dirname(dir), { recursive: true });
+  let r = git(root, ["worktree", "add", "-b", branch, dir, ref]);
+  if (!r.ok && /already exists/i.test(r.err)) r = git(root, ["worktree", "add", dir, branch]);
+  return { path: dir, branch, created: r.ok, error: r.ok ? null : r.err || "git worktree add failed" };
+}
+
+function writeHandoff(root, id) {
+  const file = path.join(root, ".agents", "handoffs", `${id}.md`);
+  if (fs.existsSync(file)) return { path: file, created: false };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(
+    file,
+    `# ${id} — handoff\n\n## Completed\n\n- intake: worktree + doc scaffold (` +
+      "orchestrator take)\n\n## Next action\n\n- design worker: fill intent -> scope (high risk) -> plan -> QA plan\n",
+    "utf8"
+  );
+  return { path: file, created: true };
+}
+
+/* Claim the board row through the canonical board CLI. Never hand-edit it. */
+function claimRow(root, id) {
+  const cli = path.join(root, "scripts", "backlog.js");
+  if (!fs.existsSync(cli)) return { ok: false, code: "board_cli_missing", reason: "scripts/backlog.js not found" };
+  const r = spawnSync(process.execPath, [cli, "take", id, "--handoff", `.agents/handoffs/${id}.md`], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30000,
+  });
+  return { ok: r.status === 0, code: r.status === 0 ? "ok" : "board_take_failed", reason: (r.stderr || r.stdout || "").trim() };
+}
+
+function cmdTake(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator take: --feature <id> is required.");
+    return 2;
+  }
+  const rows = boardRows(root);
+  const row = rows.find((r) => String(r.id || "").toUpperCase() === id);
+  if (!row) {
+    console.error(`orchestrator take: ${id} is not an eligible board row (missing, archived or frozen).`);
+    return 2;
+  }
+  const byFeature = new Map();
+  for (const job of Object.values(store.readState(root).jobs)) byFeature.set(job.feature, job);
+  const blocked = lib.dependencyBlocked({ dependsOn: lib.asList ? lib.asList(row.dependsOn) : row.dependsOn }, byFeature);
+  if (blocked.length) {
+    console.error(`orchestrator take: ${id} waits for ${blocked.join(", ")}.`);
+    return 2;
+  }
+  const slug = featureSlug(root, id, args);
+  const risk = args.risk || String(row.risk || "low").toLowerCase();
+  const kind = args.kind || row.kind || "feature";
+  const steps = lib.designSteps(risk);
+  const docsOwned = [`.agents/features/${slug}/**`, `.agents/qa-plans/${id}.md`, `.agents/handoffs/${id}.md`];
+  const plan = { feature: id, slug, risk, kind, steps, worktree: args.worktree || null, docs: docsOwned };
+  if (args.dryRun) {
+    print({ dryRun: true, enabled, ...plan }, args.json);
+    return 0;
+  }
+  if (!enabled) {
+    console.error("orchestrator take: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const wt = ensureWorktree(root, id, { worktree: args.worktree });
+  if (!fs.existsSync(wt.path)) {
+    console.error(`orchestrator take: could not create worktree ${wt.path}${wt.error ? ` — ${wt.error}` : ""}.`);
+    return 1;
+  }
+  featureScaffold.scaffold(wt.path, { id, slug, title: args.title || row.task || "", risk, kind });
+  const handoff = writeHandoff(wt.path, id);
+  const claim = claimRow(root, id);
+  if (!claim.ok) console.error(`orchestrator take: board claim failed (${claim.code})${claim.reason ? ` — ${claim.reason}` : ""}; continuing.`);
+  const validation = validateEnqueue(root, id, { owns: docsOwned.join(",") }, { worktree: wt.path, phase: "design" });
+  if (validation.failures.length) {
+    print({ taken: false, feature: id, worktree: wt.path, failures: validation.failures }, args.json);
+    return 2;
+  }
+  const baseSha = git(wt.path, ["rev-parse", "HEAD"]).out;
+  const { job, created } = store.createJob(
+    root,
+    {
+      feature: id,
+      phase: "design",
+      state: "queued",
+      priority: args.priority || row.priority || "P3",
+      branch: wt.branch,
+      worktree: wt.path,
+      baseSha,
+      owned: docsOwned,
+      worker: "design",
+      risk,
+      steps,
+      step: 0,
+    },
+    { now: Date.now() }
+  );
+  print({ taken: true, created, handoff, claim, worktree: wt.path, job }, args.json);
+  return 0;
+}
+
+/* Read-only readiness report: worktree, handoff, docs, QA plan, owned globs. */
+function cmdCheck(root, args) {
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator check: --feature <id> is required.");
+    return 2;
+  }
+  const ctx = schedulerContext(root);
+  const job = findJob(ctx, id);
+  const worktree = job && job.worktree && fs.existsSync(job.worktree) ? job.worktree : root;
+  const slug = featureSlug(worktree, id, args);
+  const artifacts = designArtifacts(worktree, id, slug);
+  const owned = deriveOwned(worktree, id, slug, args);
+  const risk = (job && job.risk) || args.risk || "low";
+  const approvals = store.readState(root).approvals || {};
+  const clean = git(worktree, ["status", "--porcelain", "--untracked-files=normal"]).out === "";
+  const reasons = [];
+  if (!clean) reasons.push("worktree_dirty");
+  if (!handoffFor(worktree, id)) reasons.push("handoff_missing");
+  for (const step of lib.designSteps(risk)) if (!artifacts[step]) reasons.push(`missing_${step}`);
+  if (lib.approvalRequired(risk, approvals, id)) reasons.push("approval_required");
+  if (!owned.length) reasons.push("missing_owned");
+  const payload = {
+    feature: id,
+    worktree,
+    slug,
+    risk,
+    job: job ? { id: job.id, phase: job.phase, state: job.state } : null,
+    clean,
+    handoff: Boolean(handoffFor(worktree, id)),
+    docs: artifacts,
+    qaPlan: artifacts.qa,
+    owned,
+    implementReady: reasons.length === 0,
+    reasons,
+  };
+  print(payload, args.json);
+  return 0;
+}
+
+/* Bind the pure phase decision to real files and the journal. One step: create
+ * the next job, or report exactly which artifact/approval is missing. */
+function advanceOnce(root, args, opts = {}) {
+  const cfg = readConfig(root);
+  const ctx = schedulerContext(root);
+  const state = store.readState(root);
+  const focus = args.feature ? featureId(args.feature) : null;
+  const jobs = ctx.jobs.filter((j) => !focus || j.feature === focus);
+  const actions = [];
+  const gate = (cfg.verify && cfg.verify.gate) || "test:quick";
+
+  for (const job of jobs.filter((j) => j.phase === "design" && j.state === "ready")) {
+    const wt = job.worktree && fs.existsSync(job.worktree) ? job.worktree : root;
+    const slug = featureSlug(wt, job.feature);
+    const artifacts = designArtifacts(wt, job.feature, slug);
+    const owned = deriveOwned(wt, job.feature, slug);
+    const d = lib.nextPhase(job, artifacts, { risk: job.risk, approvals: state.approvals, owned, verify: false });
+    if (d.action !== "run" || d.phase !== "implement") {
+      actions.push({ id: job.id, ...d });
+      continue;
+    }
+    const v = validateEnqueue(wt, job.feature, { owns: owned.join(",") }, { worktree: wt, phase: "implement" });
+    if (v.failures.length) {
+      actions.push({ id: job.id, action: "wait", code: "missing_enqueue_precondition", reasons: v.failures });
+      continue;
+    }
+    if (opts.dryRun) {
+      actions.push({ id: job.id, action: "run", phase: "implement", dryRun: true });
+      continue;
+    }
+    const created = store.createJob(
+      root,
+      {
+        feature: job.feature,
+        phase: "implement",
+        state: "queued",
+        priority: job.priority,
+        worktree: wt,
+        branch: job.branch,
+        baseSha: job.baseSha,
+        owned,
+        contracts: job.contracts,
+        dependsOn: job.dependsOn,
+        risk: job.risk,
+      },
+      { now: Date.now() }
+    );
+    store.transitionJob(root, job.id, "done", { code: "design_complete", reason: "implement job created" });
+    actions.push({ id: job.id, action: "created", job: created.job.id, created: created.created });
+  }
+
+  for (const job of jobs.filter((j) => j.phase === "implement" && j.state === "ready")) {
+    if (opts.dryRun) {
+      actions.push({ id: job.id, action: "run", phase: "verify", dryRun: true });
+      continue;
+    }
+    const created = store.createJob(
+      root,
+      {
+        feature: job.feature,
+        phase: "verify",
+        state: "queued",
+        priority: job.priority,
+        worktree: job.worktree,
+        branch: job.branch,
+        baseSha: job.baseSha,
+        owned: job.owned,
+        gate,
+      },
+      { now: Date.now() }
+    );
+    actions.push({ id: job.id, action: "created", job: created.job.id, created: created.created });
+  }
+
+  for (const job of jobs.filter((j) => j.phase === "verify" && j.state === "ready")) {
+    actions.push({ id: job.id, action: "land", feature: job.feature });
+  }
+
+  for (const job of jobs.filter((j) => j.state === "landed")) {
+    if (!deployEnabled(cfg)) {
+      if (!opts.dryRun) store.transitionJob(root, job.id, "done", { code: "deployed", reason: "deploy disabled" });
+      actions.push({ id: job.id, action: "done", reason: "deploy disabled" });
+      continue;
+    }
+    if (opts.dryRun) {
+      actions.push({ id: job.id, action: "run", phase: "deploy", dryRun: true });
+      continue;
+    }
+    const created = store.createJob(
+      root,
+      {
+        feature: job.feature,
+        phase: "deploy",
+        state: "queued",
+        priority: job.priority,
+        worktree: job.worktree,
+        landedSha: job.landedSha || null,
+        deploy: { target: (cfg.deploy && cfg.deploy.target) || "uat" },
+      },
+      { now: Date.now() }
+    );
+    actions.push({ id: job.id, action: "created", job: created.job.id, created: created.created });
+  }
+
+  for (const job of jobs.filter((j) => j.phase === "deploy" && j.state === "ready")) {
+    if (!opts.dryRun) store.transitionJob(root, job.id, "done", { code: "deploy_confirmed", reason: "UAT confirmed" });
+    actions.push({ id: job.id, action: "done" });
+  }
+
+  return { actions, enabled: isEnabled(root, cfg) };
+}
+
+function cmdAdvance(root, args) {
+  const result = advanceOnce(root, args, { dryRun: Boolean(args.dryRun) });
+  print({ dryRun: Boolean(args.dryRun), enabled: result.enabled, actions: result.actions }, args.json || args.dryRun);
+  const refused = result.actions.find((a) => a.action === "refuse");
+  return refused ? 2 : 0;
+}
+
+function cmdApprove(root, args) {
+  const cfg = readConfig(root);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator approve: --feature <id> is required.");
+    return 2;
+  }
+  if (!isEnabled(root, cfg)) {
+    console.error("orchestrator approve: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const approval = store.recordApproval(root, id, args.kind || "plan", args.by || "operator");
+  print({ approved: true, approval }, args.json);
   return 0;
 }
 
@@ -552,8 +922,18 @@ function cmdRequeue(root, args) {
   return 0;
 }
 
+/* Only code-bearing phases may land. A design job waits for `advance`; a deploy
+ * job is observed after landing, never landed itself. */
+const LANDABLE_PHASES = Object.freeze(["implement", "verify", "land"]);
+
+function deployEnabled(cfg) {
+  if (cfg && cfg.deploy === false) return false;
+  if (cfg && cfg.deploy && cfg.deploy.enabled === false) return false;
+  return true;
+}
+
 function chooseLandJob(ctx, feature) {
-  const ready = lib.queueOrder(ctx.jobs.filter((j) => j.state === "ready"));
+  const ready = lib.queueOrder(ctx.jobs.filter((j) => j.state === "ready" && LANDABLE_PHASES.includes(j.phase)));
   if (feature) {
     const id = featureId(feature);
     return ready.find((j) => j.feature === id || j.id === id) || null;
@@ -627,9 +1007,38 @@ function cmdLand(root, args) {
       stdio: "inherit",
     });
     if (r.status === 0) {
-      store.transitionJob(root, job.id, "landed", { code: "ci_green", reason: "finalize landed + CI green" });
-      store.transitionJob(root, job.id, "done", { code: "archived", reason: "board row archived after CI" });
-      console.log(`orchestrator land: ${job.feature} landed, CI green, archived.`);
+      const landedSha = git(wt, ["rev-parse", "HEAD"]).out || null;
+      store.transitionJob(root, job.id, "landed", {
+        code: "ci_green",
+        reason: "finalize landed + CI green",
+        landedSha,
+      });
+      // The sibling implement job is the same change; close it with the land.
+      for (const sibling of Object.values(store.readState(root).jobs)) {
+        if (sibling.feature === job.feature && sibling.phase === "implement" && sibling.state === "ready") {
+          store.transitionJob(root, sibling.id, "landed", { code: "ci_green", reason: "sibling verify landed", landedSha });
+          store.transitionJob(root, sibling.id, "done", { code: "archived", reason: "board row archived after CI" });
+        }
+      }
+      if (deployEnabled(readConfig(root))) {
+        store.createJob(
+          root,
+          {
+            feature: job.feature,
+            phase: "deploy",
+            state: "queued",
+            priority: job.priority,
+            worktree: wt,
+            landedSha,
+            deploy: { target: (readConfig(root).deploy && readConfig(root).deploy.target) || "uat" },
+          },
+          { now: Date.now() }
+        );
+        console.log(`orchestrator land: ${job.feature} landed, CI green; deploy job queued (UAT).`);
+      } else {
+        store.transitionJob(root, job.id, "done", { code: "archived", reason: "board row archived after CI" });
+        console.log(`orchestrator land: ${job.feature} landed, CI green, archived.`);
+      }
       return 0;
     }
     store.transitionJob(root, job.id, "failed", { code: "land_failed", reason: `finalize exit ${r.status}` });
@@ -644,6 +1053,98 @@ function cmdLand(root, args) {
  * must already be admitted, and capacity is sampled immediately before the
  * single-flight `admitted -> running` claim. The worker never pushes: exit 0
  * moves the job to `ready` for the single lander, anything else to `failed`. */
+async function workJob(root, job, cfg, args = {}) {
+  const worktree = job.worktree && fs.existsSync(job.worktree) ? job.worktree : root;
+  const runtime = args.runtime || cfg.repair?.agent || "opencode";
+
+  // Verification is deterministic: the declared gate runs, no model is spawned.
+  if (job.phase === "verify") {
+    const running = store.transitionJob(root, job.id, "running", { code: "verify", reason: `gate ${job.gate || "test:quick"}` });
+    if (!running.ok) return { ok: false, code: running.code, reason: running.reason, job };
+    const out = await worker.runVerify(root, running.job, { worktree, ...(args.workerOpts || {}) });
+    const meta = {
+      runtime: "local",
+      surface: "deterministic",
+      worker: "verifier",
+      attempts: Number(job.attempts || 0) + out.attempts.length,
+      worker_attempts: [...(job.worker_attempts || []), ...out.attempts],
+      last_attempt: out.final,
+    };
+    if (out.ok) {
+      store.transitionJob(root, job.id, "ready", { code: "verify_green", reason: "gate green", ...meta });
+      return { ok: true, state: "ready", ...meta, job };
+    }
+    store.transitionJob(root, job.id, "failed", { code: "verify_failed", reason: out.final.reason, ...meta });
+    return { ok: false, state: "failed", reason: out.final.reason, ...meta, job };
+  }
+
+  // Design jobs author one artifact per bounded step; the step pointer is
+  // journaled before each spawn so a crash resumes at the same author.
+  const design = lib.isDesign(job);
+  const running = store.transitionJob(root, job.id, "running", {
+    code: design ? "design" : "worker",
+    reason: `runtime ${runtime}`,
+    worker: design ? "design" : "builder",
+    runtime,
+  });
+  if (!running.ok) return { ok: false, code: running.code, reason: running.reason, job };
+
+  const attempts = [];
+  let current = running.job;
+  if (design) {
+    const steps = worker.designStepsFor(running.job);
+    for (let i = Number(running.job.step) || 0; i < steps.length; i++) {
+      store.updateJob(root, job.id, { step: i, step_name: steps[i] });
+      current = { ...running.job, step: i };
+      const out = await worker.runWorker(root, current, {
+        runtime,
+        worktree,
+        model: cfg.repair?.model,
+        policy: cfg,
+        claimed: true,
+        ...(args.workerOpts || {}),
+      });
+      attempts.push(...(out.attempts || []));
+      if (!out.ok) {
+        const reason = out.refused || (out.final && out.final.reason) || `design step ${steps[i]} failed`;
+        store.transitionJob(root, job.id, "failed", {
+          code: "worker_failed",
+          reason,
+          failed_step: steps[i],
+          worker_attempts: [...(job.worker_attempts || []), ...attempts],
+        });
+        return { ok: false, state: "failed", reason, attempts, job: current };
+      }
+    }
+  } else {
+    const out = await worker.runWorker(root, running.job, {
+      runtime,
+      worktree,
+      model: cfg.repair?.model,
+      policy: cfg,
+      claimed: true,
+      ...(args.workerOpts || {}),
+    });
+    attempts.push(...(out.attempts || []));
+    if (!out.ok) {
+      const reason = out.refused || (out.final && out.final.reason) || "worker failed";
+      store.transitionJob(root, job.id, "failed", { code: "worker_failed", reason, worker_attempts: [...(job.worker_attempts || []), ...attempts] });
+      return { ok: false, state: "failed", reason, attempts, job: running.job };
+    }
+  }
+
+  const meta = {
+    runtime: design ? "persona" : runtime,
+    surface: "headless",
+    worker: design ? "design" : "builder",
+    attempts: Number(job.attempts || 0) + attempts.length,
+    worker_attempts: [...(job.worker_attempts || []), ...attempts],
+    last_attempt: attempts[attempts.length - 1] || null,
+  };
+  store.transitionJob(root, job.id, "ready", { code: "worker_done", reason: "runtime exit 0", ...meta });
+  return { ok: true, state: "ready", ...meta, job: current };
+}
+
 async function cmdWork(root, args) {
   const cfg = readConfig(root);
   const enabled = isEnabled(root, cfg);
@@ -657,7 +1158,7 @@ async function cmdWork(root, args) {
     return 2;
   }
   const ctx = schedulerContext(root);
-  const job = findJob(ctx, id);
+  const job = findJob(ctx, id, args.phase);
   if (!job) {
     console.error(`orchestrator work: no job for ${id}.`);
     return 2;
@@ -672,44 +1173,138 @@ async function cmdWork(root, args) {
     console.error(`orchestrator work: capacity refused — ${(capacity.reasons && capacity.reasons[0]) || "envelope exhausted"}.`);
     return 2;
   }
-  const worktree = job.worktree && fs.existsSync(job.worktree) ? job.worktree : root;
-  const runtime = args.runtime || cfg.repair?.agent || "opencode";
-  const running = store.transitionJob(root, job.id, "running", {
-    code: "worker",
-    reason: `runtime ${runtime}`,
-    worker: "builder",
-    runtime,
-  });
-  if (!running.ok) {
-    console.error(`orchestrator work: ${running.reason}`);
+  const result = await workJob(root, job, cfg, args);
+  print({ ok: result.ok, feature: job.feature, state: result.state, ...result }, args.json);
+  return result.ok ? 0 : 2;
+}
+
+/* Deploy is observed, never reinvented: UAT only, and a failure pauses the
+ * scheduler instead of looping. Production is refused outright. */
+async function deployJob(root, job, cfg, opts = {}) {
+  const target = (job.deploy && job.deploy.target) || (cfg.deploy && cfg.deploy.target) || "uat";
+  if (target !== "uat") {
+    // `queued` has no direct `failed` edge; admit first so the refusal is a
+    // legal transition and the journal records the human-gate decision.
+    const live = store.readState(root).jobs[job.id];
+    if (live && live.state === "queued") {
+      store.transitionJob(root, job.id, "admitted", { code: "deploy", reason: `inspect target ${target}` });
+    }
+    store.transitionJob(root, job.id, "failed", {
+      code: "deploy_failed",
+      reason: `production deploy is human-gated (target ${target})`,
+    });
+    return { ok: false, code: "deploy_failed", reason: `target ${target} is not allowed` };
+  }
+  let current = job;
+  for (const to of ["admitted", "running", "ready"]) {
+    const moved = store.transitionJob(root, current.id, to, { code: "deploy", reason: `UAT ${to}` });
+    if (!moved.ok) return { ok: false, code: moved.code, reason: moved.reason };
+    current = moved.job;
+  }
+  if (opts.dryRun) return { ok: true, dryRun: true, target };
+  const hygiene = path.join(root, "scripts", "qa", "check-data-hygiene.js");
+  if (fs.existsSync(hygiene)) {
+    const r = spawnSync(process.execPath, [hygiene, "--env", "uat"], { cwd: root, encoding: "utf8", timeout: 10 * 60 * 1000 });
+    if (r.status !== 0) {
+      store.transitionJob(root, job.id, "failed", { code: "deploy_failed", reason: `data hygiene failed (${(r.stderr || r.stdout || "").trim().slice(0, 200)})` });
+      store.setPause(root, "deploy_failed", "UAT data hygiene failed");
+      return { ok: false, code: "deploy_failed", reason: "data hygiene failed" };
+    }
+  }
+  store.transitionJob(root, job.id, "done", { code: "deploy_confirmed", reason: `UAT ${target} confirmed` });
+  return { ok: true, target };
+}
+
+async function cmdDeploy(root, args) {
+  const cfg = readConfig(root);
+  const id = featureId(args.feature);
+  if (!id) {
+    console.error("orchestrator deploy: --feature <id> is required.");
     return 2;
   }
-  const outcome = await worker.runWorker(root, running.job, {
-    runtime,
-    worktree,
-    model: cfg.repair?.model,
-    policy: cfg,
-    claimed: true,
-  });
-  const attempts = outcome.attempts || [];
-  const attemptCount = Number(job.attempts || 0) + attempts.length;
-  const meta = {
-    runtime: outcome.runtime || running.job.runtime,
-    surface: outcome.surface || "headless",
-    worker: "builder",
-    attempts: attemptCount,
-    worker_attempts: [...(job.worker_attempts || []), ...attempts],
-    last_attempt: outcome.final || attempts[attempts.length - 1] || null,
-  };
-  if (outcome.ok) {
-    store.transitionJob(root, job.id, "ready", { code: "worker_done", reason: "runtime exit 0", ...meta });
-    print({ ok: true, feature: job.feature, state: "ready", ...meta }, args.json);
+  const ctx = schedulerContext(root);
+  const job = ctx.jobs.find((j) => j.feature === id && j.phase === "deploy") || null;
+  if (!job) {
+    console.error(`orchestrator deploy: no deploy job for ${id}.`);
+    return 2;
+  }
+  if (args.dryRun) {
+    print({ dryRun: true, enabled: isEnabled(root, cfg), job: { id: job.id, feature: job.feature, state: job.state }, target: (job.deploy && job.deploy.target) || "uat" }, args.json);
     return 0;
   }
-  const reason = outcome.refused || (outcome.final && outcome.final.reason) || "worker failed";
-  store.transitionJob(root, job.id, "failed", { code: "worker_failed", reason, ...meta });
-  print({ ok: false, feature: job.feature, state: "failed", reason, ...meta }, args.json);
-  return 2;
+  if (!isEnabled(root, cfg)) {
+    console.error("orchestrator deploy: flag is OFF.");
+    return 2;
+  }
+  const res = await deployJob(root, job, cfg);
+  print(res, args.json);
+  return res.ok ? 0 : 2;
+}
+
+/* Bounded resumable loop: advance -> admit -> work -> advance, stopping on an
+ * approval, a pause, a quarantine, capacity pressure or --max-steps. A dry run
+ * returns the first decision set and writes nothing. */
+async function cmdRun(root, args) {
+  const cfg = readConfig(root);
+  const enabled = isEnabled(root, cfg);
+  if (!enabled && !args.dryRun) {
+    console.error("orchestrator run: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const maxSteps = Number.isFinite(args.maxSteps) && args.maxSteps > 0 ? args.maxSteps : 10;
+  if (args.dryRun) {
+    const plan = advanceOnce(root, args, { dryRun: true });
+    print({ dryRun: true, enabled, actions: plan.actions }, args.json);
+    return 0;
+  }
+  const log = [];
+  for (let step = 0; step < maxSteps; step++) {
+    const ctx = schedulerContext(root);
+    if (ctx.pause && ["provider_funds", "capacity", "deploy_failed"].includes(ctx.pause.reason)) {
+      log.push({ step, action: "stop", code: ctx.pause.reason });
+      break;
+    }
+    const plan = advanceOnce(root, args, { dryRun: false });
+    log.push({ step, advance: plan.actions });
+    const decisions = lib.admission(ctx.jobs, ctx);
+    const admitted = decisions.admitted.filter((a) => {
+      const job = ctx.jobs.find((j) => j.id === a.id);
+      return job && ["queued", "retry_wait"].includes(job.state);
+    });
+    let progressed = plan.actions.some((a) => ["created", "done"].includes(a.action));
+    for (const item of admitted) {
+      const job = ctx.jobs.find((j) => j.id === item.id);
+      const moved = store.transitionJob(root, job.id, "admitted", { code: "admit", reason: `admission: ${item.resource}` });
+      if (!moved.ok) continue;
+      const result = await workJob(root, moved.job, cfg, { runtime: args.runtime });
+      progressed = true;
+      log.push({ step, work: { id: job.id, phase: job.phase, ok: result.ok, state: result.state, reason: result.reason || null } });
+      if (!result.ok) return printRun(log, args, 2);
+    }
+    const landable = schedulerContext(root).jobs.find((j) => j.phase === "verify" && j.state === "ready");
+    const deployed = schedulerContext(root).jobs.find((j) => j.phase === "deploy" && j.state === "ready");
+    if (landable) {
+      progressed = true;
+      log.push({ step, land: { feature: landable.feature } });
+    } else if (deployed) {
+      const res = await deployJob(root, deployed, cfg);
+      progressed = true;
+      log.push({ step, deploy: { feature: deployed.feature, ok: res.ok } });
+      if (!res.ok) return printRun(log, args, 2);
+    }
+    const approval = plan.actions.find((a) => a.code === "approval_required");
+    if (approval) {
+      log.push({ step, action: "stop", code: "approval_required" });
+      break;
+    }
+    if (!progressed) break;
+  }
+  return printRun(log, args, 0);
+}
+
+function printRun(log, args, code) {
+  print({ steps: log.length, log }, args.json);
+  return code;
 }
 
 function cmdPause(root, args) {
@@ -750,8 +1345,16 @@ async function main() {
       return cmdStatus(root, args);
     case "why":
       return cmdWhy(root, args);
+    case "take":
+      return cmdTake(root, args);
+    case "check":
+      return cmdCheck(root, args);
     case "enqueue":
       return cmdEnqueue(root, args);
+    case "advance":
+      return cmdAdvance(root, args);
+    case "approve":
+      return cmdApprove(root, args);
     case "scout":
       return cmdScout(root, args);
     case "admit":
@@ -760,6 +1363,10 @@ async function main() {
       return cmdRequeue(root, args);
     case "work":
       return cmdWork(root, args);
+    case "run":
+      return cmdRun(root, args);
+    case "deploy":
+      return cmdDeploy(root, args);
     case "land":
       return cmdLand(root, args);
     case "pause":
@@ -791,10 +1398,22 @@ module.exports = {
   isEnabled,
   validateEnqueue,
   featureDocsGlob,
+  featureSlug,
+  designArtifacts,
+  deriveOwned,
+  ensureWorktree,
   parseBoardOutput,
   boardRows,
   chooseLandJob,
+  advanceOnce,
+  deployEnabled,
+  cmdTake,
+  cmdCheck,
+  cmdAdvance,
+  cmdApprove,
   cmdAdmit,
   cmdRequeue,
   cmdWork,
+  cmdRun,
+  cmdDeploy,
 };

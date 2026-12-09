@@ -22,7 +22,7 @@
   "permissions": [
     {
       "action": "external_directory",
-      "resource": "/home/ronen/develop/**",
+      "resource": "/home/ronen/develop/.worktrees/agent-harness/**",
       "effect": "allow"
     },
     {
@@ -192,7 +192,7 @@
     },
     {
       "action": "external_directory",
-      "resource": "/home/ronen/develop/.worktrees/agent-harness/**",
+      "resource": "/home/ronen/develop/**",
       "effect": "allow"
     }
   ],
