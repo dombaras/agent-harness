@@ -50,7 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-131 | unified-runtime | orchestrator: take a board item end-to-end (intake -> product design -> technical design -> dev -> QA -> UAT deploy), auto-satisfying enqueue prerequisites | .agents/handoffs/F-131.md |
+| F-131 | unified-runtime | orchestrator: take a board item end-to-end (intake -> product design -> technical design -> dev -> QA -> UAT deploy), auto-satisfying enqueue prerequisites | .agents/handoffs/F-131.md (worktree: ../.worktrees/agent-harness/f-131; branch: f-131) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
