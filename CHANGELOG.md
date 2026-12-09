@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.16 — 2026-12-09
+
+- F-332: nightly worktree creation no longer falls back to the dirty dev tree. `prepareWorktree` passed `--no-track` when checking out a leftover `nightly` branch, which git rejects (exit 128, "`--[no-]track` can only be used if a new branch is created") because `--no-track` is only valid with `-b`. The failure silently ran every nightly phase in the live checkout, where gitignored generated state (a prebuilt `mobile/android/` manifest carrying `EXPO_RUNTIME_VERSION` while `app.json` omits `runtimeVersion`) made `expo config --type introspect` exit 1 and falsely reopen `static-unit` as a product bug. The argv is now built by a pure `worktreeAddArgs()` that omits `--no-track` on the reuse path, covered by `tests/agent-harness.test.js`.
+
 ## 0.9.15 — 2026-12-08
 
 - F-129: harness-freshness now applies a behind checkout at per-location plugin setup, so restarting the service/TUI no longer re-paints `⚠update pending` forever when no message was sent in that project (the LibraryOS 0.9.15 report). The registry sweep still never applies unrelated trees. The sweep also stops painting `current` over a live process that predates the deploy: it reuses the activation test and writes `restart-needed` instead, which fixes the 05:52Z verdict that hid the still-required restart of pid 3127403. Coverage in `tests/harness-update.test.js`.

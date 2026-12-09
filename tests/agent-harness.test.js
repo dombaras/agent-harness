@@ -14698,6 +14698,31 @@ test("nightly core: childEnv makes npm resolvable under a scheduler PATH (F-113)
   }
 });
 
+test("nightly core: reusing the leftover nightly branch builds a valid `git worktree add` (F-332)", () => {
+  const create = nightly.worktreeAddArgs(false, "/tmp/wt-nightly", "origin/main");
+  assert.deepStrictEqual(
+    create,
+    ["worktree", "add", "--no-track", "-b", "nightly", "/tmp/wt-nightly", "origin/main"],
+    "a fresh branch keeps --no-track"
+  );
+  const reuse = nightly.worktreeAddArgs(true, "/tmp/wt-nightly", "origin/main");
+  assert.deepStrictEqual(reuse, ["worktree", "add", "/tmp/wt-nightly", "nightly"], "a reused branch checks out as-is");
+  assert.ok(!reuse.includes("--no-track"), "--no-track with an existing branch exits 128 and sends nightly to the dirty dev tree");
+
+  // Behavioral proof: the reuse argv succeeds where the old `--no-track` form failed.
+  const dir = tmpdir();
+  const git = (...args) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: dir, encoding: "utf8" });
+  assert.strictEqual(git("init", "-q").status, 0);
+  assert.strictEqual(git("commit", "-q", "--allow-empty", "-m", "init").status, 0);
+  assert.strictEqual(git("branch", "nightly").status, 0);
+  const wt = path.join(dir, "wt-nightly");
+  const res = spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...nightly.worktreeAddArgs(true, wt, "origin/main")], {
+    cwd: dir,
+    encoding: "utf8",
+  });
+  assert.strictEqual(res.status, 0, `reusing the nightly branch must create the worktree: ${res.stderr}`);
+});
+
 test("nightly run: a scheduler PATH without node's bin dir still resolves npm (F-113) and stays green", () => {
   const dir = tmpdir();
   fs.writeFileSync(

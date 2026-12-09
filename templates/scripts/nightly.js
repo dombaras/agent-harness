@@ -504,6 +504,16 @@ function runDeviceE2e(root, phase, opts) {
 
 // ---------------------------------------------------------------- prepare
 
+/* `--no-track` is only valid alongside `-b`. Passing it while checking out an
+ * existing branch makes git exit 128 ("--[no-]track can only be used if a new
+ * branch is created"), which downgraded every nightly run to the dirty dev tree
+ * (F-332). Pure so the reuse path is covered without spawning git. */
+function worktreeAddArgs(hasBranch, dir, base) {
+  return hasBranch
+    ? ["worktree", "add", dir, "nightly"]
+    : ["worktree", "add", "--no-track", "-b", "nightly", dir, base];
+}
+
 /* Fast-forward (or create) the dedicated nightly worktree to origin/main so the
  * device build compiles exactly the day's landed code, never the live tree. */
 function prepareWorktree(root, config, opts) {
@@ -525,9 +535,7 @@ function prepareWorktree(root, config, opts) {
     // A leftover `nightly` branch (its worktree was removed) must be reused, not
     // recreated — `git worktree add -b nightly` fails when the branch exists.
     const hasBranch = git(root, ["rev-parse", "--verify", "nightly"]).code === 0;
-    const add = hasBranch
-      ? git(root, ["worktree", "add", "--no-track", dir, "nightly"])
-      : git(root, ["worktree", "add", "--no-track", "-b", "nightly", dir, base]);
+    const add = git(root, worktreeAddArgs(hasBranch, dir, base));
     if (add.code !== 0) return { root, error: `could not create nightly worktree: ${add.err || add.out}` };
     // Bootstrap the fresh checkout exactly as `backlog worktree` does (project
     // convention script): node_modules / generated client / .env / hooks. A
@@ -951,6 +959,7 @@ module.exports = {
   classifyFailure,
   HARNESS_NOISE,
   resolvePhases,
+  worktreeAddArgs,
   hasMobileTier,
   decideReconcile,
   loadConfig,
