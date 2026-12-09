@@ -800,7 +800,9 @@ test("the startup sweep refreshes known trees without applying (F-045)", () => {
       "  });",
       "}",
       "const stop = await plugin.setup({",
-      "  location: { directory: tree },",
+      // The startup sweep must never apply the registry's trees; keep this
+      // instance's own location off the fixture so only the sweep runs.
+      '  location: { directory: tree + "-server-cwd" },',
       "  event: { subscribe: ({ signal }) => stream(signal) },",
       "  session: { hook: () => {} },",
       "});",
@@ -853,6 +855,98 @@ test("the startup sweep refreshes known trees without applying (F-045)", () => {
     "9.0.0",
     "the startup sweep never applies an update"
   );
+});
+
+test("a per-location setup applies a behind checkout without a session message (0.9.15 LibraryOS)", () => {
+  // The reported failure: service + TUI restarted, badge still ⚠update pending,
+  // and no message was ever sent in the project, so the session-activity apply
+  // path never ran. The per-location plugin instance must apply its OWN stale
+  // checkout at setup; the sweep still never applies unrelated registry trees.
+  const home = tmpdir();
+  fs.writeFileSync(
+    path.join(home, "package.json"),
+    JSON.stringify({ name: "opencode-agent-harness", version: "9.9.9" })
+  );
+  fs.mkdirSync(path.join(home, "bin"), { recursive: true });
+  fs.writeFileSync(
+    path.join(home, "bin", "agent-harness.js"),
+    [
+      'const fs = require("fs");',
+      'const path = require("path");',
+      'const target = process.argv[process.argv.indexOf("--target") + 1];',
+      'fs.writeFileSync(process.env.STUB_MARKER, "applied");',
+      'fs.writeFileSync(path.join(target, ".harness.json"), JSON.stringify({ version: "9.9.9" }, null, 2) + "\\n");',
+    ].join("\n")
+  );
+
+  const tree = tmpdir();
+  const git = (...args) => spawnSync("git", ["-C", tree, ...args], { encoding: "utf8" });
+  fs.mkdirSync(path.join(tree, ".serve"), { recursive: true });
+  assert.strictEqual(git("init", "-q", "-b", "main").status, 0, "fixture is a git tree");
+  fs.writeFileSync(path.join(tree, ".harness.json"), JSON.stringify({ version: "9.0.0" }));
+
+  const driver = path.join(tmpdir(), "freshness-startup-driver.mjs");
+  fs.writeFileSync(
+    driver,
+    [
+      'import { pathToFileURL } from "node:url";',
+      'import fs from "node:fs";',
+      'import path from "node:path";',
+      "const [pluginPath, tree] = process.argv.slice(2);",
+      'const { default: plugin } = await import(pathToFileURL(pluginPath).href);',
+      "async function* stream(signal) {",
+      "  await new Promise((resolve) => {",
+      "    if (signal.aborted) return resolve();",
+      '    signal.addEventListener("abort", resolve, { once: true });',
+      "  });",
+      "}",
+      "const stop = await plugin.setup({",
+      "  location: { directory: tree },",
+      "  event: { subscribe: ({ signal }) => stream(signal) },",
+      "  session: { hook: () => {} },",
+      "});",
+      'const verdict = path.join(tree, ".serve", "harness-freshness.json");',
+      "const deadline = Date.now() + 8000;",
+      "let doc = null;",
+      "while (Date.now() < deadline) {",
+      "  try { doc = JSON.parse(fs.readFileSync(verdict, 'utf8')); } catch { doc = null; }",
+      '  if (doc && doc.status === "restart-needed") break;',
+      "  await new Promise((r) => setTimeout(r, 25));",
+      "}",
+      "stop();",
+      "console.log(JSON.stringify(doc));",
+      'process.exit(doc && doc.status === "restart-needed" ? 0 : 1);',
+    ].join("\n")
+  );
+
+  const marker = path.join(tmpdir(), "applied");
+  const r = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      driver,
+      path.join(__dirname, "..", "contrib", "global-plugins", "harness-freshness.ts"),
+      tree,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 30000,
+      env: {
+        ...process.env,
+        AGENT_HARNESS_HOME: home,
+        AGENT_HARNESS_NO_UPDATE_CHECK: "1",
+        AGENT_HARNESS_FRESHNESS: "",
+        XDG_STATE_HOME: tmpdir(),
+        STUB_MARKER: marker,
+      },
+    }
+  );
+  assert.strictEqual(r.status, 0, (r.stdout || "") + (r.stderr || ""));
+  const doc = JSON.parse((r.stdout || "").trim().split(/\r?\n/).pop());
+  assert.ok(fs.existsSync(marker), "setup applied the sanctioned update with no session event");
+  assert.strictEqual(doc.status, "restart-needed", "the apply leaves an activation gap, not a silent current");
+  assert.strictEqual(doc.have, "9.9.9");
+  assert.strictEqual(doc.active, "9.0.0", "the verdict names the build the running service loaded");
 });
 
 test("refresh re-reads the deploy before writing the cache (F-045)", () => {

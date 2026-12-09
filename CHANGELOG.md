@@ -2,6 +2,7 @@
 
 ## 0.9.15 — 2026-12-08
 
+- F-129: harness-freshness now applies a behind checkout at per-location plugin setup, so restarting the service/TUI no longer re-paints `⚠update pending` forever when no message was sent in that project (the LibraryOS 0.9.15 report). The registry sweep still never applies unrelated trees. The sweep also stops painting `current` over a live process that predates the deploy: it reuses the activation test and writes `restart-needed` instead, which fixes the 05:52Z verdict that hid the still-required restart of pid 3127403. Coverage in `tests/harness-update.test.js`.
 - F-128: `agent-harness update` now clears a redundant dirty `BACKLOG.md` whose working bytes already equal upstream, so a stale primary checkout can fast-forward instead of freezing behind `origin/main` (W4, LibraryOS stale-checkout postmortem). This also fixes the first porcelain status line being misparsed after stdout trimming (`M BACKLOG.md` → `ACKLOG.md`), which left the first dirty file un-clearable; a genuine local board edit still blocks convergence. Coverage in `tests/agent-harness.test.js`.
 
 ## 0.9.14 — 2026-12-08

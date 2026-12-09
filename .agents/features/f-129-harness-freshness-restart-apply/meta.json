@@ -1,0 +1,8 @@
+{
+  "id": "F-129",
+  "kind": "bug",
+  "risk": "low",
+  "requiresDiagnosis": true,
+  "createdAt": "2026-12-09T06:00:13.066Z",
+  "symptom": "update available stays pending across a service+TUI restart; sweep can paint current over a live pre-deploy process"
+}

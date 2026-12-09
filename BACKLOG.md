@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-129 | ? | harness-freshness: apply a behind checkout at per-location setup and keep the sweep activation-aware (LibraryOS 0.9.15 stuck on update pending) | .agents/handoffs/F-129.md (worktree: ../.worktrees/agent-harness/f-129; branch: f-129) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -214,6 +213,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-127 | ? | board-sync convergeCanonical clears BACKLOG.md with `git checkout --` before rewriting the reconciled board it already holds in memory; make the clear conditional (or skip it when rec.board is written unconditionally) so an interrupted or failed fast-forward can never drop local board rows (W1, LibraryOS stale-checkout postmortem) | shipped |
 | F-128 | ? | Diagnose the update-diagnostic regression: the deploy-path test is red while the equivalent raw git sequence passes; reproduce through the agent-harness update/deploy wrapper, identify whether it is a wrapper bug or a fixture artifact, then ship the guard with a red->green oracle (W4, LibraryOS stale-checkout postmortem) | shipped |
 | F-123 | ? | [heal:doctor:2c01ad9a] [doctor] harness drift: 2 file(s) (product/T0) | resolved: drift passed at 2026-12-08T23:09:30.839Z |
+| F-129 | ? | harness-freshness: apply a behind checkout at per-location setup and keep the sweep activation-aware (LibraryOS 0.9.15 stuck on update pending) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

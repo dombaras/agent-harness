@@ -29,6 +29,12 @@ import { execFileSync, spawn } from "node:child_process"
 // update failure) is NOT auto-changed: it records a BLOCKED notice, injected
 // into the session tail so the agent must relay it and wait for the user.
 //
+// The startup sweep refreshes KNOWN trees only (it must not commit from a
+// project the user did not open), but the per-location instance DOES apply its
+// own checkout at setup. A restored TUI produces no session event, so without
+// this a restart re-painted ⚠update pending forever until the user sent a
+// message in that project (the 2026-12-09 LibraryOS report).
+//
 // The check also runs on session activity at most once per window (default
 // 15 minutes), so a harness release published while a project session is open
 // is applied on the next request instead of waiting for a new session. The
@@ -842,6 +848,32 @@ const HarnessFreshness: Plugin = {
       }
     }
 
+    /* A per-location plugin instance serves exactly one project. The startup
+     * sweep below deliberately never applies (it would commit from trees the
+     * user did not open), so the instance's OWN checkout is applied here. This
+     * is the missing trigger behind the 2026-12-09 LibraryOS report: restarting
+     * the service + TUI only re-ran the sweep, which re-painted ⚠update pending
+     * while no session activity ever reached the apply path. Every safety gate
+     * still lives in evaluate (diverged branch, dirty overlap, in-progress git
+     * operation, hand edits fail closed), so a behind tree is applied through
+     * the same sanctioned CLI as a session-triggered run. */
+    const startupApply = async () => {
+      const root = (ctx as any)?.location?.directory
+      if (typeof root !== "string" || !root) return
+      const top = git(root, ["rev-parse", "--show-toplevel"])
+      if (!top.ok || !top.out) return
+      const tree = top.out
+      if (!fs.existsSync(path.join(tree, ".harness.json"))) return
+      const local = readVersion(LATEST_PKG)
+      const npmProbe = npmLatest()
+      const latest = [local, npmProbe?.version].filter((v): v is string => !!v).sort(cmpVer).pop() || null
+      if (!latest) return
+      const have = readVersion(path.join(tree, ".harness.json"))
+      if (!have || cmpVer(have, latest) >= 0) return
+      await evaluate("startup", tree)
+    }
+    void startupApply().catch(() => {})
+
     /* Startup sweep (F-045): a restored/idle TUI produces no session event, so a
      * project's probe cache could stay stale forever and its (old) badge stayed
      * silent. On setup, refresh the KNOWN project trees (bounded registry,
@@ -866,7 +898,33 @@ const HarnessFreshness: Plugin = {
           publishProbe(tree, latest, npmProbe, local)
           const prior = readVerdict(tree)
           if (cmpVer(have, latest) >= 0) {
-            writeStatus(tree, { status: "current", have, latest, at: new Date().toISOString() })
+            /* The running process may predate the deploy that wrote this version
+             * (a manual CLI deploy while a service is live is the common case).
+             * This sweep used to paint `current` over that gap, hiding the
+             * restart the service still owes: 2026-12-09, pid 3127403 started
+             * 21:54Z, the 0.9.15 deploy wrote 21:59Z, the 05:52Z sweep said
+             * current. Reuse the same activation test as evaluate(). */
+            const wrote = writeTime(cfg)
+            let touched: string[] = []
+            if (wrote && wrote > PROCESS_START) {
+              touched = [
+                ...new Set(LOADED_AT_START.flatMap((p) => touchedAfter(tree, PROCESS_START, p))),
+              ]
+            }
+            if (touched.length) {
+              const active = versionAt(tree, PROCESS_START)
+              writeStatus(tree, {
+                status: "restart-needed",
+                have,
+                latest,
+                ...(active && active !== have ? { active } : {}),
+                wrote,
+                touched: touched.slice(0, 8),
+                at: new Date().toISOString(),
+              })
+            } else {
+              writeStatus(tree, { status: "current", have, latest, at: new Date().toISOString() })
+            }
           } else if (prior?.status !== "blocked" || prior?.have !== have) {
             // Keep a meaningful blocked verdict (it names the cause); replace a
             // stale one or a verdict that predates a later deploy.
