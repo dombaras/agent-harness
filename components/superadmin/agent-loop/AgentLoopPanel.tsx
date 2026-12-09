@@ -47,27 +47,37 @@ const LANE_ICONS: Record<AgentLaneKey, typeof Activity> = {
   orchestrator: ListOrdered,
 };
 
+const LANE_LABEL_KEYS: Record<string, string> = {
+  "run-loop": "agentLoop.laneLabels.runLoop",
+  heal: "agentLoop.laneLabels.heal",
+  feedback: "agentLoop.laneLabels.feedback",
+  nightly: "agentLoop.laneLabels.nightly",
+  orchestrator: "agentLoop.laneLabels.orchestrator",
+};
+
+const STATUS_LABEL_KEYS: Record<string, string> = {
+  running: "agentLoop.status.running",
+  paused: "agentLoop.status.paused",
+  idle: "agentLoop.status.idle",
+  unknown: "agentLoop.status.unknown",
+};
+
+const RESULT_LABEL_KEYS: Record<string, string> = {
+  pass: "agentLoop.result.pass",
+  fail: "agentLoop.result.fail",
+  unknown: "agentLoop.result.unknown",
+};
+
 function laneLabel(t: ReturnType<typeof useTranslations>, lane: AgentLaneKey): string {
-  switch (lane) {
-    case "run-loop":
-      return t("agentLoop.laneLabels.runLoop");
-    case "heal":
-      return t("agentLoop.laneLabels.heal");
-    case "feedback":
-      return t("agentLoop.laneLabels.feedback");
-    case "nightly":
-      return t("agentLoop.laneLabels.nightly");
-    default:
-      return t("agentLoop.laneLabels.orchestrator");
-  }
+  return t(LANE_LABEL_KEYS[lane] ?? "agentLoop.laneLabels.orchestrator");
 }
 
 function statusLabel(t: ReturnType<typeof useTranslations>, status: LaneStatus): string {
-  return t(`agentLoop.status.${status}`);
+  return t(STATUS_LABEL_KEYS[status] ?? "agentLoop.status.unknown");
 }
 
 function resultLabel(t: ReturnType<typeof useTranslations>, result: LaneResult): string {
-  return t(`agentLoop.result.${result}`);
+  return t(RESULT_LABEL_KEYS[result] ?? "agentLoop.result.unknown");
 }
 
 function resultVariant(result: LaneResult): "default" | "destructive" | "secondary" {
