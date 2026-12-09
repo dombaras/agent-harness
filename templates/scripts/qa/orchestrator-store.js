@@ -19,7 +19,7 @@ const { spawnSync } = require("child_process");
 const lease = require("./lease-lib");
 const lib = require("./orchestrator-lib");
 
-const STATE_VERSION = 1;
+const STATE_VERSION = 2;
 const LAND_LOCK_TTL_MS = 15 * 60 * 1000;
 const EVENT_LOG_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -68,7 +68,7 @@ function controlRoot(root) {
 }
 
 function emptyState() {
-  return { version: STATE_VERSION, seq: 0, updatedAt: 0, paused: null, aimd: null, jobs: {} };
+  return { version: STATE_VERSION, seq: 0, updatedAt: 0, paused: null, aimd: null, approvals: {}, jobs: {} };
 }
 
 function readState(root) {
@@ -81,6 +81,7 @@ function readState(root) {
       updatedAt: Number(parsed.updatedAt) || 0,
       paused: parsed.paused || null,
       aimd: parsed.aimd || null,
+      approvals: parsed.approvals && typeof parsed.approvals === "object" ? parsed.approvals : {},
       jobs: parsed.jobs && typeof parsed.jobs === "object" ? parsed.jobs : {},
     };
   } catch {
@@ -164,10 +165,16 @@ function createJob(root, input, opts = {}) {
     dependsOn: Array.isArray(input.dependsOn) ? input.dependsOn : [],
     attempts: Number(input.attempts) || 0,
     retryBudget: Number(input.retryBudget) || undefined,
-    worker: input.worker || (phase === "prep" ? "scout" : "builder"),
+    worker: input.worker || (phase === "prep" ? "scout" : phase === "design" ? "design" : "builder"),
     readOnly: input.readOnly === true,
     writes: input.writes || null,
     artifacts: Array.isArray(input.artifacts) ? input.artifacts : [],
+    steps: Array.isArray(input.steps) ? input.steps : null,
+    step: Number(input.step) || 0,
+    risk: input.risk || null,
+    gate: input.gate || null,
+    landedSha: input.landedSha || null,
+    deploy: input.deploy || null,
     enqueuedAt: now,
     readyAt: now,
     updatedAt: now,
@@ -208,6 +215,41 @@ function transitionJob(root, id, to, meta = {}, opts = {}) {
     reason: meta.reason || null,
   });
   return { ok: true, job, from, code: "ok" };
+}
+
+/* Patch a live job without changing its state (the design step pointer, a gate
+ * result, the landed SHA). The caller owns legality; this is a bounded write. */
+function updateJob(root, id, meta = {}, opts = {}) {
+  const state = readState(root);
+  const job = state.jobs[id];
+  if (!job) return { ok: false, code: "not_found", reason: `no job ${id}` };
+  Object.assign(job, meta, { id, updatedAt: typeof opts.now === "number" ? opts.now : Date.now() });
+  bump(state);
+  writeState(root, state);
+  appendEvent(root, { type: "update", id, feature: job.feature, phase: job.phase, patch: Object.keys(meta) });
+  return { ok: true, job };
+}
+
+/* Record an explicit human approval (high-risk plan). It is journal state, not
+ * a handoff convention, so `advance` can enforce it deterministically. */
+function recordApproval(root, feature, kind = "plan", by = "operator", opts = {}) {
+  const state = readState(root);
+  const key = `${String(feature || "").toUpperCase()}:${kind}`;
+  state.approvals[key] = {
+    feature: String(feature || "").toUpperCase(),
+    kind,
+    by: by || "operator",
+    at: typeof opts.now === "number" ? opts.now : Date.now(),
+  };
+  bump(state);
+  writeState(root, state);
+  appendEvent(root, { type: "approval", feature: state.approvals[key].feature, kind, by: state.approvals[key].by });
+  return state.approvals[key];
+}
+
+function readApproval(root, feature, kind = "plan") {
+  const state = readState(root);
+  return state.approvals[`${String(feature || "").toUpperCase()}:${kind}`] || null;
 }
 
 function setPause(root, reason, detail, opts = {}) {
@@ -390,6 +432,10 @@ function reconcileJournal(root, opts = {}) {
 }
 
 module.exports = {
+  STATE_VERSION,
+  updateJob,
+  recordApproval,
+  readApproval,
   STATE_VERSION,
   LAND_LOCK_TTL_MS,
   orchestratorDir,

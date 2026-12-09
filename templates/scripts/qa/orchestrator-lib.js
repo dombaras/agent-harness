@@ -47,6 +47,7 @@ const SCOUT_DOC_PREFIXES = Object.freeze([".agents/features/"]);
  *   deploy   — UAT deploy, coalesced to the latest landed SHA
  */
 const PHASES = Object.freeze({
+  design: { resource: "light", writes: "design docs", parallel: true },
   prep: { resource: "light", writes: "feature docs", parallel: true },
   implement: { resource: "code", writes: "worktree", parallel: true },
   verify: { resource: "heavy", writes: "none", parallel: false },
@@ -63,7 +64,7 @@ const TRANSITIONS = Object.freeze({
   queued: ["admitted", "paused", "quarantined"],
   admitted: ["running", "queued", "failed", "paused", "quarantined"],
   running: ["ready", "failed", "paused", "quarantined"],
-  ready: ["landing", "retry_wait", "paused", "quarantined"],
+  ready: ["landing", "retry_wait", "paused", "quarantined", "done"],
   landing: ["landed", "failed", "retry_wait", "quarantined"],
   landed: ["deployed", "done", "failed"],
   deployed: ["done"],
@@ -131,6 +132,47 @@ function isTerminal(state) {
 function isScout(job) {
   if (!job) return false;
   return job.worker === "scout" || job.phase === "prep";
+}
+
+/* A design job is the light prep worker that authors the feature-doc chain
+ * (intent/scope/plan/QA plan) before an implement job may exist. It is not a
+ * scout: it may write `.agents/qa-plans/**` as well as `.agents/features/**`. */
+function isDesign(job) {
+  if (!job) return false;
+  return job.worker === "design" || job.phase === "design";
+}
+
+const DESIGN_PERSONAS = Object.freeze({
+  product: "product-manager",
+  scope: "system-architect",
+  plan: "planner",
+  qa: "qa-architect",
+});
+
+function designPersona(step) {
+  return DESIGN_PERSONAS[String(step || "")] || "product-manager";
+}
+
+/* Ordered author steps. High-risk work adds the architect scope artifact; the
+ * rest is the standard doc chain. */
+function designSteps(risk) {
+  const steps = ["product"];
+  if (String(risk || "").toLowerCase() === "high") steps.push("scope");
+  steps.push("plan", "qa");
+  return steps;
+}
+
+/* A design job may only write the feature docs, the QA plan and the handoff.
+ * Empty owned lists are allowed (the worker still reads), mirroring scouts. */
+function designScopeOk(job) {
+  const owned = asList(job && job.owned).map(normalizePath).filter(Boolean);
+  if (!owned.length) return true;
+  return owned.every(
+    (p) =>
+      p.startsWith(".agents/features/") ||
+      p.startsWith(".agents/qa-plans/") ||
+      p.startsWith(".agents/handoffs/")
+  );
 }
 
 /* Prep is done when the scout job reached a completed state. An absent prep job
@@ -395,7 +437,7 @@ function admission(jobs, ctx = {}) {
     if (r === "code") counted.code++;
     else if (r === "heavy") counted.heavy++;
     else if (r === "landing") counted.landing++;
-    else if (r === "light" && isScout(job)) counted.light++;
+    else if (r === "light" && (isScout(job) || isDesign(job))) counted.light++;
   }
 
   const admitted = [];
@@ -433,7 +475,9 @@ function admission(jobs, ctx = {}) {
       continue;
     }
     if (job.phase === "implement") {
-      const prep = list.find((other) => other && other.id !== job.id && other.feature === job.feature && isScout(other));
+      const prep = list.find(
+        (other) => other && other.id !== job.id && other.feature === job.feature && (isScout(other) || isDesign(other))
+      );
       if (prep && !prepComplete(prep)) {
         blocked.push({
           id: job.id,
@@ -448,6 +492,14 @@ function admission(jobs, ctx = {}) {
         id: job.id,
         code: "scout_write_scope",
         reason: "a scout may only write feature docs (.agents/features/**)",
+      });
+      continue;
+    }
+    if (isDesign(job) && !designScopeOk(job)) {
+      blocked.push({
+        id: job.id,
+        code: "design_write_scope",
+        reason: "a design job may only write feature docs, QA plans and handoffs",
       });
       continue;
     }
@@ -489,8 +541,8 @@ function admission(jobs, ctx = {}) {
       blocked.push({ id: job.id, code: "max_builders", reason: `builder slots busy (${limits.maxBuilders})` });
       continue;
     }
-    if (resource === "light" && isScout(job) && counted.light >= limits.maxScouts) {
-      blocked.push({ id: job.id, code: "max_scouts", reason: `scout slots busy (${limits.maxScouts})` });
+    if (resource === "light" && (isScout(job) || isDesign(job)) && counted.light >= limits.maxScouts) {
+      blocked.push({ id: job.id, code: "max_scouts", reason: `light prep slots busy (${limits.maxScouts})` });
       continue;
     }
     if (resource !== "light") {
@@ -502,7 +554,7 @@ function admission(jobs, ctx = {}) {
     }
     if (resource === "code") counted.code++;
     else if (resource === "heavy") counted.heavy++;
-    else if (resource === "light" && isScout(job)) counted.light++;
+    else if (resource === "light" && (isScout(job) || isDesign(job))) counted.light++;
     admitting.push(job);
     admitted.push({ id: job.id, resource });
   }
@@ -640,6 +692,67 @@ function blockingReason(job, ctx = {}) {
   return { code: "idle", sentence: `state ${job.state}` };
 }
 
+/* --------------------------------------------------------------- lifecycle */
+
+/* A high-risk design needs an explicit plan approval before code starts. The
+ * approval is recorded by `orchestrator approve`, never inferred from a diff. */
+function approvalRequired(risk, approvals, feature, kind = "plan") {
+  if (String(risk || "").toLowerCase() !== "high") return false;
+  const key = `${String(feature || "").toUpperCase()}:${kind}`;
+  return !(approvals && approvals[key]);
+}
+
+/* Pure next-step decision. The caller supplies artifact existence as a map
+ * (`{product: true, plan: true, qa: true, scope: true}`), owned globs and the
+ * approval journal. No filesystem, clock or process access. */
+function nextPhase(job, artifacts = {}, opts = {}) {
+  if (!job) return { action: "refuse", code: "not_found", reason: "no job" };
+  if (job.state === "quarantined") {
+    return { action: "refuse", code: "quarantined", reason: job.reason || "quarantined for a human" };
+  }
+  if (job.state === "failed") {
+    return { action: "refuse", code: job.code || "failed", reason: job.reason || "job failed" };
+  }
+  if (job.phase === "design" && job.state === "ready") {
+    const risk = opts.risk || job.risk || "low";
+    for (const step of designSteps(risk)) {
+      if (!artifacts[step]) {
+        return {
+          action: "wait",
+          code: "missing_artifact",
+          step,
+          persona: designPersona(step),
+          reason: `missing ${step} artifact (${designPersona(step)})`,
+        };
+      }
+    }
+    if (approvalRequired(risk, opts.approvals, job.feature)) {
+      return {
+        action: "refuse",
+        code: "approval_required",
+        reason: `high-risk plan needs explicit approval: orchestrator approve --feature ${job.feature} --kind plan`,
+      };
+    }
+    if (!Array.isArray(opts.owned) || !opts.owned.length) {
+      return { action: "wait", code: "missing_owned", reason: "plan has no owned files to implement" };
+    }
+    return { action: "run", phase: "implement", reason: "design complete" };
+  }
+  if (job.phase === "implement" && job.state === "ready") {
+    return opts.verify === false ? { action: "land" } : { action: "run", phase: "verify", reason: "build ready" };
+  }
+  if (job.phase === "verify" && job.state === "ready") {
+    return { action: "land", reason: "verification green" };
+  }
+  if (job.state === "landed") {
+    return { action: "run", phase: "deploy", reason: "CI green" };
+  }
+  if (job.phase === "deploy" && job.state === "ready") {
+    return { action: "done", reason: "UAT deploy confirmed" };
+  }
+  return { action: "wait", code: job.state, reason: `${job.phase || "?"}/${job.state}` };
+}
+
 /* --------------------------------------------------------------- plan */
 
 /* Phase 0 dry-run planner. Reads board rows (already parsed by the CLI) and
@@ -660,7 +773,16 @@ function dryRunPlan(rows, opts = {}) {
       resource: meta.resource,
       parallel: meta.parallel,
       writes: meta.writes,
-      worker: phase === "prep" ? "scout" : "builder",
+      worker:
+        phase === "design"
+          ? "design"
+          : phase === "prep"
+            ? "scout"
+            : phase === "verify"
+              ? "verifier"
+              : phase === "deploy"
+                ? "deployer"
+                : "builder",
     })),
   }));
 }
@@ -719,8 +841,14 @@ module.exports = {
   resourceOf,
   isTerminal,
   isScout,
+  isDesign,
+  designPersona,
+  designSteps,
+  designScopeOk,
   prepComplete,
   scoutScopeOk,
+  approvalRequired,
+  nextPhase,
   PREP_COMPLETE_STATES,
   SCOUT_DOC_PREFIXES,
   checkTransition,
@@ -736,6 +864,8 @@ module.exports = {
   queueOrder,
   starvationCandidates,
   legacyReadyJobs,
+  dependencyBlocked,
+  asList,
   admission,
   aimd,
   retryDecision,

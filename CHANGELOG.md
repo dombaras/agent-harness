@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.17 — 2026-12-09
+
+- F-131: the orchestrator now runs a feature's full lifecycle instead of stopping at enqueue. `take` claims the board row, creates or reuses the worktree, scaffolds the doc chain, writes the handoff and journals a `design` job; `advance` binds the pure `nextPhase` decision to real artifacts and creates the next phase job (or names the exact missing artifact/approval); persona-scoped design workers author intent → scope (high risk) → plan → QA plan with `opencode --agent`; verification is deterministic (`npm run <gate>`); `land` hands a green change to the single lander and queues a UAT deploy; `run` is a bounded, resumable advance→admit→work→land→deploy loop; `deploy` refuses anything but UAT and pauses on hygiene failure. High-risk plans require an explicit `approve --kind plan`. Coverage in `tests/orchestrator-lifecycle.test.js` (take/check/advance/approval/dry-run/production refusal/persona scoping/idempotency), wired into `test:orchestrator`.
+
 ## 0.9.16 — 2026-12-09
 
 - F-332: nightly worktree creation no longer falls back to the dirty dev tree. `prepareWorktree` passed `--no-track` when checking out a leftover `nightly` branch, which git rejects (exit 128, "`--[no-]track` can only be used if a new branch is created") because `--no-track` is only valid with `-b`. The failure silently ran every nightly phase in the live checkout, where gitignored generated state (a prebuilt `mobile/android/` manifest carrying `EXPO_RUNTIME_VERSION` while `app.json` omits `runtimeVersion`) made `expo config --type introspect` exit 1 and falsely reopen `static-unit` as a product bug. The argv is now built by a pure `worktreeAddArgs()` that omits `--no-track` on the reuse path, covered by `tests/agent-harness.test.js`.

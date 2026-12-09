@@ -80,7 +80,7 @@
     "ramdisk:down": "bash scripts/setup-tmpfs.sh down",
     "wsl-tune": "bash scripts/wsl-tune.sh",
     "gpu": "bash scripts/wsl-gpu.sh",
-    "test:orchestrator": "node tests/run.js tests/orchestrator-lib.test.js tests/orchestrator-worker.test.js tests/orchestrator-store.test.js tests/orchestrator-cli.test.js",
+    "test:orchestrator": "node tests/run.js tests/orchestrator-lib.test.js tests/orchestrator-worker.test.js tests/orchestrator-store.test.js tests/orchestrator-cli.test.js tests/orchestrator-lifecycle.test.js",
     "test:agy": "node tests/run.js tests/agy-coexistence.test.js tests/agy-parity.test.js tests/agy-persona-workflow.test.js tests/agy-telemetry.test.js tests/agy-governance.test.js tests/agy-context-guard-delta.test.js",
     "orchestrator": "node scripts/orchestrator.js"
   },
