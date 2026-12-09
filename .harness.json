@@ -3,7 +3,7 @@
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-09T20:57:30.694Z",
+  "updatedAt": "2026-12-09T21:37:14.225Z",
   "files": {
     "package.json": "9b9e138e385243a7cb2af057497017afc1d7b3739720b6aad1d9331fa886d1d3",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
@@ -89,7 +89,7 @@
     "docs/mobile-testing.md": "8f403e10658e77dfff0d4d14c4cbf3e26c7c882a379c166880f99067bb795edb",
     "docs/nightly-testing.md": "d4ea5523ff05c113b5ece4a727ffc3b04f8284cdd43277df7af6daa22c88249d",
     "docs/wsl-optimizations.md": "118d9d260ea5adc02cfc34e93da0dcc078ef1f0cb05fda06bc85bebd5e7e004a",
-    "opencode.json": "e4ce35f0dc0542c670d6073a6a728e68930130931a98d8873360ca42e1677866",
+    "opencode.json": "0420468ff38628120d1432358819a310a1f93953f9a0b2250aa59aeaee15b2c6",
     "scripts/agent-report.js": "abfecf8d5de8dfce6717d4aab9c7f6ccec1d7057a133b6cb34d5af86a1cf03d4",
     "scripts/agent-search.sh": "c7c127d53221161fcf6009ed687977733507e2e5214b1fb77ed1b9ced7bffe82",
     "scripts/backlog.js": "1173692e3e2b05bed0dbe8a0091b331600d66784a84dfe1c573c8fde58909378",
