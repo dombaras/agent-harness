@@ -70,6 +70,7 @@ Sorted by priority (P1 → P4).
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
+| F-131 | P2 | unified-runtime | orchestrator: take a board item end-to-end (intake -> product design -> technical design -> dev -> QA -> UAT deploy), auto-satisfying enqueue prerequisites | scripts/orchestrator.js:274-288 (enqueue requires clean tree + handoff + QA plan + owned globs); docs/unified-runtime-roadmap.md; current CLI stops at one builder job | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
