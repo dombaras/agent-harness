@@ -197,6 +197,7 @@ function controlIcon(key: ControlKey) {
 
 export function AgentLoopPanel() {
   const t = useTranslations("Superadmin");
+  const locale = useLocale();
   const [data, setData] = useState<AgentLoopResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -313,7 +314,7 @@ export function AgentLoopPanel() {
           <div className="flex items-center gap-3">
             <p className="text-sm text-muted-foreground">
               {t("agentLoop.lastUpdated", {
-                time: formatDateTime(data.generatedAt, useLocale(), { timeStyle: "short" }) ?? "",
+                time: formatDateTime(data.generatedAt, locale, { timeStyle: "short" }) ?? "",
               })}
             </p>
             <Button variant="outline" size="sm" onClick={refresh} disabled={refreshing}>
