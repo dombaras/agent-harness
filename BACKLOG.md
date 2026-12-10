@@ -50,6 +50,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-133 | parallel-orchestration | Factory view: track and visualize the autonomous dev pipeline end-to-end. Render the orchestrator journal (design -> implement -> verify -> land -> deploy) as a live board: per-feature stage, queue/admission, active workers, lander lease, pauses, phase timings, retries/failures, capacity; surface throughput, cycle time and cost. Product framing: the harness is an agentic software dev factory, so the view shows work moving through stations, not raw JSON. | .agents/handoffs/F-133.md (worktree: ../.worktrees/agent-harness/f-133; branch: f-133) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -71,7 +72,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
-| F-133 | P2 | parallel-orchestration | Factory view: track and visualize the autonomous dev pipeline end-to-end. Render the orchestrator journal (design -> implement -> verify -> land -> deploy) as a live board: per-feature stage, queue/admission, active workers, lander lease, pauses, phase timings, retries/failures, capacity; surface throughput, cycle time and cost. Product framing: the harness is an agentic software dev factory, so the view shows work moving through stations, not raw JSON. | orchestrator journal .serve/orchestrator/{state.json,events.jsonl}; scripts/orchestrator.js status/plan/why; F-131 lifecycle; user request 2026-12-10 — no visual view exists | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
