@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `5391ed0` (F-131): the dry-run planner test now expects the `design` phase first, matching the shipped lifecycle pipeline (`design → prep → implement → verify → land → deploy`).
 - F-133: add the read-only orchestrator factory view with `node scripts/orchestrator.js view [--json] [--watch]`.
 
 ## 0.9.17 — 2026-12-09
