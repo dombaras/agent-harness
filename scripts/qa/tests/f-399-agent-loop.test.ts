@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGENT_LANES, readAgentLoop, type AgentLane } from "../../../lib/agent-loop";
+import {
+  AGENT_LANES,
+  FACTORY_STATIONS,
+  buildFactoryView,
+  readAgentLoop,
+  type AgentLane,
+  type FactoryView,
+} from "../../../lib/agent-loop";
 
 /** `process.env` is typed read-only; this alias keeps the test's env juggling typed. */
 const env = process.env as Record<string, string | undefined>;
@@ -97,6 +104,172 @@ function byLane(lanes: AgentLane[]): Record<string, AgentLane> {
   return Object.fromEntries(lanes.map((lane) => [lane.lane, lane]));
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+const FACTORY_NOW = Date.UTC(2026, 0, 10, 12, 0, 0);
+
+function byStation(factory: FactoryView): Record<string, string[]> {
+  return Object.fromEntries(factory.stations.map((station) => [station.key, station.items.map((item) => item.feature)]));
+}
+
+test("F-399 factory: stations are ordered and journaled jobs land in the matching station", () => {
+  const now = FACTORY_NOW;
+  const factory = buildFactoryView({
+    now,
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    jobs: [
+      { feature: "F-201", phase: "intake", state: "queued", enqueuedAt: now - 1000 },
+      { feature: "F-202", phase: "prep", state: "running", worker: "scout", enqueuedAt: now - 5000 },
+      { feature: "F-203", phase: "implement", state: "queued", enqueuedAt: now - 60_000, reason: "waiting for a builder slot" },
+      { feature: "F-204", phase: "verify", state: "admitted", worker: "verifier", enqueuedAt: now - 2000 },
+      { feature: "F-205", phase: "implement", state: "landing", worker: "lander", enqueuedAt: now - 3000 },
+      { feature: "F-206", phase: "implement", state: "landed", enqueuedAt: now - 4000 },
+      { feature: "F-207", phase: "implement", state: "deployed", enqueuedAt: now - 4000 },
+      { feature: "F-208", phase: "implement", state: "done", enqueuedAt: now - 4000 },
+      { feature: "F-209", phase: "verify", state: "quarantined", enqueuedAt: now - 4000 },
+    ],
+  });
+
+  assert.deepEqual(factory.stations.map((station) => station.key), [...FACTORY_STATIONS]);
+  assert.deepEqual(byStation(factory), {
+    intake: ["F-201"],
+    design: ["F-202"],
+    implement: ["F-203"],
+    verify: ["F-204"],
+    land: ["F-205"],
+    deploy: ["F-206", "F-207"],
+  });
+
+  const design = factory.stations.find((station) => station.key === "design")?.items[0];
+  assert.equal(design?.running, true);
+  assert.equal(design?.queued, false);
+  assert.equal(design?.worker, "scout");
+  assert.equal(design?.elapsedMs, 5000);
+
+  const implement = factory.stations.find((station) => station.key === "implement")?.items[0];
+  assert.equal(implement?.running, false);
+  assert.equal(implement?.queued, true);
+  assert.equal(implement?.elapsedMs, 60_000);
+  assert.equal(implement?.reason, "waiting for a builder slot");
+
+  const deployed = factory.stations.find((station) => station.key === "deploy")?.items.map((item) => item.state);
+  assert.deepEqual(deployed, ["landed", "deployed"]);
+});
+
+test("F-399 factory: attention covers approval, pause, failure, quarantine, and a stale lander", () => {
+  const now = FACTORY_NOW;
+  const base = {
+    now,
+    events: [],
+    landLock: null,
+    jobs: [],
+    approvals: {},
+    pause: null,
+  };
+  const factory = buildFactoryView({
+    ...base,
+    jobs: [
+      { feature: "F-211", phase: "design", state: "ready", risk: "high" },
+      { feature: "F-212", phase: "design", state: "ready", risk: "high" },
+      { feature: "F-213", phase: "implement", state: "failed", reason: "gate red" },
+      { feature: "F-214", phase: "verify", state: "quarantined", reason: "two strikes" },
+      { feature: "F-215", phase: "implement", state: "running" },
+    ],
+    approvals: { "F-212:plan": { by: "operator" } },
+    pause: { reason: "provider_funds", detail: "top up" },
+    landLock: { feature: "F-216", live: false },
+  });
+
+  const kinds = factory.attention.map((item) => item.kind).sort();
+  assert.deepEqual(kinds, ["approval_required", "failed", "lander_stale", "paused", "quarantined"]);
+  assert.ok(factory.attention.some((item) => item.kind === "approval_required" && item.feature === "F-211"));
+  assert.equal(factory.attention.some((item) => item.feature === "F-212"), false);
+  assert.ok(factory.attention.some((item) => item.kind === "failed" && item.feature === "F-213" && item.reason === "gate red"));
+  assert.ok(factory.attention.some((item) => item.kind === "quarantined" && item.feature === "F-214"));
+  assert.ok(factory.attention.some((item) => item.kind === "paused" && /provider_funds/.test(item.reason)));
+  assert.ok(factory.attention.some((item) => item.kind === "lander_stale" && item.feature === "F-216"));
+
+  const liveLander = buildFactoryView({ ...base, landLock: { feature: "F-217", live: true } });
+  assert.equal(liveLander.attention.some((item) => item.kind === "lander_stale"), false);
+  assert.equal(liveLander.attention.length, 0);
+});
+
+test("F-399 factory: 7-day health uses the median cycle and counts retries/failures in the window", () => {
+  const now = FACTORY_NOW;
+  const events = [
+    { type: "enqueue", id: "a", ts: now - 6 * DAY },
+    { type: "enqueue", id: "b", ts: now - 6 * DAY },
+    { type: "enqueue", id: "c", ts: now - 6 * DAY },
+    { type: "enqueue", id: "old", ts: now - 8 * DAY },
+    { type: "transition", id: "a", to: "done", ts: now - 5 * DAY },
+    { type: "transition", id: "b", to: "done", ts: now - 4 * DAY },
+    { type: "transition", id: "c", to: "done", ts: now - 3 * DAY },
+    { type: "transition", id: "old", to: "done", ts: now - 7.5 * DAY },
+    { type: "transition", id: "a", to: "retry_wait", ts: now - 2 * DAY },
+    { type: "transition", id: "x", to: "failed", ts: now - DAY },
+  ];
+  const factory = buildFactoryView({ now, events, pause: null, approvals: {}, landLock: null, jobs: [] });
+
+  assert.equal(factory.health.window, "7d");
+  assert.equal(factory.health.windowMs, 7 * DAY);
+  assert.equal(factory.health.sampleSize, 3);
+  assert.equal(factory.health.throughput, 3);
+  assert.equal(factory.health.medianCycleMs, 2 * DAY);
+  assert.equal(factory.health.retries, 1);
+  assert.equal(factory.health.failures, 1);
+});
+
+test("F-399 factory: missing history and cost are unavailable, never zero; attributed cost is shown", () => {
+  const now = FACTORY_NOW;
+  const missing = buildFactoryView({
+    now,
+    events: null,
+    pause: null,
+    approvals: {},
+    landLock: null,
+    jobs: [],
+  });
+  assert.equal(missing.health.sampleSize, null);
+  assert.equal(missing.health.throughput, null);
+  assert.equal(missing.health.medianCycleMs, null);
+  assert.equal(missing.health.retries, null);
+  assert.equal(missing.health.failures, null);
+  assert.equal(missing.health.cost.status, "unavailable");
+  assert.equal("amount" in missing.health.cost, false);
+
+  const readableEmpty = buildFactoryView({
+    now,
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    jobs: [],
+  });
+  assert.equal(readableEmpty.health.sampleSize, 0);
+  assert.equal(readableEmpty.health.throughput, 0);
+  assert.equal(readableEmpty.health.medianCycleMs, null);
+
+  const attributed = buildFactoryView({
+    now,
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    jobs: [],
+    cost: { status: "available", amount: 12.5, currency: "USD", coverage: { attributedFeatures: 2, note: "joined" } },
+  });
+  assert.equal(attributed.health.cost.status, "available");
+  assert.equal(attributed.health.cost.amount, 12.5);
+  assert.equal(attributed.health.cost.currency, "USD");
+  assert.equal(attributed.health.cost.coverage.attributedFeatures, 2);
+
+  assert.equal(missing.intake.available, false);
+  assert.match(missing.intake.note, /journal/i);
+  assert.equal(missing.empty, true);
+});
+
 test("F-399: populated snapshot separates running vs last state per lane", async () => {
   await withTempRoot(
     {
@@ -156,6 +329,96 @@ test("F-399: populated snapshot separates running vs last state per lane", async
   );
 });
 
+test("F-399 factory: the reader wires the journal, events, pause, and a stale lander lease", async () => {
+  const now = Date.now();
+  await withTempRoot(
+    {
+      ".serve/orchestrator/state.json": {
+        paused: { reason: "red_main", detail: "main is red", at: now - 60_000 },
+        jobs: {
+          "F-301-design": { feature: "F-301", phase: "design", state: "ready", risk: "high" },
+          "F-302-implement": {
+            feature: "F-302",
+            phase: "implement",
+            state: "running",
+            worker: "builder",
+            enqueuedAt: now - 120_000,
+          },
+          "F-304-implement": { feature: "F-304", phase: "implement", state: "failed", reason: "gate red" },
+        },
+      },
+      ".serve/orchestrator/events.jsonl":
+        [
+          { ts: now - 2 * DAY, type: "enqueue", id: "F-300", phase: "implement" },
+          { ts: now - DAY, type: "transition", id: "F-300", from: "ready", to: "done" },
+          { ts: now - 3 * DAY, type: "enqueue", id: "F-301", phase: "design" },
+          { ts: now - 12 * 60 * 60 * 1000, type: "transition", id: "F-301", to: "retry_wait" },
+          { ts: now - 60 * 60 * 1000, type: "transition", id: "F-301", to: "failed" },
+        ]
+          .map((event) => JSON.stringify(event))
+          .join("\n") + "\n",
+      ".serve/orchestrator/land.lock/holder.json": { feature: "F-303", pid: 0, heartbeatAt: now - 1000 },
+    },
+    async () => {
+      env.NODE_ENV = "development";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      assert.deepEqual(res.factory.stations.map((station) => station.key), [...FACTORY_STATIONS]);
+      assert.deepEqual(byStation(res.factory), {
+        intake: [],
+        design: ["F-301"],
+        implement: ["F-302", "F-304"],
+        verify: [],
+        land: [],
+        deploy: [],
+      });
+      const running = res.factory.stations.find((station) => station.key === "implement")?.items[0];
+      assert.equal(running?.running, true);
+      assert.equal(running?.worker, "builder");
+      assert.ok((running?.elapsedMs ?? 0) >= 120_000);
+
+      assert.deepEqual(
+        res.factory.attention.map((item) => item.kind).sort(),
+        ["approval_required", "failed", "lander_stale", "paused"],
+      );
+      assert.ok(res.factory.attention.some((item) => item.kind === "approval_required" && item.feature === "F-301"));
+      assert.ok(res.factory.attention.some((item) => item.kind === "lander_stale" && item.feature === "F-303"));
+
+      assert.equal(res.factory.health.window, "7d");
+      assert.equal(res.factory.health.sampleSize, 1);
+      assert.equal(res.factory.health.throughput, 1);
+      assert.equal(res.factory.health.medianCycleMs, DAY);
+      assert.equal(res.factory.health.retries, 1);
+      assert.equal(res.factory.health.failures, 1);
+      assert.equal(res.factory.health.cost.status, "unavailable");
+      assert.equal(res.factory.intake.available, false);
+    },
+  );
+});
+
+test("F-399 factory: missing event history is unavailable, not zero", async () => {
+  await withTempRoot(
+    {
+      ".serve/orchestrator/state.json": {
+        jobs: { "F-311-implement": { feature: "F-311", phase: "implement", state: "queued" } },
+      },
+    },
+    async () => {
+      env.NODE_ENV = "development";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      assert.equal(res.factory.health.sampleSize, null);
+      assert.equal(res.factory.health.throughput, null);
+      assert.equal(res.factory.health.retries, null);
+      assert.equal(res.factory.health.failures, null);
+      assert.equal(res.factory.health.cost.status, "unavailable");
+      assert.equal(res.factory.empty, false);
+    },
+  );
+});
+
 test("F-399: deployed guard returns an explicit limitation and no local controls", async () => {
   await withTempRoot({}, async () => {
     env.NODE_ENV = "production";
@@ -171,6 +434,10 @@ test("F-399: deployed guard returns an explicit limitation and no local controls
       assert.equal(lane.status, "unknown");
       assert.equal(lane.lastResult, "unknown");
     }
+    assert.deepEqual(res.factory.stations.map((station) => station.key), [...FACTORY_STATIONS]);
+    assert.equal(res.factory.health.sampleSize, null);
+    assert.equal(res.factory.health.cost.status, "unavailable");
+    assert.match(res.factory.intake.note, /not available/i);
   });
 });
 

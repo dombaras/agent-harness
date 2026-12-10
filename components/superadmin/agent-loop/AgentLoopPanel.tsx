@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Factory,
   ListOrdered,
   Pause,
   Play,
@@ -29,6 +30,12 @@ import type {
   AgentLoopResponse,
   AgentMetric,
   ControlState,
+  FactoryAttentionKind,
+  FactoryHealth,
+  FactoryItem,
+  FactoryStation,
+  FactoryStationKey,
+  FactoryView,
   LaneResult,
   LaneStatus,
   QueueItem,
@@ -68,6 +75,41 @@ const RESULT_LABEL_KEYS: Record<string, string> = {
   unknown: "agentLoop.result.unknown",
 };
 
+const FACTORY_STATION_LABEL_KEYS = {
+  intake: "agentLoop.factory.stationLabels.intake",
+  design: "agentLoop.factory.stationLabels.design",
+  implement: "agentLoop.factory.stationLabels.implement",
+  verify: "agentLoop.factory.stationLabels.verify",
+  land: "agentLoop.factory.stationLabels.land",
+  deploy: "agentLoop.factory.stationLabels.deploy",
+};
+
+const FACTORY_PHASE_LABEL_KEYS: Record<string, string> = {
+  intake: "agentLoop.factory.phaseLabels.intake",
+  prep: "agentLoop.factory.phaseLabels.prep",
+  design: "agentLoop.factory.phaseLabels.design",
+  implement: "agentLoop.factory.phaseLabels.implement",
+  verify: "agentLoop.factory.phaseLabels.verify",
+  land: "agentLoop.factory.phaseLabels.land",
+  deploy: "agentLoop.factory.phaseLabels.deploy",
+  unknown: "agentLoop.factory.phaseLabels.unknown",
+};
+
+const FACTORY_ATTENTION_LABEL_KEYS = {
+  approval_required: "agentLoop.factory.attentionKinds.approvalRequired",
+  paused: "agentLoop.factory.attentionKinds.paused",
+  failed: "agentLoop.factory.attentionKinds.failed",
+  quarantined: "agentLoop.factory.attentionKinds.quarantined",
+  lander_stale: "agentLoop.factory.attentionKinds.landerStale",
+};
+
+const FACTORY_ELAPSED_UNIT_KEYS = {
+  seconds: "agentLoop.factory.elapsedUnits.seconds",
+  minutes: "agentLoop.factory.elapsedUnits.minutes",
+  hours: "agentLoop.factory.elapsedUnits.hours",
+  days: "agentLoop.factory.elapsedUnits.days",
+};
+
 function laneLabel(t: ReturnType<typeof useTranslations>, lane: AgentLaneKey): string {
   return t(LANE_LABEL_KEYS[lane] ?? "agentLoop.laneLabels.orchestrator");
 }
@@ -82,6 +124,37 @@ function resultLabel(t: ReturnType<typeof useTranslations>, result: LaneResult):
 
 function resultVariant(result: LaneResult): "default" | "destructive" | "secondary" {
   return result === "fail" ? "destructive" : result === "pass" ? "default" : "secondary";
+}
+
+function factoryStationLabel(t: ReturnType<typeof useTranslations>, key: FactoryStationKey): string {
+  return t(FACTORY_STATION_LABEL_KEYS[key] ?? "agentLoop.factory.stationLabels.intake");
+}
+
+function factoryPhaseLabel(t: ReturnType<typeof useTranslations>, phase: string): string {
+  const key = FACTORY_PHASE_LABEL_KEYS[phase];
+  return key ? t(key) : phase;
+}
+
+function factoryAttentionLabel(t: ReturnType<typeof useTranslations>, kind: FactoryAttentionKind): string {
+  return t(FACTORY_ATTENTION_LABEL_KEYS[kind] ?? "agentLoop.factory.attentionKinds.failed");
+}
+
+function formatElapsed(ms: number, t: ReturnType<typeof useTranslations>): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return t(FACTORY_ELAPSED_UNIT_KEYS.seconds, { value: totalSeconds });
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 60) return t(FACTORY_ELAPSED_UNIT_KEYS.minutes, { value: totalMinutes });
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours < 48) return t(FACTORY_ELAPSED_UNIT_KEYS.hours, { value: totalHours });
+  return t(FACTORY_ELAPSED_UNIT_KEYS.days, { value: Math.floor(totalHours / 24) });
+}
+
+function formatCostAmount(locale: string, amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: "currency", currency }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
 }
 
 function PanelSkeleton() {
@@ -185,6 +258,197 @@ function MetricCard({ metric }: { metric: AgentMetric }) {
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+function FactoryItemRow({ item }: { item: FactoryItem }) {
+  const t = useTranslations("Superadmin");
+  const elapsed =
+    item.elapsedMs === null
+      ? t("agentLoop.factory.elapsedUnknown")
+      : formatElapsed(item.elapsedMs, t);
+
+  return (
+    <li className="space-y-1 border-b pb-2 text-sm last:border-b-0 last:pb-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">{item.feature}</span>
+        <Badge variant={item.running ? "default" : "secondary"}>
+          {item.running ? t("agentLoop.factory.running") : t("agentLoop.factory.queued")}
+        </Badge>
+        <Badge variant="outline">{factoryPhaseLabel(t, item.phase)}</Badge>
+        <span className="ms-auto text-xs text-muted-foreground">
+          {t("agentLoop.factory.elapsed", { duration: elapsed })}
+        </span>
+      </div>
+      {item.worker ? (
+        <p className="text-xs text-muted-foreground">
+          {t("agentLoop.factory.worker", { worker: item.worker })}
+        </p>
+      ) : null}
+      {item.reason ? (
+        <p className="text-xs text-muted-foreground">
+          {t("agentLoop.factory.reason", { reason: item.reason })}
+        </p>
+      ) : null}
+    </li>
+  );
+}
+
+function FactoryStationCard({ station }: { station: FactoryStation }) {
+  const t = useTranslations("Superadmin");
+  return (
+    <Card className="h-full">
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0 pb-2">
+        <CardTitle className="text-base">{factoryStationLabel(t, station.key)}</CardTitle>
+        <Badge variant="secondary">{station.items.length}</Badge>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        {station.items.length === 0 ? (
+          <p className="text-muted-foreground">{t("agentLoop.factory.stationEmpty")}</p>
+        ) : (
+          <ul className="space-y-3">
+            {station.items.map((item, index) => (
+              <FactoryItemRow key={`${item.feature}-${item.phase}-${index}`} item={item} />
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function FactoryHealthCard({ health }: { health: FactoryHealth }) {
+  const t = useTranslations("Superadmin");
+  const locale = useLocale();
+  const unavailable = t("agentLoop.factory.health.unavailable");
+  const stats = [
+    {
+      key: "throughput",
+      label: t("agentLoop.factory.health.throughput"),
+      value: health.throughput === null ? unavailable : String(health.throughput),
+    },
+    {
+      key: "medianCycle",
+      label: t("agentLoop.factory.health.medianCycle"),
+      value: health.medianCycleMs === null ? unavailable : formatElapsed(health.medianCycleMs, t),
+    },
+    {
+      key: "retries",
+      label: t("agentLoop.factory.health.retries"),
+      value: health.retries === null ? unavailable : String(health.retries),
+    },
+    {
+      key: "failures",
+      label: t("agentLoop.factory.health.failures"),
+      value: health.failures === null ? unavailable : String(health.failures),
+    },
+    {
+      key: "sampleSize",
+      label: t("agentLoop.factory.health.sampleSize"),
+      value: health.sampleSize === null ? unavailable : String(health.sampleSize),
+    },
+  ];
+  const costAmount =
+    health.cost.status === "available" && typeof health.cost.amount === "number"
+      ? formatCostAmount(locale, health.cost.amount, health.cost.currency ?? "USD")
+      : null;
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle className="text-base">{t("agentLoop.factory.health.title")}</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <dl className="grid grid-cols-2 gap-4 text-start text-sm sm:grid-cols-3 lg:grid-cols-5">
+          {stats.map((stat) => (
+            <div key={stat.key}>
+              <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+              <dd className="font-medium">{stat.value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="border-t pt-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">{t("agentLoop.factory.health.cost")}</span>
+            {costAmount !== null ? (
+              <span className="font-medium">{costAmount}</span>
+            ) : (
+              <Badge variant="secondary">{unavailable}</Badge>
+            )}
+          </div>
+          {costAmount !== null ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("agentLoop.factory.health.costCoverage", {
+                count: health.cost.coverage.attributedFeatures,
+                note: health.cost.coverage.note,
+              })}
+            </p>
+          ) : null}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function FactorySection({ factory }: { factory: FactoryView }) {
+  const t = useTranslations("Superadmin");
+  const locale = useLocale();
+  const refreshed = formatDateTime(factory.refreshedAt, locale, { timeStyle: "short" });
+
+  return (
+    <section className="space-y-3" aria-labelledby="agent-loop-factory">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-1 text-start">
+          <h2 id="agent-loop-factory" className="flex items-center gap-2 text-lg font-semibold">
+            <Factory className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+            {t("agentLoop.factory.title")}
+          </h2>
+          <p className="text-sm text-muted-foreground">{t("agentLoop.factory.subtitle")}</p>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t("agentLoop.factory.refreshedAt", { time: refreshed ?? "" })}
+        </p>
+      </div>
+
+      {factory.attention.length > 0 ? (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-destructive" aria-hidden="true" />
+            <p className="font-medium">{t("agentLoop.factory.attentionTitle")}</p>
+          </div>
+          <ul className="mt-2 space-y-2 text-start">
+            {factory.attention.map((item, index) => (
+              <li
+                key={`${item.kind}-${item.feature ?? "none"}-${index}`}
+                className="flex flex-wrap items-start gap-2"
+              >
+                <Badge variant="destructive">{factoryAttentionLabel(t, item.kind)}</Badge>
+                {item.feature ? <span className="font-medium">{item.feature}</span> : null}
+                <span className="min-w-0 flex-1 break-words text-muted-foreground">{item.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {factory.empty ? (
+        <p className="text-sm text-muted-foreground">{t("agentLoop.factory.empty")}</p>
+      ) : null}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {factory.stations.map((station) => (
+          <FactoryStationCard key={station.key} station={station} />
+        ))}
+      </div>
+
+      {!factory.intake.available ? (
+        <p className="text-xs text-muted-foreground">
+          {t("agentLoop.factory.intakeUnavailable", { note: factory.intake.note })}
+        </p>
+      ) : null}
+
+      <FactoryHealthCard health={factory.health} />
+    </section>
   );
 }
 
@@ -347,6 +611,8 @@ export function AgentLoopPanel() {
         </Card>
       ) : (
         <>
+          <FactorySection factory={data.factory} />
+
           <section className="space-y-3" aria-labelledby="agent-loop-lanes">
             <h2 id="agent-loop-lanes" className="text-lg font-semibold">
               {t("agentLoop.lanesTitle")}
