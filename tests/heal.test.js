@@ -373,15 +373,20 @@ test("store: item dedupe, corrupt-line quarantine, redaction, retention", () => 
 test("observe mode records samples only; report computes HHI + top driver", () => {
   const ctx = tempProject();
   try {
+    // The CLI reads the wall clock, so anchor the samples to real time (not a
+    // fixed NOW): a fixed date ages out of the 2×window baseline once 28 days
+    // pass (the report then has no baseline and HHI is unobserved).
+    const now = Date.now();
+    const at = (days) => new Date(now - days * DAY).toISOString();
     fs.mkdirSync(path.join(ctx.root, ".agents", "qa-runs", "nightly"), { recursive: true });
     fs.writeFileSync(
       path.join(ctx.root, ".agents", "qa-runs", "nightly", "latest.json"),
-      JSON.stringify({ stamp: new Date(NOW - 1000).toISOString(), ok: true })
+      JSON.stringify({ stamp: at(0.01), ok: true })
     );
-    sample(ctx, "gate_pass_rate", 0.8, new Date(NOW - 15 * DAY).toISOString());
-    sample(ctx, "gate_pass_rate", 0.9, new Date(NOW - 1000).toISOString());
-    sample(ctx, "drift_count", 1, new Date(NOW - 15 * DAY).toISOString(), "doctor");
-    sample(ctx, "drift_count", 0, new Date(NOW - 1000).toISOString(), "doctor");
+    sample(ctx, "gate_pass_rate", 0.8, at(15));
+    sample(ctx, "gate_pass_rate", 0.9, at(0.01));
+    sample(ctx, "drift_count", 1, at(15), "doctor");
+    sample(ctx, "drift_count", 0, at(0.01), "doctor");
 
     const run = runCli(ctx, ["run", "--json"]);
     assert.equal(run.status, 0, run.stderr);
