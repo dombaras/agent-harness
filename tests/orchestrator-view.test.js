@@ -2,6 +2,7 @@
 /* F-133 — pure factory view model: stations, attention, health, rendering. */
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("fs");
 const path = require("path");
 
 const view = require(path.join(__dirname, "..", "templates", "scripts", "qa", "factory-view"));
@@ -161,4 +162,11 @@ test("empty, partial and error sources render truthfully", () => {
   assert.match(errorText, /retry:/);
   assert.match(errorText, /stale/i);
   assert.doesNotMatch(errorText, ANSI);
+});
+
+test("deployed factory view copy is byte-identical to the template", () => {
+  const root = path.resolve(__dirname, "..");
+  const a = fs.readFileSync(path.join(root, "templates/scripts/qa/factory-view.js"), "utf8");
+  const b = fs.readFileSync(path.join(root, "scripts/qa/factory-view.js"), "utf8");
+  assert.equal(a, b);
 });
