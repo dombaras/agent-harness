@@ -250,6 +250,8 @@ failed phase that did not land. The decision core
 (`scripts/qa/run-loop.js`) is pure and unit-tested; `--dry-run` prints the phase
 plan.
 
+Factory view: `node scripts/orchestrator.js view [--json] [--watch]`.
+
 ## Dual-CLI coexistence (`opencode` + Antigravity `agy`)
 
 Since `v0.7.0`, harness-managed repositories support **OpenCode CLI** and **Antigravity CLI (`agy` + Gemini AI Pro)** side by side, sharing the same worktrees, `.serve/sessions/` leases, `serve.js` ownership, checkpoints, and board:

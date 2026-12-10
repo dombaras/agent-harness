@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- F-133: add the read-only orchestrator factory view with `node scripts/orchestrator.js view [--json] [--watch]`.
+
 ## 0.9.17 — 2026-12-09
 
 - F-131: the orchestrator now runs a feature's full lifecycle instead of stopping at enqueue. `take` claims the board row, creates or reuses the worktree, scaffolds the doc chain, writes the handoff and journals a `design` job; `advance` binds the pure `nextPhase` decision to real artifacts and creates the next phase job (or names the exact missing artifact/approval); persona-scoped design workers author intent → scope (high risk) → plan → QA plan with `opencode --agent`; verification is deterministic (`npm run <gate>`); `land` hands a green change to the single lander and queues a UAT deploy; `run` is a bounded, resumable advance→admit→work→land→deploy loop; `deploy` refuses anything but UAT and pauses on hygiene failure. High-risk plans require an explicit `approve --kind plan`. Coverage in `tests/orchestrator-lifecycle.test.js` (take/check/advance/approval/dry-run/production refusal/persona scoping/idempotency), wired into `test:orchestrator`.

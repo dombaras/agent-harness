@@ -30,6 +30,7 @@ const store = require("./qa/orchestrator-store");
 const capacityLib = require("./qa/capacity-lib");
 const worker = require("./qa/orchestrator-worker");
 const featureScaffold = require("./qa/feature-scaffold");
+const factoryView = require("./qa/factory-view");
 
 const LAND_TTL_MS = 2 * 60 * 60 * 1000;
 const ENV_FLAG = "AGENT_HARNESS_ORCHESTRATOR";
@@ -119,6 +120,25 @@ function boardRows(root) {
   }
 }
 
+/* Board read with an explicit status. `boardRows` collapses a read failure to
+ * `[]`, which would render an unreadable board as an empty factory; the view
+ * must tell those apart, so it asks for `ok` separately. */
+function readBoard(root) {
+  try {
+    const r = spawnSync(process.execPath, [path.join(root, "scripts", "backlog.js"), "list", "--json"], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    if (r.status !== 0 || !r.stdout) return { rows: [], ok: false };
+    const doc = parseBoardOutput(r.stdout);
+    if (!doc) return { rows: [], ok: false };
+    return { rows: boardLib.parseBoardList(doc), ok: true };
+  } catch {
+    return { rows: [], ok: false };
+  }
+}
+
 function capacityContext(root, pending) {
   try {
     const sample = capacityLib.sample(root);
@@ -159,6 +179,7 @@ function usage() {
     "orchestrator — resource-aware parallel feature control plane (F-068)\n\n" +
       "  plan [--json]                 dry-run: phase pipeline for board rows\n" +
       "  status [--json]               queue, lander lease, pause, capacity\n" +
+      "  view [--json] [--watch]       read-only factory board: stations, attention, 7d health\n" +
       "  why <id|feature> [--json]     one reason code + sentence\n" +
       "  take --feature <id> [--worktree path] [--slug s] [--risk low|high]\n" +
       "                                 claim the row, create worktree, scaffold docs, enqueue design\n" +
@@ -205,6 +226,7 @@ function parseArgs(argv) {
     else if (a === "--max-steps") args.maxSteps = Number(argv[++i]);
     else if (a === "--unattended") args.unattended = true;
     else if (a === "--json") args.json = true;
+    else if (a === "--watch") args.watch = true;
     else if (a === "--dry-run") args.dryRun = true;
     else if (a === "--help" || a === "-h") args.help = true;
     else args._.push(a);
@@ -229,6 +251,51 @@ function cmdPlan(root, args) {
   }
   if (!planned.length) console.log("  (no non-archived board rows visible)");
   return 0;
+}
+
+/* Read-only factory view. Every source is read through the store's read paths;
+ * the builder never writes, so `view` is safe to run while the factory works. */
+function viewSnapshot(root, now) {
+  const state = store.readState(root);
+  const board = readBoard(root);
+  const rec = store.readLandLock(root);
+  const status = rec ? store.landLockStatus(rec, { now }) : null;
+  return factoryView.buildView({
+    rows: board.rows,
+    jobs: Object.values(state.jobs),
+    pause: state.paused,
+    approvals: state.approvals,
+    landLock: rec ? { ...rec, live: status.live, status } : null,
+    events: store.readEvents(root),
+    cost: null,
+    now,
+    sources: { board: board.ok ? "ok" : "error" },
+  });
+}
+
+function cmdView(root, args) {
+  if (args.watch) return watchView(root, args);
+  const view = viewSnapshot(root, Date.now());
+  if (args.json) console.log(JSON.stringify(view, null, 2));
+  else console.log(factoryView.render(view, { ansi: true }));
+  return 0;
+}
+
+function watchView(root, args) {
+  const draw = () => {
+    const view = viewSnapshot(root, Date.now());
+    if (args.json) console.log(JSON.stringify(view));
+    else process.stdout.write("\u001b[2J\u001b[H" + factoryView.render(view, { ansi: true }) + "\n");
+  };
+  draw();
+  const timer = setInterval(draw, 2000);
+  const stop = () => {
+    clearInterval(timer);
+    process.exit(0);
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  return new Promise(() => {});
 }
 
 function cmdStatus(root, args) {
@@ -1343,6 +1410,8 @@ async function main() {
       return cmdPlan(root, args);
     case "status":
       return cmdStatus(root, args);
+    case "view":
+      return cmdView(root, args);
     case "why":
       return cmdWhy(root, args);
     case "take":
@@ -1404,6 +1473,8 @@ module.exports = {
   ensureWorktree,
   parseBoardOutput,
   boardRows,
+  readBoard,
+  cmdView,
   chooseLandJob,
   advanceOnce,
   deployEnabled,
