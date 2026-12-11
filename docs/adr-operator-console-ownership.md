@@ -100,9 +100,9 @@ product-specific and must stay in LibraryOS.
    `.agents/features/` (docs), preserving the merge parent. **Done (F-135).**
 3. Port the console into `services/board` with a local token gate and project
    root resolution; keep the pure readers (`agent-loop-factory`, testing-health,
-   backlog-view) and their tests. **Partly done (F-135):** readers, tests, token
-   gate, root registry, `/console` shell, and reader/control APIs shipped; the
-   rich React panels remain in `console-src` and are tracked as **F-136**.
+   backlog-view) and their tests. **Done (F-136):** the rich panels, cookie-gated
+   board APIs, and the token-entry cookie flow are implemented; the token-entry
+   round trip remains a manual browser check in the QA plan.
 4. Delete the moved paths from LibraryOS in a forward commit, remove the
    sidebar entries, and point at the console URL. **Pending — LibraryOS repo.**
 5. Verify: harness `test:quick`/`test:board` + console tests; LibraryOS

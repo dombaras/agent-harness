@@ -75,6 +75,17 @@ a { color: inherit; }
 .c-nav button[aria-current="page"] { background: var(--c-primary); color: var(--c-primary-fg); }
 
 .c-topbar-actions { margin-inline-start: auto; display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--c-muted); }
+.c-linkbtn {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.c-linkbtn:hover { color: var(--c-fg); }
 
 .c-main { max-width: 1180px; margin: 0 auto; padding: 24px 20px 64px; }
 

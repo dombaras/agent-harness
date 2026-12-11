@@ -50,6 +50,12 @@ Reuse the existing `board.ts` commands and reader APIs; add only console-scoped
 route handlers that change the auth transport (cookie) while delegating to the
 same commands. Do not invent product APIs.
 
+**Decision (orchestrator):** keep the new `/api/console/*` board routes isolated
+over a cookie-gated `lib/console-http.ts` wrapper; do **not** generalize
+`requireProject`/`handleWrite` to accept console cookies. The board API's
+existing bearer contract and its tests stay untouched, and the console gate
+remains a single auditable surface.
+
 | Operator action | Endpoint | Backing code |
 |---|---|---|
 | Queue row | `POST /api/console/items/[id]/queue` (new) | `board.queue()` |
@@ -91,8 +97,11 @@ same commands. Do not invent product APIs.
   validation (status-transition rules, priority enum, epic key, dependency cycle,
   ID regex); the console adds no bypass path.
 - `board_token` cookie: `HttpOnly` (client JS can't read it), `SameSite=Strict`
-  (CSRF hardening for the local surface), path-scoped to `/console`; never stored
-  in `localStorage`. Local-only bind (`127.0.0.1`) remains the deployment posture.
+  (CSRF hardening for the local surface), `Path=/` so the browser sends it to
+  both `/console` and `/api/console/*` (a `/console`-only path would silently
+  strip the cookie from every panel fetch), `Secure` only when the console is
+  served over HTTPS; never stored in `localStorage`. Local-only bind
+  (`127.0.0.1`) remains the deployment posture.
 
 ## 5. File layout, port vs. delete, rollout
 

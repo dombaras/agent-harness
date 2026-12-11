@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
+import { setToken } from "@/app/console/actions";
 import { ConsoleShell } from "@/components/console/ConsoleShell";
 import { S } from "@/components/console/strings";
 import { projectForToken } from "@/lib/console-auth";
@@ -7,12 +9,16 @@ import { projectRoot } from "@/lib/projects";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
+const TOKEN_COOKIE = "board_token";
+
+/** Token entry: the form posts to a server action that exchanges the raw token
+ *  for the HttpOnly `board_token` cookie, so the secret never stays in the URL. */
 function TokenForm() {
   return (
-    <main className="c-gate" style={{ margin: "72px auto" }}>
+    <main className="c-gate">
       <h1 style={{ fontSize: 22 }}>{S.shell.tokenTitle}</h1>
       <p className="c-muted">{S.shell.tokenBody}</p>
-      <form method="get" action="/console">
+      <form action={setToken}>
         <input
           className="c-input"
           name="token"
@@ -20,6 +26,7 @@ function TokenForm() {
           placeholder={S.shell.tokenPlaceholder}
           autoComplete="off"
           aria-label={S.shell.tokenPlaceholder}
+          required
         />
         <button className="c-btn" type="submit">
           {S.shell.tokenOpen}
@@ -41,15 +48,20 @@ function Notice({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-export default async function ConsolePage({ searchParams }: { searchParams: Promise<{ token?: string }> }) {
-  const { token } = await searchParams;
-  if (!token) return <TokenForm />;
-
+export default async function ConsolePage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
+  const token = (await cookies()).get(TOKEN_COOKIE)?.value;
   const project = projectForToken(token);
-  if (!project) return <Notice title={S.shell.unknownToken} detail={S.shell.unknownTokenDetail} />;
+
+  if (!project) {
+    if (error === "unknown-token") {
+      return <Notice title={S.shell.unknownToken} detail={S.shell.unknownTokenDetail} />;
+    }
+    return <TokenForm />;
+  }
 
   const root = projectRoot(project);
   if (!root) return <Notice title={S.shell.noRoot} detail={S.shell.noRootDetail} />;
 
-  return <ConsoleShell token={token} project={project} root={root} />;
+  return <ConsoleShell project={project} root={root} />;
 }

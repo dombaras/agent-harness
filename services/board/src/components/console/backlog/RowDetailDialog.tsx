@@ -78,6 +78,16 @@ export function RowDetailBody({ row, epics, related, onAction, onArchive, onFree
       ) : null}
 
       <div className="c-row">
+        {row.kind === "archive" ? (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void onAction({ action: "reopen", id: row.id, priority: row.priority })}
+          >
+            <Icon name="history" />
+            {t.reopenAction}
+          </Button>
+        ) : null}
         {row.kind === "open" ? (
           <Button size="sm" onClick={() => void onAction({ action: "queue", id: row.id })}>
             <Icon name="arrow-right" />

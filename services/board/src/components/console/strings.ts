@@ -67,6 +67,7 @@ export const S = {
     closedNote: "Closed note",
     why: "Why freeze",
     reopen: "Reopen condition",
+    reopenAction: "Reopen",
     relatedItems: "More in {epic}",
     handoff: "Handoff",
     searchPlaceholder: "Search id, task, evidence…",

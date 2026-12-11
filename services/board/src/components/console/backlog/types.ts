@@ -3,7 +3,7 @@
 export type { BacklogBoard } from "@/lib/types";
 
 export type BoardAction = {
-  action: "add" | "take" | "queue" | "archive" | "freeze" | "priority" | "epic";
+  action: "add" | "take" | "queue" | "archive" | "freeze" | "reopen" | "priority" | "epic";
   id?: string;
   priority?: string;
   task?: string;

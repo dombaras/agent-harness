@@ -419,7 +419,7 @@ function FactorySection({ factory }: { factory: FactoryView }) {
   );
 }
 
-export function AgentLoopPanel({ token }: { token: string }) {
+export function AgentLoopPanel() {
   const t = S.agentLoop;
   const [data, setData] = useState<AgentLoopResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -431,7 +431,7 @@ export function AgentLoopPanel({ token }: { token: string }) {
     async (background = false) => {
       if (!background) setLoading(true);
       try {
-        const response = await consoleFetch(token, "/api/console/agent-loop");
+        const response = await consoleFetch("/api/console/agent-loop");
         const payload = await readJson<AgentLoopResponse>(response);
         setData(payload);
         setError(null);
@@ -442,7 +442,7 @@ export function AgentLoopPanel({ token }: { token: string }) {
         setRefreshing(false);
       }
     },
-    [token, t.loadFailed],
+    [t.loadFailed],
   );
 
   useEffect(() => {
@@ -469,7 +469,7 @@ export function AgentLoopPanel({ token }: { token: string }) {
     }
     setBusy(control.key);
     try {
-      const response = await consoleFetch(token, "/api/console/agent-loop/actions", {
+      const response = await consoleFetch("/api/console/agent-loop/actions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: control.key }),

@@ -9,12 +9,14 @@ export function ArchiveDialog({
   id,
   task,
   open,
+  busy = false,
   onOpenChange,
   onAction,
 }: {
   id: string;
   task: string;
   open: boolean;
+  busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onAction: ActionFn;
 }) {
@@ -53,7 +55,9 @@ export function ArchiveDialog({
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           {t.cancel}
         </Button>
-        <Button onClick={() => void submit()}>{t.archive}</Button>
+        <Button onClick={() => void submit()} disabled={busy}>
+          {t.archive}
+        </Button>
       </div>
     </Dialog>
   );

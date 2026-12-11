@@ -8,11 +8,13 @@ import type { ActionFn, BacklogBoard } from "./types";
 export function AddDialog({
   epics,
   open,
+  busy = false,
   onOpenChange,
   onAction,
 }: {
   epics: BacklogBoard["epics"];
   open: boolean;
+  busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onAction: ActionFn;
 }) {
@@ -81,7 +83,7 @@ export function AddDialog({
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           {t.cancel}
         </Button>
-        <Button onClick={() => void submit()} disabled={!task.trim()}>
+        <Button onClick={() => void submit()} disabled={!task.trim() || busy}>
           {t.add}
         </Button>
       </div>

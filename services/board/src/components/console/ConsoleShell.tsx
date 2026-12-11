@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { clearToken } from "@/app/console/actions";
 import { DevelopmentPanel } from "@/components/console/DevelopmentPanel";
 import { AgentLoopPanel } from "@/components/console/agent-loop/AgentLoopPanel";
 import { TestingHealthPanel } from "@/components/console/testing/TestingHealthPanel";
@@ -19,30 +20,28 @@ const TABS: { id: View; label: string }[] = [
   { id: "loop", label: S.shell.tabs.loop },
 ];
 
-/** Client shell for `/console`: one project, three views over the same token.
- *  The token arrives from the server page (already validated) and travels as a
- *  bearer header on every console/board API call. */
-export function ConsoleShell({ token, project, root }: { token: string; project: string; root: string }) {
+/** Client shell for `/console`: one project, three views over the same cookie.
+ *  The server page already validated the token and set the HttpOnly
+ *  `board_token` cookie; `project`/`root` are display values only, and every
+ *  panel fetch is same-origin so the cookie travels implicitly. */
+export function ConsoleShell({ project, root }: { project: string; root: string }) {
   const [view, setView] = useState<View>("board");
   const [board, setBoard] = useState<BacklogBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const loadBoard = useCallback(
-    async (background = false) => {
-      if (!background) setLoading(true);
-      try {
-        const response = await consoleFetch(token, "/api/board");
-        setBoard(await readJson<BacklogBoard>(response));
-        setError(null);
-      } catch (caught) {
-        setError(caught instanceof Error ? caught.message : S.shell.boardLoadFailed);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [token],
-  );
+  const loadBoard = useCallback(async (background = false) => {
+    if (!background) setLoading(true);
+    try {
+      const response = await consoleFetch("/api/console/board");
+      setBoard(await readJson<BacklogBoard>(response));
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : S.shell.boardLoadFailed);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const initial = window.setTimeout(() => void loadBoard(false), 0);
@@ -61,7 +60,7 @@ export function ConsoleShell({ token, project, root }: { token: string; project:
   const onAction = async (payload: BoardAction): Promise<boolean> => {
     if (!payload.id) throw new Error("That row has no id.");
     const { action, id, ...rest } = payload;
-    const response = await consoleFetch(token, `/api/items/${encodeURIComponent(id)}/${action}`, {
+    const response = await consoleFetch(`/api/console/items/${encodeURIComponent(id)}/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(rest),
@@ -71,7 +70,7 @@ export function ConsoleShell({ token, project, root }: { token: string; project:
   };
 
   const onCreate = async (payload: BoardAction) => {
-    const response = await consoleFetch(token, "/api/items", {
+    const response = await consoleFetch("/api/console/items", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -100,7 +99,11 @@ export function ConsoleShell({ token, project, root }: { token: string; project:
           ))}
         </nav>
         <div className="c-topbar-actions">
-          <a href="/console">{S.shell.switchToken}</a>
+          <form action={clearToken}>
+            <button className="c-linkbtn" type="submit">
+              {S.shell.switchToken}
+            </button>
+          </form>
         </div>
       </header>
 
@@ -115,8 +118,8 @@ export function ConsoleShell({ token, project, root }: { token: string; project:
             onCreate={onCreate}
           />
         ) : null}
-        {view === "testing" ? <TestingHealthPanel token={token} /> : null}
-        {view === "loop" ? <AgentLoopPanel token={token} /> : null}
+        {view === "testing" ? <TestingHealthPanel /> : null}
+        {view === "loop" ? <AgentLoopPanel /> : null}
       </main>
 
       <Toaster />

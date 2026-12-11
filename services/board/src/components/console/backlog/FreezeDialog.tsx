@@ -9,12 +9,14 @@ export function FreezeDialog({
   id,
   task,
   open,
+  busy = false,
   onOpenChange,
   onAction,
 }: {
   id: string;
   task: string;
   open: boolean;
+  busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onAction: ActionFn;
 }) {
@@ -51,7 +53,7 @@ export function FreezeDialog({
         <Button variant="outline" onClick={() => onOpenChange(false)}>
           {t.cancel}
         </Button>
-        <Button onClick={() => void submit()} disabled={!why.trim() || !reopen.trim()}>
+        <Button onClick={() => void submit()} disabled={!why.trim() || !reopen.trim() || busy}>
           {t.freeze}
         </Button>
       </div>

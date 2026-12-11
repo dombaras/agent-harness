@@ -19,7 +19,7 @@ function SummaryStat({ label, value }: { label: string; value: string | number }
   );
 }
 
-export function TestingHealthPanel({ token }: { token: string }) {
+export function TestingHealthPanel() {
   const t = S.testingHealth;
   const [data, setData] = useState<TestingHealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -30,7 +30,7 @@ export function TestingHealthPanel({ token }: { token: string }) {
     async (background = false) => {
       if (!background) setLoading(true);
       try {
-        const response = await consoleFetch(token, "/api/console/testing-health");
+        const response = await consoleFetch("/api/console/testing-health");
         const payload = await readJson<TestingHealthResponse>(response);
         setData(payload);
         setError(null);
@@ -41,7 +41,7 @@ export function TestingHealthPanel({ token }: { token: string }) {
         setRefreshing(false);
       }
     },
-    [token, t.loadFailed],
+    [t.loadFailed],
   );
 
   useEffect(() => {

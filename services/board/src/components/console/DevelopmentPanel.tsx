@@ -78,7 +78,19 @@ function EmptyColumn({ children }: { children: ReactNode }) {
   return <p className="c-muted c-small" style={{ margin: 0, padding: "20px 8px", textAlign: "center" }}>{children}</p>;
 }
 
-function OpenRow({ row, menu, onOpen, onQueue }: { row: TriageRow; menu: ReactNode; onOpen: () => void; onQueue: () => void }) {
+function OpenRow({
+  row,
+  menu,
+  onOpen,
+  onQueue,
+  busy,
+}: {
+  row: TriageRow;
+  menu: ReactNode;
+  onOpen: () => void;
+  onQueue: () => void;
+  busy: boolean;
+}) {
   const t = S.development;
   return (
     <div className="c-rowitem">
@@ -87,7 +99,7 @@ function OpenRow({ row, menu, onOpen, onQueue }: { row: TriageRow; menu: ReactNo
         <p className="c-rowitem-task c-truncate">{row.task}</p>
       </button>
       {menu}
-      <Button size="sm" variant="outline" onClick={onQueue}>
+      <Button size="sm" variant="outline" onClick={onQueue} disabled={busy}>
         <Icon name="arrow-right" />
         {t.queue}
       </Button>
@@ -129,6 +141,7 @@ export function DevelopmentPanel({
   >(null);
   const [options, setOptions] = useState<TriageOptions>(EMPTY_OPTIONS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const rawRecents = useSyncExternalStore(subscribeRecents, readRecents, () => "");
   const recents = useMemo(() => parseRecent(rawRecents), [rawRecents]);
 
@@ -141,7 +154,11 @@ export function DevelopmentPanel({
     }
   };
 
+  /* One in-flight mutation at a time: row commands are idempotent, but the
+   * guard keeps a double-click from firing two POSTs (and two toasts). */
   const action = async (payload: BoardAction): Promise<boolean> => {
+    if (busy) return false;
+    setBusy(true);
     try {
       await onAction(payload);
       toast.success(t.saved);
@@ -149,10 +166,14 @@ export function DevelopmentPanel({
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : t.saveFailed);
       return false;
+    } finally {
+      setBusy(false);
     }
   };
 
   const add = async (payload: BoardAction): Promise<boolean> => {
+    if (busy) return false;
+    setBusy(true);
     try {
       await onCreate(payload);
       toast.success(t.saved);
@@ -160,6 +181,8 @@ export function DevelopmentPanel({
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : t.saveFailed);
       return false;
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -196,7 +219,7 @@ export function DevelopmentPanel({
           <p>{t.empty}</p>
         </div>
         <div>
-          <Button onClick={() => setDialog({ kind: "add" })}>
+          <Button onClick={() => setDialog({ kind: "add" })} disabled={busy}>
             <Icon name="plus" />
             {t.add}
           </Button>
@@ -225,7 +248,7 @@ export function DevelopmentPanel({
           <Icon name="list" />
           {t.subtitle}
         </span>
-        <Button size="sm" onClick={() => setDialog({ kind: "add" })}>
+        <Button size="sm" onClick={() => setDialog({ kind: "add" })} disabled={busy}>
           <Icon name="plus" />
           {t.add}
         </Button>
@@ -260,6 +283,7 @@ export function DevelopmentPanel({
                 <OpenRow
                   key={row.id}
                   row={row}
+                  busy={busy}
                   onOpen={() => openRow(row.id)}
                   onQueue={() => void action({ action: "queue", id: row.id })}
                   menu={
@@ -294,6 +318,7 @@ export function DevelopmentPanel({
                   action={
                     <Button
                       size="sm"
+                      disabled={busy}
                       onClick={() =>
                         void action({ action: "take", id: row.id, handoff: `.agents/handoffs/${row.id}.md` })
                       }
@@ -316,7 +341,7 @@ export function DevelopmentPanel({
                   row={row}
                   onOpen={() => openRow(row.id)}
                   action={
-                    <Button size="sm" variant="outline" onClick={() => openArchive(row)}>
+                    <Button size="sm" variant="outline" onClick={() => openArchive(row)} disabled={busy}>
                       <Icon name="check" />
                       {t.done}
                     </Button>
@@ -378,7 +403,7 @@ export function DevelopmentPanel({
                 >
                   <strong className="c-small">{row.task}</strong>
                 </button>
-                <Button size="sm" variant="ghost" onClick={() => openArchive(row)}>
+                <Button size="sm" variant="ghost" onClick={() => openArchive(row)} disabled={busy}>
                   <Icon name="check" />
                   {t.archive}
                 </Button>
@@ -430,6 +455,7 @@ export function DevelopmentPanel({
       <AddDialog
         epics={board.epics}
         open={dialog?.kind === "add"}
+        busy={busy}
         onOpenChange={() => setDialog(null)}
         onAction={add}
       />
@@ -437,6 +463,7 @@ export function DevelopmentPanel({
         id={dialog?.kind === "archive" ? dialog.id : ""}
         task={dialog?.kind === "archive" ? dialog.task : ""}
         open={dialog?.kind === "archive"}
+        busy={busy}
         onOpenChange={() => setDialog(null)}
         onAction={action}
       />
@@ -444,6 +471,7 @@ export function DevelopmentPanel({
         id={dialog?.kind === "freeze" ? dialog.id : ""}
         task={dialog?.kind === "freeze" ? dialog.task : ""}
         open={dialog?.kind === "freeze"}
+        busy={busy}
         onOpenChange={() => setDialog(null)}
         onAction={action}
       />

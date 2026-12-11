@@ -1,12 +1,10 @@
 "use client";
 
-/** Token-aware fetch for the console's own APIs (F-136). The console token is
- *  the same harness token the board API trusts; it travels as a bearer header
- *  so no cookie or product session is involved. */
-export function consoleFetch(token: string, path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  return fetch(path, { ...init, cache: "no-store", headers });
+/** Credentialed fetch for the console's own APIs (F-136). The console token
+ *  travels as the HttpOnly `board_token` cookie, so every call is same-origin
+ *  and sends cookies implicitly — the client never handles the raw token. */
+export function consoleFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(path, { ...init, cache: "no-store", credentials: "same-origin" });
 }
 
 export async function readJson<T>(response: Response): Promise<T> {
