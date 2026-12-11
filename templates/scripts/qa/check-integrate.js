@@ -9,8 +9,15 @@
  * tracking branch. On "behind", it fails with the exact rebase + re-gate
  * sequence; on a dirty tree it warns that rebasing needs a clean tree.
  *
- * Exit 0 unless the branch is provably behind its upstream. Skipped outside a
- * git repo / with no upstream configured.
+ * In the harness's own repo it also enforces the version bump: a branch that
+ * changes `bin/` or `templates/` must carry a `package.json` version newer than
+ * the integration target's. This is the landing-path twin of the unit guard in
+ * `tests/agent-harness.test.js`, which cannot see a change once it is on `main`
+ * (`origin/main..HEAD` is empty there).
+ *
+ * Exit 0 unless the branch is provably behind its upstream or a harness change
+ * missed its version bump. Skipped outside a git repo / with no upstream
+ * configured.
  */
 const fs = require("fs");
 const path = require("path");
@@ -34,6 +41,71 @@ function insideGitRepo() {
 function dirtyFiles() {
   const out = git(["status", "--porcelain"]) || "";
   return out.split(/\r?\n/).filter(Boolean);
+}
+
+function readPackageJson(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (_) {
+    return null;
+  }
+}
+
+function packageJsonAt(ref) {
+  const raw = git(["show", `${ref}:package.json`]);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return null;
+  }
+}
+
+// Numeric semver compare (major.minor.patch), matching bin/agent-harness.js.
+function compareVersions(a, b) {
+  const pa = String(a || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "0").split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1;
+  }
+  return 0;
+}
+
+const HARNESS_PREFIXES = ["bin/", "templates/"];
+
+function isHarnessPath(file) {
+  return HARNESS_PREFIXES.some((prefix) => file.startsWith(prefix));
+}
+
+/* Harness-owned files changed on this branch: committed since the upstream,
+ * plus working-tree edits and untracked files (a new templates/ script is a
+ * harness change before `git add`). */
+function changedHarnessPaths(upstream) {
+  const paths = (args) =>
+    (git(args) || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const all = [
+    ...paths(["diff", "--name-only", `${upstream}..HEAD`]),
+    ...paths(["diff", "HEAD", "--name-only"]),
+    ...paths(["ls-files", "--others", "--exclude-standard"]),
+  ];
+  return [...new Set(all)].filter(isHarnessPath);
+}
+
+/* The harness's own package only: target projects must not be forced to bump
+ * their app version because a shipped script changed. Returns null when the
+ * bump is fine (or not applicable). */
+function versionBumpFailure(upstream) {
+  const pkg = readPackageJson(path.join(root, "package.json"));
+  if (!pkg || pkg.name !== "opencode-agent-harness") return null;
+  const changed = changedHarnessPaths(upstream);
+  if (!changed.length) return null;
+  const base = packageJsonAt(upstream);
+  const baseVersion = base && base.version;
+  if (baseVersion && pkg.version && compareVersions(pkg.version, baseVersion) > 0) return null;
+  return { version: pkg.version || "(missing)", baseVersion: baseVersion || "(unknown)", changed };
 }
 
 console.log("integrate gate \u2014 rebase onto main before pushing, so conflicts surface early");
@@ -89,6 +161,21 @@ if (behind > 0) {
   );
   if (dirty) console.log("    \u26a0 working tree is dirty \u2014 commit or stash before rebasing");
   console.log(`\nRESULT: 1 FAILURE \u2014 rebase ${upstream} before push`);
+  process.exit(1);
+}
+
+const bump = versionBumpFailure(upstream);
+if (bump) {
+  const shown = bump.changed.slice(0, 5).join(", ");
+  const more = bump.changed.length > 5 ? ` (+${bump.changed.length - 5} more)` : "";
+  console.log(
+    `  \u2717 harness files changed (${shown}${more}) but package.json is ${bump.version}, ` +
+      `not newer than ${upstream}'s ${bump.baseVersion}`
+  );
+  console.log(
+    "    bump package.json and move the CHANGELOG Unreleased entries into the new version section, then commit"
+  );
+  console.log("\nRESULT: 1 FAILURE \u2014 bump the harness version before push");
   process.exit(1);
 }
 
