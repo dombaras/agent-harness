@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.20 — 2026-12-11
+
+- F-155: `orchestrator take` now accepts its own intake. The clean-worktree precondition ignores only the feature docs, QA-plan stub and handoff that take itself writes, and reports untracked files individually (`--untracked-files=all`) so a brand-new docs tree is not mistaken for pre-existing dirt. The board row is claimed only after validation passes, and a refusal writes its reason to stderr so the console's 422 shows the real cause instead of a generic message. This fixes every real take failing on a tracked `.agents/` tree (reproduced on LibraryOS F-397: exit 2, `working tree is not clean (3 path(s))`, row left In progress with no job). Coverage: `tests/orchestrator-lifecycle.test.js` (tracked `.agents/`, unrelated dirt still blocks, no claim on refusal, success on retry) plus a byte-identical deployed-copy assertion.
+
 ## 0.9.18 — 2026-12-11
 
 - F-152: the harness now enforces its own version bump on the landing path. `test:integrate` (the default `finalize`/`ship` gate) reads the branch diff against `origin/main`, and when `bin/` or `templates/` changed it requires a strictly newer `package.json` version; the failure names the changed files and the exact fix. This closes the gap where the unit guard in `tests/agent-harness.test.js` passed on `main` because `origin/main..HEAD` is empty there, so F-146/F-147/F-148/F-150 landed while npm, the `v0.9.17` tag, and deployed `.harness.json` files stayed put. Coverage: `tests/version-bump-gate.test.js`; the deployed `scripts/qa/check-integrate.js` copy is byte-identical.

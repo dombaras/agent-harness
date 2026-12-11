@@ -365,9 +365,26 @@ function validateEnqueue(root, id, args = {}, opts = {}) {
   const phase = opts.phase || args.phase || "implement";
   const design = phase === "design";
   const failures = [];
-  const dirty = git(worktree, ["status", "--porcelain", "--untracked-files=normal"]);
+  /* Intake writes the feature docs before the design job exists, so take must
+   * not flag those same paths as pre-existing dirt. Everything else counts. */
+  const ignore = (opts.ignore || []).map(lib.normalizePath).filter(Boolean);
+  const ignored = (p) =>
+    ignore.some((glob) => {
+      const base = glob.endsWith("/**") ? glob.slice(0, -3) : null;
+      return Boolean(base && (p === base || p.startsWith(base + "/"))) || lib.globMatches(glob, p);
+    });
+  /* `all` (not `normal`) so a brand-new docs tree reports each file instead of
+   * one collapsed parent directory the ignore globs cannot attribute. */
+  const dirty = git(worktree, ["status", "--porcelain", "--untracked-files=all"]);
+  const dirtyPaths = dirty.ok
+    ? dirty.out
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => lib.normalizePath(line.slice(3).replace(/^"|"$/g, "")))
+        .filter((p) => p && !ignored(p))
+    : [];
   if (!dirty.ok) failures.push(`not a git checkout: ${worktree}`);
-  else if (dirty.out) failures.push(`working tree is not clean (${dirty.out.split(/\r?\n/).length} path(s))`);
+  else if (dirtyPaths.length) failures.push(`working tree is not clean (${dirtyPaths.length} path(s))`);
   if (!git(worktree, ["rev-parse", "--verify", "HEAD"]).ok) failures.push("no commit on HEAD");
   if (!handoffFor(worktree, id)) failures.push(`missing handoff .agents/handoffs/${id}.md`);
   if (!design && !qaPlanFor(worktree, id)) failures.push(`missing QA plan .agents/qa-plans/${id}.md`);
@@ -673,13 +690,19 @@ function cmdTake(root, args) {
   }
   featureScaffold.scaffold(wt.path, { id, slug, title: args.title || row.task || "", risk, kind });
   const handoff = writeHandoff(wt.path, id);
-  const claim = claimRow(root, id);
-  if (!claim.ok) console.error(`orchestrator take: board claim failed (${claim.code})${claim.reason ? ` — ${claim.reason}` : ""}; continuing.`);
-  const validation = validateEnqueue(root, id, { owns: docsOwned.join(",") }, { worktree: wt.path, phase: "design" });
+  const validation = validateEnqueue(
+    root,
+    id,
+    { owns: docsOwned.join(",") },
+    { worktree: wt.path, phase: "design", ignore: docsOwned }
+  );
   if (validation.failures.length) {
+    console.error(`orchestrator take: ${validation.failures.join("; ")}.`);
     print({ taken: false, feature: id, worktree: wt.path, failures: validation.failures }, args.json);
     return 2;
   }
+  const claim = claimRow(root, id);
+  if (!claim.ok) console.error(`orchestrator take: board claim failed (${claim.code})${claim.reason ? ` — ${claim.reason}` : ""}; continuing.`);
   const baseSha = git(wt.path, ["rev-parse", "HEAD"]).out;
   const { job, created } = store.createJob(
     root,

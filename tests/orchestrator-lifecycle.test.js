@@ -73,6 +73,48 @@ test("take claims the row, scaffolds docs, writes the handoff and journals a des
   }
 });
 
+test("take ignores its own intake docs in a tracked worktree and claims only after validation", () => {
+  const dir = repo();
+  /* The shared fixture hides .agents/ from git; real checkouts track it, so the
+   * scaffolded docs surface as untracked dirt unless take accounts for them. */
+  fs.writeFileSync(path.join(dir, ".gitignore"), ".serve/\nscripts/backlog.js\n");
+  enable(dir);
+  fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "scripts", "backlog.js"),
+    `const fs = require("fs");
+const cmd = process.argv[2];
+if (cmd === "list") console.log(JSON.stringify({ open: [{ id: "F-1", priority: "P2", task: "one" }] }));
+else if (cmd === "take") fs.appendFileSync(".claim.log", process.argv[3] + "\\n");
+else process.exit(0);`
+  );
+  spawnSync("git", ["add", ".gitignore", ".agents/orchestrator.json"], { cwd: dir });
+  spawnSync("git", ["commit", "-qm", "track .agents"], { cwd: dir });
+
+  fs.writeFileSync(path.join(dir, "stray.txt"), "x");
+  const refused = run(dir, ["take", "--feature", "F-1", "--worktree", dir, "--json"]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /working tree is not clean/);
+  assert.deepEqual(JSON.parse(refused.stdout).failures, ["working tree is not clean (1 path(s))"]);
+  assert.equal(fs.existsSync(path.join(dir, ".claim.log")), false, "no claim before validation");
+
+  fs.rmSync(path.join(dir, "stray.txt"));
+  const ok = run(dir, ["take", "--feature", "F-1", "--worktree", dir, "--json"]);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).taken, true);
+  assert.equal(fs.readFileSync(path.join(dir, ".claim.log"), "utf8").trim(), "F-1");
+});
+
+test("deployed orchestrator CLI is byte-identical to the template", () => {
+  const template = fs.readFileSync(path.join(ROOT, "templates", "scripts", "orchestrator.js"), "utf8");
+  const deployed = fs.readFileSync(path.join(ROOT, "scripts", "orchestrator.js"), "utf8");
+  assert.equal(
+    deployed,
+    template,
+    "copy templates/scripts/orchestrator.js to scripts/orchestrator.js after editing the template"
+  );
+});
+
 test("check is read-only and names the missing artifact and empty owned surface", () => {
   const dir = repo();
   enable(dir);
