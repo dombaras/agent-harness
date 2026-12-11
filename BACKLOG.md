@@ -218,6 +218,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-129 | ? | harness-freshness: apply a behind checkout at per-location setup and keep the sweep activation-aware (LibraryOS 0.9.15 stuck on update pending) | shipped |
 | F-131 | unified-runtime | orchestrator: take a board item end-to-end (intake -> product design -> technical design -> dev -> QA -> UAT deploy), auto-satisfying enqueue prerequisites | shipped |
 | F-133 | parallel-orchestration | Factory view: track and visualize the autonomous dev pipeline end-to-end. Render the orchestrator journal (design -> implement -> verify -> land -> deploy) as a live board: per-feature stage, queue/admission, active workers, lander lease, pauses, phase timings, retries/failures, capacity; surface throughput, cycle time and cost. Product framing: the harness is an agentic software dev factory, so the view shows work moving through stations, not raw JSON. | shipped |
+| F-134 | ? | fix(harness): auto-move the session into the created feature worktree after backlog_worktree | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

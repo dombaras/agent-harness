@@ -131,4 +131,43 @@ function runScriptAsync(context, scriptRel, args, opts) {
   });
 }
 
-module.exports = { nodeBin, sessionRoot, runScript, runScriptAsync };
+/* Parse the stable `worktree-dir: <absolute path>` line the backlog CLI prints
+ * on success (both the file and the service backend). Never scrape the prose
+ * above it — that text is for humans and may change. */
+function parseWorktreeDir(output) {
+  const m = /^worktree-dir:\s*(.+)$/m.exec(String(output || ""));
+  return m ? m[1].trim() : "";
+}
+
+/* Finish a `backlog_worktree` tool call: opencode pins a session to the tree it
+ * launched in, so after the CLI creates the worktree we move the CALLING
+ * session into it. Always append where the session stands — a failed move must
+ * hand the agent the exact recovery call, never leave it silently working in
+ * main. `opts`: { move (false disables), sessionID, sessionMove({ sessionID,
+ * directory }) }. Resolves to the tool content; never throws. */
+async function worktreeMoveResult(output, opts) {
+  const text = String(output || "").replace(/\s+$/, "");
+  const dir = parseWorktreeDir(text);
+  // No `worktree-dir:` line means the CLI failed (or created nothing); its own
+  // output already explains why, so don't claim a move happened.
+  if (!dir) return text;
+  const manual = `tools.opencode.session.move (directory: "${dir}")`;
+  const sessionID = opts && opts.sessionID ? String(opts.sessionID) : "";
+  if (opts && opts.move === false) {
+    return `${text}\nsession not moved (move: false) — run ${manual}`;
+  }
+  if (!sessionID) {
+    return `${text}\nsession not moved (no session id) — run ${manual}`;
+  }
+  if (!opts || typeof opts.sessionMove !== "function") {
+    return `${text}\nsession move failed: ctx.session.move is unavailable — run ${manual}`;
+  }
+  try {
+    await opts.sessionMove({ sessionID, directory: dir });
+    return `${text}\nmoved session ${sessionID} to ${dir}`;
+  } catch (e) {
+    return `${text}\nsession move failed: ${(e && e.message) || String(e)} — run ${manual}`;
+  }
+}
+
+module.exports = { nodeBin, sessionRoot, runScript, runScriptAsync, parseWorktreeDir, worktreeMoveResult };

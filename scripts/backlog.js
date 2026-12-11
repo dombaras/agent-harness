@@ -1749,6 +1749,7 @@ function usage() {
       "  node scripts/backlog.js owns <id> --files \"glob, glob\"\n" +
       "  node scripts/backlog.js sync [--root <dir>] [--no-fetch]\n" +
       "  node scripts/backlog.js worktree <id> [--branch b] [--dir d] [--handoff path] [--no-fetch] [--open] [--agent opencode|agy] [--model id|alias]\n" +
+      "    (prints `worktree-dir: <absolute path>` on success for machine callers)\n" +
       "  node scripts/backlog.js worktree-prune [<branch>...] [--self] [--dir d] [--no-fetch]\n" +
       "  node scripts/backlog.js epic-add <key> --label <x> [--goal <y>]\n" +
       "  node scripts/backlog.js epic <id> --to <key>\n"
@@ -1856,6 +1857,8 @@ function runService(root, cmd, argv) {
     writeSessionWorktree(root, sessionID, dir);
     const plan = { id, branch, dir: rel, dirAbs: dir, handoff, base };
     out(plan);
+    // Same stable line as the file backend: the tool moves the session here.
+    console.log(`worktree-dir: ${dir}`);
     if (argv.open) openWorktreeSession(dir, { openCmd: argv["open-cmd"], agent: argv.agent, model: argv.model });
     return true;
   }
@@ -2032,6 +2035,9 @@ function main() {
 
       if (after) after();
       if (cmd !== "worktree-prune") console.log(formatResult(cmd, out));
+      // Stable machine-readable line: the `backlog_worktree` tool moves the
+      // calling session to this absolute path (never scrape the prose above).
+      if (cmd === "worktree") console.log(`worktree-dir: ${out.dirAbs}`);
       if (cmd === "worktree") worktreeOut = out;
       for (const note of notes) console.log(`board: ${note}`);
     });

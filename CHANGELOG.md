@@ -7,6 +7,8 @@
 
 ## 0.9.17 — 2026-12-09
 
+- F-134: `backlog_worktree` now moves the calling session into the created feature worktree by default, so checkpoints and context-resume run in the correct tree. Every fallback is explicit: `move: false`, no calling session id, a runtime without the move API, or a failed move report the exact `tools.opencode.session.move` recovery. Coverage in `tests/agent-harness.test.js`; QA plan `.agents/qa-plans/auto-resume-worktree-move.md`.
+- `eb3170b` (orchestrator): every pause now blocks admission and the start paths.
 - F-131: the orchestrator now runs a feature's full lifecycle instead of stopping at enqueue. `take` claims the board row, creates or reuses the worktree, scaffolds the doc chain, writes the handoff and journals a `design` job; `advance` binds the pure `nextPhase` decision to real artifacts and creates the next phase job (or names the exact missing artifact/approval); persona-scoped design workers author intent → scope (high risk) → plan → QA plan with `opencode --agent`; verification is deterministic (`npm run <gate>`); `land` hands a green change to the single lander and queues a UAT deploy; `run` is a bounded, resumable advance→admit→work→land→deploy loop; `deploy` refuses anything but UAT and pauses on hygiene failure. High-risk plans require an explicit `approve --kind plan`. Coverage in `tests/orchestrator-lifecycle.test.js` (take/check/advance/approval/dry-run/production refusal/persona scoping/idempotency), wired into `test:orchestrator`.
 
 ## 0.9.16 — 2026-12-09

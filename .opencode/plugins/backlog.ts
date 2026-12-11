@@ -211,7 +211,7 @@ export default {
       editor.add({
         name: "backlog_worktree",
         description:
-          "Create an isolated git worktree + feature branch for a backlog item so concurrent sessions don't collide on one working tree. Run it from the MAIN tree before starting ANY feature — main stays board + shippable code only, every feature works in its own worktree.",
+          "Create an isolated git worktree + feature branch for a backlog item and move the calling session into it, so later tool calls, checkpoints, and auto-resume run in the right tree. Run it from the MAIN tree before starting ANY feature — main stays board + shippable code only. Set move:false to create the tree without moving the session.",
         input: {
           type: "object",
           properties: {
@@ -219,6 +219,7 @@ export default {
             branch: { type: "string", description: "branch name (defaults to the lowercased id)" },
             dir: { type: "string", description: "worktree directory (defaults to <repo>/../.worktrees/<repo>/<id>)" },
             handoff: { type: "string", description: "session handoff path recorded in the row (optional)" },
+            move: { type: "boolean", description: "move the calling session into the new worktree (default true)" },
           },
           required: ["id"],
           additionalProperties: false,
@@ -228,7 +229,19 @@ export default {
           if (input.branch) argv.push("--branch", input.branch)
           if (input.dir) argv.push("--dir", input.dir)
           if (input.handoff) argv.push("--handoff", input.handoff)
-          return { content: run(h(context), argv) }
+          const output = run(h(context), argv)
+          // The CLI prints `worktree-dir: <abs>` on success (both backends); the
+          // helper moves this session there and always says where it stands —
+          // never leave the agent silently working in main.
+          const sessionApi: any = (ctx as any).session
+          return {
+            content: await toolLib.worktreeMoveResult(output, {
+              move: input.move,
+              sessionID: context?.sessionID,
+              sessionMove:
+                typeof sessionApi?.move === "function" ? (arg: any) => sessionApi.move(arg) : undefined,
+            }),
+          }
         },
       })
 

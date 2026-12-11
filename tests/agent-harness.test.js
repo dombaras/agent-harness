@@ -1936,6 +1936,35 @@ test("backlog CLI drives the external board service when BACKLOG_BACKEND=service
   }
 });
 
+test("backlog worktree prints worktree-dir on the service backend too (the tool move contract)", async () => {
+  const t = scaffoldBacklogCliTarget();
+  git(t, ["init", "-q"]);
+  git(t, ["config", "user.email", "t@t.t"]);
+  git(t, ["config", "user.name", "t"]);
+  git(t, ["add", "-A"]);
+  git(t, ["commit", "-q", "-m", "seed"]);
+  const { child, port } = await startMockBoardService();
+  const env = {
+    BACKLOG_BACKEND: "service",
+    BACKLOG_API_URL: `http://127.0.0.1:${port}`,
+    BACKLOG_API_TOKEN: "test-token",
+    BACKLOG_PROJECT: "TESTPROJ",
+  };
+  try {
+    const added = runBacklogCliEnv(t, ["add", "service worktree", "--p", "P2"], env);
+    assert.strictEqual(added.status, 0, added.out);
+    const dir = path.join(os.tmpdir(), `wt-service-${path.basename(t)}`);
+    const res = runBacklogCliEnv(t, ["worktree", "F-001", "--branch", `svc-${path.basename(t)}`, "--dir", dir], env);
+    assert.strictEqual(res.status, 0, res.out);
+    const m = res.out.match(/^worktree-dir: (.*)$/m);
+    assert.ok(m, `service backend must emit the stable worktree-dir line: ${res.out}`);
+    assert.strictEqual(m[1], dir, "worktree-dir is the absolute path the session move needs");
+    assert.ok(exists(dir), "the service path still creates the local checkout");
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
 test("backlog CLI auto-uses the file backend when no service is configured", () => {
   const t = scaffoldBacklogCliTarget();
   copyBoardLib(t);
@@ -4731,6 +4760,8 @@ test("backlog worktree isolates a feature into a git worktree + branch and recor
   const r = runBacklogCli(t, ["worktree", "F-001", "--branch", branch, "--dir", dir]);
   assert.strictEqual(r.status, 0, r.out);
   assert.match(r.out, /isolated F-001/);
+  assert.match(r.out, /^worktree-dir: /m, "machine-readable worktree path emitted for the tool");
+  assert.strictEqual((r.out.match(/^worktree-dir: (.*)$/m) || [])[1], dir, "worktree-dir is the absolute path");
 
   assert.ok(exists(dir), "worktree directory created");
   assert.match(git(t, ["branch", "--list", branch]), new RegExp(branch), "feature branch created");
@@ -9400,6 +9431,78 @@ test("tool-lib.runScriptAsync does not block the event loop (so job-notify keeps
   assert.strictEqual(res.code, 0);
   assert.strictEqual(res.stdout, "done");
   assert.ok(ticked, "a timer must fire while runScriptAsync waits (event loop stays free)");
+});
+
+test("backlog_worktree auto-moves the calling session into the CLI-reported worktree", async () => {
+  const toolLib = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "tool-lib.js"));
+  const dir = path.join(os.tmpdir(), "wt-move-ok");
+  const output = `isolated F-001 -> ${dir}\nworktree-dir: ${dir}\n`;
+  const calls = [];
+  const content = await toolLib.worktreeMoveResult(output, {
+    sessionID: "ses_move",
+    sessionMove: (arg) => calls.push(arg),
+  });
+  assert.deepStrictEqual(
+    calls,
+    [{ sessionID: "ses_move", directory: dir }],
+    "move is called with the calling session id and the absolute worktree path"
+  );
+  assert.ok(content.includes(`moved session ses_move to ${dir}`), content);
+  assert.match(content, /worktree-dir:/, "CLI output is preserved for the caller");
+
+  // The TS plugin itself cannot be imported by this runner; pin that it carries
+  // no private move/parse copy and delegates the whole contract to the helper.
+  const plugin = read(path.join(h.TEMPLATES_DIR, ".opencode", "plugins", "backlog.ts"));
+  assert.match(plugin, /toolLib\.worktreeMoveResult\(/, "plugin delegates the move contract to tool-lib");
+  assert.match(plugin, /move:\s*\{\s*type:\s*"boolean"/, "backlog_worktree exposes move (default true)");
+  assert.doesNotMatch(plugin, /function worktreeDir\s*\(/, "no private worktree-dir parser copy");
+});
+
+test("backlog_worktree surfaces an actionable move command when the move fails or the API is missing", async () => {
+  const toolLib = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "tool-lib.js"));
+  const dir = path.join(os.tmpdir(), "wt-move-fail");
+  const output = `worktree-dir: ${dir}`;
+  const manual = `tools.opencode.session.move (directory: "${dir}")`;
+
+  const rejected = await toolLib.worktreeMoveResult(output, {
+    sessionID: "ses_move",
+    sessionMove: async () => {
+      throw new Error("connect ECONNREFUSED");
+    },
+  });
+  assert.ok(rejected.includes("session move failed: connect ECONNREFUSED"), rejected);
+  assert.ok(rejected.includes(manual), "failure names the exact recovery call");
+
+  const missingApi = await toolLib.worktreeMoveResult(output, { sessionID: "ses_move" });
+  assert.ok(missingApi.includes("session move failed:"), missingApi);
+  assert.ok(missingApi.includes(manual), "a runtime without the API also names the exact recovery call");
+});
+
+test("backlog_worktree never silently stays in main (move:false / no session id / CLI failure)", async () => {
+  const toolLib = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "tool-lib.js"));
+  const dir = path.join(os.tmpdir(), "wt-move-skip");
+  const output = `worktree-dir: ${dir}`;
+  const manual = `tools.opencode.session.move (directory: "${dir}")`;
+  let calls = 0;
+  const sessionMove = () => {
+    calls += 1;
+  };
+
+  const disabled = await toolLib.worktreeMoveResult(output, { move: false, sessionID: "ses_move", sessionMove });
+  assert.strictEqual(calls, 0, "move:false must not call the API");
+  assert.ok(disabled.includes("session not moved (move: false)"), disabled);
+  assert.ok(disabled.includes(manual), "move:false prints the exact move command");
+
+  const unattributed = await toolLib.worktreeMoveResult(output, { sessionID: "", sessionMove });
+  assert.strictEqual(calls, 0, "no session id must not call the API");
+  assert.ok(unattributed.includes("session not moved (no session id)"), unattributed);
+  assert.ok(unattributed.includes(manual), "no session id prints the exact move command");
+
+  // The CLI failed before creating a worktree: no `worktree-dir:` line, so no
+  // move claim and no misleading note.
+  const failed = await toolLib.worktreeMoveResult("backlog: no row F-999\n", { sessionID: "ses_move", sessionMove });
+  assert.strictEqual(calls, 0);
+  assert.doesNotMatch(failed, /session (not moved|move failed)|moved session/);
 });
 
 test("lease liveness is injectable and touchLease re-creates a missing lease", () => {
