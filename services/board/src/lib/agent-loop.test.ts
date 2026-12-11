@@ -81,6 +81,7 @@ async function withTempRoot(files: Record<string, TempFile>, run: () => Promise<
   const prevCwd = process.cwd();
   const prevNodeEnv = env.NODE_ENV;
   const prevVercel = env.VERCEL;
+  const prevLocalConsole = env.BOARD_CONSOLE_LOCAL;
   try {
     fs.mkdirSync(path.join(dir, ".agents"), { recursive: true });
     fs.mkdirSync(path.join(dir, ".serve"), { recursive: true });
@@ -97,6 +98,8 @@ async function withTempRoot(files: Record<string, TempFile>, run: () => Promise<
     else env.NODE_ENV = prevNodeEnv;
     if (prevVercel === undefined) delete env.VERCEL;
     else env.VERCEL = prevVercel;
+    if (prevLocalConsole === undefined) delete env.BOARD_CONSOLE_LOCAL;
+    else env.BOARD_CONSOLE_LOCAL = prevLocalConsole;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -445,6 +448,7 @@ test("F-399: deployed guard returns an explicit limitation and no local controls
   await withTempRoot({}, async () => {
     env.NODE_ENV = "production";
     delete env.VERCEL;
+    delete env.BOARD_CONSOLE_LOCAL;
 
     const res = await readAgentLoop();
     assert.equal(res.environment, "deployed");
@@ -473,10 +477,28 @@ test("F-399: deployed guard returns an explicit limitation and no local controls
   });
 });
 
+test("F-136: BOARD_CONSOLE_LOCAL lets a production local console read telemetry", async () => {
+  await withTempRoot(
+    { ".agents/qa-runs/nightly/latest.json": NIGHTLY_FAIL },
+    async () => {
+      env.NODE_ENV = "production";
+      env.BOARD_CONSOLE_LOCAL = "1";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      assert.equal(res.environment, "development");
+      assert.equal(res.localArtifactsAvailable, true);
+      assert.equal(res.limitation, null);
+      assert.equal(byLane(res.lanes).nightly.lastResult, "fail");
+    },
+  );
+});
+
 test("F-399: VERCEL degrades even when NODE_ENV=development", async () => {
   await withTempRoot({ ".agents/qa-runs/nightly/latest.json": NIGHTLY_FAIL }, async () => {
     env.NODE_ENV = "development";
     env.VERCEL = "1";
+    env.BOARD_CONSOLE_LOCAL = "1";
 
     const res = await readAgentLoop();
     assert.equal(res.environment, "deployed");

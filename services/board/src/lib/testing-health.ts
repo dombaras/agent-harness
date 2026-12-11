@@ -335,8 +335,14 @@ export async function readTestingHealth(root: string = process.cwd()): Promise<T
     hasAgentsDir = false;
   }
 
-  const isDevelopment = process.env.NODE_ENV === "development" && !process.env.VERCEL;
-  if (!isDevelopment || !hasAgentsDir) {
+  // The console is a local surface even when served by a production build
+  // (`next start` sets NODE_ENV=production). `BOARD_CONSOLE_LOCAL=1` is the
+  // explicit opt-in the board-service unit sets on a developer machine; a
+  // deployed/Vercel service still degrades.
+  const localConsole =
+    !process.env.VERCEL &&
+    (process.env.NODE_ENV === "development" || process.env.BOARD_CONSOLE_LOCAL === "1");
+  if (!localConsole || !hasAgentsDir) {
     return deployedResponse(generatedAt);
   }
 

@@ -135,6 +135,9 @@ write_unit() {
     echo "WorkingDirectory=$dir"
     [ -f "$SERVICE_ENV_FILE" ] && echo "EnvironmentFile=$SERVICE_ENV_FILE"
     echo "Environment=NODE_ENV=production"
+    # The console is local-only (ADR 0002): let its readers read this checkout's
+    # .agents/.serve artifacts even though `next start` runs in production mode.
+    echo "Environment=BOARD_CONSOLE_LOCAL=1"
     # `next`'s shebang is `#!/usr/bin/env node`, and systemd --user's default
     # PATH omits user-level Node installs (nvm/volta/~/.local/bin), so the unit
     # restart-loops with `env: 'node': No such file or directory` (exit 127).

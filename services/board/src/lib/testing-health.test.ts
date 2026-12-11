@@ -45,6 +45,7 @@ async function withTempRoot(files: Record<string, TempFile>, run: () => Promise<
   const prevCwd = process.cwd();
   const prevNodeEnv = env.NODE_ENV;
   const prevVercel = env.VERCEL;
+  const prevLocalConsole = env.BOARD_CONSOLE_LOCAL;
   try {
     for (const [rel, content] of Object.entries(files)) {
       const full = path.join(dir, rel);
@@ -59,6 +60,8 @@ async function withTempRoot(files: Record<string, TempFile>, run: () => Promise<
     else env.NODE_ENV = prevNodeEnv;
     if (prevVercel === undefined) delete env.VERCEL;
     else env.VERCEL = prevVercel;
+    if (prevLocalConsole === undefined) delete env.BOARD_CONSOLE_LOCAL;
+    else env.BOARD_CONSOLE_LOCAL = prevLocalConsole;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -110,6 +113,7 @@ test("F-295: deployed guard returns an explicit limitation and fabricates nothin
   await withTempRoot({}, async () => {
     env.NODE_ENV = "production";
     delete env.VERCEL;
+    delete env.BOARD_CONSOLE_LOCAL;
 
     const res = await readTestingHealth();
     assert.equal(res.environment, "deployed");
@@ -123,10 +127,25 @@ test("F-295: deployed guard returns an explicit limitation and fabricates nothin
   });
 });
 
+test("F-136: BOARD_CONSOLE_LOCAL lets a production local console read testing telemetry", async () => {
+  await withTempRoot({ ".agents/qa-runs/nightly/latest.json": NIGHTLY_FIXTURE }, async () => {
+    env.NODE_ENV = "production";
+    env.BOARD_CONSOLE_LOCAL = "1";
+    delete env.VERCEL;
+
+    const res = await readTestingHealth();
+    assert.equal(res.environment, "development");
+    assert.equal(res.localArtifactsAvailable, true);
+    assert.equal(res.limitation, null);
+    assert.ok(res.summary.layersWithData > 0);
+  });
+});
+
 test("F-295: VERCEL degrades even when NODE_ENV=development", async () => {
   await withTempRoot({ ".agents/qa-runs/nightly/latest.json": NIGHTLY_FIXTURE }, async () => {
     env.NODE_ENV = "development";
     env.VERCEL = "1";
+    env.BOARD_CONSOLE_LOCAL = "1";
 
     const res = await readTestingHealth();
     assert.equal(res.environment, "deployed");
