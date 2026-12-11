@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Badge, Button, Icon, Skeleton } from "@/components/console/primitives";
 import { toast } from "@/components/console/toast";
 import { S } from "@/components/console/strings";
@@ -44,6 +44,15 @@ function readRecents() {
 function writeRecents(list: string[]) {
   window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list));
   window.dispatchEvent(new Event(RECENTS_EVENT));
+}
+
+/** Append an opened row id to the recents list; storage may be unavailable. */
+function rememberRow(id: string) {
+  try {
+    writeRecents(pushRecent(parseRecent(readRecents()), id));
+  } catch {
+    /* storage unavailable — recents stay in-memory for this session */
+  }
 }
 
 function EpicBadge({ epicKey, epics }: { epicKey: string; epics: BacklogBoard["epics"] }) {
@@ -127,6 +136,8 @@ export function DevelopmentPanel({
   retry,
   onAction,
   onCreate,
+  focusId,
+  onFocusHandled,
 }: {
   board: BacklogBoard | null;
   loading: boolean;
@@ -134,6 +145,10 @@ export function DevelopmentPanel({
   retry: () => void;
   onAction: ActionFn;
   onCreate: (payload: BoardAction) => Promise<boolean>;
+  /** A feature id requested by another view (e.g. the agent loop). */
+  focusId?: string | null;
+  /** Called once the focus id has been applied, so the shell can clear it. */
+  onFocusHandled?: () => void;
 }) {
   const t = S.development;
   const [dialog, setDialog] = useState<
@@ -153,6 +168,20 @@ export function DevelopmentPanel({
       /* storage unavailable — recents stay in-memory for this session */
     }
   };
+
+  /* Cross-link from another view: open the requested row once per request.
+   * The latest recents are read from storage so this effect needs no recents
+   * dependency (which would re-open the row whenever recents change). */
+  useEffect(() => {
+    if (!focusId) return;
+    setSelectedId(focusId);
+    try {
+      writeRecents(pushRecent(parseRecent(readRecents()), focusId));
+    } catch {
+      /* storage unavailable — the selection still applies */
+    }
+    onFocusHandled?.();
+  }, [focusId, onFocusHandled]);
 
   /* One in-flight mutation at a time: row commands are idempotent, but the
    * guard keeps a double-click from firing two POSTs (and two toasts). */

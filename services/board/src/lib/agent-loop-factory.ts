@@ -26,6 +26,22 @@ export interface FactoryItem {
   elapsedMs: number | null;
   /** The journal's recorded wait/blocker reason, or null when none was recorded. */
   reason: string | null;
+  /** Board lifecycle kind when this card came from the board (intake). */
+  boardKind?: string;
+  /** Board priority when this card came from the board (intake). */
+  boardPriority?: string;
+  /** Board task text when this card came from the board (intake). */
+  task?: string;
+}
+
+/** A board row the factory can admit. Kept intentionally loose: the board is
+ *  the source of truth, and an unreadable row is simply not offered for intake. */
+export interface FactoryBoardRow {
+  id: string;
+  task: string;
+  priority: string;
+  kind: string;
+  epic: string;
 }
 
 export interface FactoryStation {
@@ -59,14 +75,20 @@ export interface FactoryHealth {
   cost: FactoryCost;
 }
 
+export interface FactoryIntake {
+  available: boolean;
+  note: string;
+  /** Eligible board rows waiting to be taken into the factory. */
+  rows: FactoryBoardRow[];
+}
+
 export interface FactoryView {
   refreshedAt: string;
   empty: boolean;
   stations: FactoryStation[];
   attention: FactoryAttention[];
   health: FactoryHealth;
-  /** Board-only intake rows are not readable from local harness artifacts. */
-  intake: { available: boolean; note: string };
+  intake: FactoryIntake;
 }
 
 /** Minimal journal shapes the pure builder needs (loose on purpose — artifacts may drift). */
@@ -108,6 +130,8 @@ export interface FactoryViewInput {
   approvals: Record<string, unknown>;
   landLock: FactoryLandLock | null;
   cost?: FactoryCost | null;
+  /** Board rows for the Intake station. Undefined = board could not be read. */
+  rows?: FactoryBoardRow[];
 }
 
 const FACTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -136,7 +160,16 @@ const FACTORY_RUNNING_STATES = ["admitted", "running", "landing"];
 const FACTORY_TERMINAL_STATES = ["done", "quarantined"];
 
 const FACTORY_INTAKE_NOTE =
-  "Board-only intake rows are not readable from local harness artifacts; the orchestrator journal is the local source.";
+  "Board rows could not be read; Intake is unavailable rather than empty.";
+
+const FACTORY_INTAKE_EMPTY_NOTE =
+  "Open and queued board rows wait here until an operator takes them into the factory.";
+
+/** Only live board rows are candidates for intake; archived/frozen work is not. */
+function intakeEligible(row: FactoryBoardRow): boolean {
+  const kind = String(row.kind || "").toLowerCase();
+  return kind === "open" || kind === "queued" || kind === "inprogress";
+}
 
 function factoryStationOf(job: FactoryJob): FactoryStationKey | null {
   const state = job.state ?? "";
@@ -170,6 +203,23 @@ function factoryItem(job: FactoryJob, now: number): FactoryItem {
     queued: !running,
     elapsedMs: Number.isFinite(enqueuedAt) && enqueuedAt > 0 ? Math.max(0, now - enqueuedAt) : null,
     reason: running ? null : factoryReasonFor(job),
+  };
+}
+
+/** A board row shown at Intake before an operator takes it into the factory. */
+function intakeItem(row: FactoryBoardRow): FactoryItem {
+  return {
+    feature: row.id,
+    phase: "intake",
+    state: String(row.kind || "open"),
+    worker: null,
+    running: false,
+    queued: false,
+    elapsedMs: null,
+    reason: null,
+    boardKind: row.kind,
+    boardPriority: row.priority,
+    task: row.task,
   };
 }
 
@@ -327,12 +377,21 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
   const now = Number.isFinite(input.now) ? input.now : Date.now();
   const jobs = Array.isArray(input.jobs) ? input.jobs : [];
   const lanes = new Map<FactoryStationKey, FactoryItem[]>(FACTORY_STATIONS.map((key) => [key, []]));
+  const journaled = new Set(jobs.map((job) => String(job?.feature ?? "").toUpperCase()).filter(Boolean));
 
   for (const job of jobs) {
     if (!job || FACTORY_TERMINAL_STATES.includes(job.state ?? "")) continue;
     const station = factoryStationOf(job);
     if (station) lanes.get(station)?.push(factoryItem(job, now));
   }
+
+  /* Board rows are the factory's front door. Rows already carrying an
+   * orchestrator job are excluded so the same feature never appears twice. */
+  const rows = Array.isArray(input.rows) ? input.rows : [];
+  const intakeRows = rows.filter(
+    (row) => row && row.id && intakeEligible(row) && !journaled.has(String(row.id).toUpperCase())
+  );
+  for (const row of intakeRows) lanes.get("intake")?.push(intakeItem(row));
 
   const stations: FactoryStation[] = FACTORY_STATIONS.map((key) => ({
     key,
@@ -346,6 +405,10 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
     stations,
     attention: factoryAttention(input),
     health: buildFactoryHealth(input.events ?? null, now, input.cost),
-    intake: { available: false, note: FACTORY_INTAKE_NOTE },
+    intake: {
+      available: Array.isArray(input.rows),
+      note: Array.isArray(input.rows) ? FACTORY_INTAKE_EMPTY_NOTE : FACTORY_INTAKE_NOTE,
+      rows: intakeRows,
+    },
   };
 }

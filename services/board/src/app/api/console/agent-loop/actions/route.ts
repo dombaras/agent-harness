@@ -1,21 +1,41 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireConsoleProject } from "@/lib/console-auth";
 import { projectRoot } from "@/lib/projects";
+import {
+  ORCHESTRATOR_TIMEOUT_MS,
+  buildOrchestratorArgv,
+  isOrchestratorAction,
+  normalizeFeatureId,
+  parseOrchestratorOutput,
+} from "@/lib/console-orchestrator";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 /**
  * Allowlisted agent-loop interventions (ADR 0002 §2). Each action maps to one
- * fixed write on an existing harness artifact owned by the CLI — never a spawn
- * and never free text. The target is always the token's registered project
- * root, and only a checkout that actually has `.agents/` is writable.
+ * fixed write on an existing harness artifact owned by the CLI. The two
+ * allocation actions are a deliberate, scoped exception: they delegate to
+ * `scripts/orchestrator.js` with a validated `F-<n>` id and a bounded timeout,
+ * never free text and never a shell. The target is always the token's
+ * registered project root, and only a checkout that actually has `.agents/` is
+ * writable.
  */
 
-const ACTIONS = ["orchestrator-pause", "orchestrator-resume", "feedback-kill", "feedback-unkill"] as const;
+const ACTIONS = [
+  "orchestrator-pause",
+  "orchestrator-resume",
+  "orchestrator-take",
+  "orchestrator-approve",
+  "orchestrator-requeue",
+  "orchestrator-preview",
+  "feedback-kill",
+  "feedback-unkill",
+] as const;
 type AgentLoopAction = (typeof ACTIONS)[number];
 
 const PAUSE_REASON = "operator";
@@ -99,6 +119,38 @@ export async function POST(request: Request) {
   const action = (body as { action?: unknown } | null)?.action;
   if (!isAllowedAction(action)) {
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+  }
+
+  if (isOrchestratorAction(action)) {
+    const feature =
+      action === "orchestrator-preview"
+        ? null
+        : normalizeFeatureId((body as { feature?: unknown } | null)?.feature);
+    if (action !== "orchestrator-preview" && !feature) {
+      return NextResponse.json({ error: "A valid feature id (F-<number>) is required." }, { status: 400 });
+    }
+    const cli = path.join(root, "scripts", "orchestrator.js");
+    if (!fs.existsSync(cli)) {
+      return NextResponse.json({ error: "The orchestrator CLI is unavailable for this project." }, { status: 409 });
+    }
+    const result = spawnSync(process.execPath, [cli, ...buildOrchestratorArgv(action, feature)], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: ORCHESTRATOR_TIMEOUT_MS,
+      maxBuffer: 1024 * 1024,
+    });
+    if (result.error) {
+      console.error("Agent loop orchestrator spawn error:", result.error);
+      return NextResponse.json({ error: "Action failed." }, { status: 500 });
+    }
+    const parsed = parseOrchestratorOutput(result.stdout ?? "");
+    if (result.status !== 0) {
+      const detail =
+        (result.stderr || "The orchestrator refused the action.").trim().split(/\r?\n/).pop() ||
+        "The orchestrator refused the action.";
+      return NextResponse.json({ error: detail.slice(0, 500), action, feature, result: parsed }, { status: 422 });
+    }
+    return NextResponse.json({ ok: true, action, feature, result: parsed });
   }
 
   try {

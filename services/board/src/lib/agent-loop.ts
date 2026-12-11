@@ -25,13 +25,14 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildFactoryView, type FactoryView } from "./agent-loop-factory";
+import { buildFactoryView, type FactoryBoardRow, type FactoryView } from "./agent-loop-factory";
 import { isProcessAlive } from "./agent-loop-process";
 
 export { FACTORY_STATIONS, buildFactoryView } from "./agent-loop-factory";
 export type {
   FactoryAttention,
   FactoryAttentionKind,
+  FactoryBoardRow,
   FactoryCost,
   FactoryHealth,
   FactoryItem,
@@ -87,10 +88,32 @@ export interface AgentMetric {
 }
 
 export interface ControlState {
-  key: "orchestrator-pause" | "orchestrator-resume" | "feedback-kill" | "feedback-unkill";
+  key:
+    | "orchestrator-pause"
+    | "orchestrator-resume"
+    | "orchestrator-take"
+    | "orchestrator-approve"
+    | "orchestrator-requeue"
+    | "orchestrator-preview"
+    | "feedback-kill"
+    | "feedback-unkill";
   available: boolean;
   reason: string | null;
   requiresConfirm: boolean;
+}
+
+/** Whether the autonomous orchestrator is actually enabled and being advanced. */
+export interface AgentRunner {
+  status: "advancing" | "idle" | "stopped" | "unknown";
+  detail: string | null;
+}
+
+/** Configured spend guard for unattended runs (null until a budget exists). */
+export interface AgentBudget {
+  configured: boolean;
+  perRunUsd: number | null;
+  monthlyUsd: number | null;
+  note: string;
 }
 
 export interface OrchestratorSummary {
@@ -120,6 +143,14 @@ export interface AgentLoopResponse {
   localArtifactsAvailable: boolean;
   limitation: AgentLoopLimitation | null;
   generatedAt: string;
+  /** True when the autonomous orchestrator is enabled for this checkout. */
+  enabled: boolean;
+  /** Whether an autonomous runner is actually advancing the queue. */
+  runner: AgentRunner;
+  /** Plain-language reason for the next pick (priority / blocker / readiness). */
+  nextReason: string | null;
+  /** Configured spend guard; never an invented cost. */
+  budget: AgentBudget;
   verdict: {
     overall: OverallVerdict;
     reason: string;
@@ -167,6 +198,12 @@ interface OrchestratorState {
   paused?: { reason?: string; detail?: string | null; at?: number } | null;
   approvals?: Record<string, unknown>;
   jobs?: Record<string, OrchestratorJob>;
+}
+
+/** `.agents/orchestrator.json` — the operator-owned autonomy switch + budget. */
+interface OrchestratorConfig {
+  enabled?: boolean;
+  budget?: { perRunUsd?: number; monthlyUsd?: number };
 }
 
 interface LandLockRecord {
@@ -603,11 +640,51 @@ function readMetrics(state: HealState | null, nightly: NightlyReport | null): Ag
   return metrics;
 }
 
-function buildControls(local: boolean): ControlState[] {
+function isAutonomyEnabled(root: string, config: OrchestratorConfig | null): boolean {
+  if (process.env.AGENT_HARNESS_ORCHESTRATOR === "1") return true;
+  return config?.enabled === true;
+}
+
+function buildBudget(config: OrchestratorConfig | null): AgentBudget {
+  const perRun = typeof config?.budget?.perRunUsd === "number" ? config.budget.perRunUsd : null;
+  const monthly = typeof config?.budget?.monthlyUsd === "number" ? config.budget.monthlyUsd : null;
+  if (perRun === null && monthly === null) {
+    return {
+      configured: false,
+      perRunUsd: null,
+      monthlyUsd: null,
+      note: "No unattended-run budget configured — cost is not attributed, so autonomous runs are not spend-guarded.",
+    };
+  }
+  return {
+    configured: true,
+    perRunUsd: perRun,
+    monthlyUsd: monthly,
+    note: `Guard: ${perRun === null ? "no per-run cap" : `$${perRun}/run`} · ${monthly === null ? "no monthly cap" : `$${monthly}/month`}.`,
+  };
+}
+
+function buildRunner(enabled: boolean, local: boolean, serves: ServeRecord[]): AgentRunner {
+  if (!local) return { status: "unknown", detail: "Local runner state is unavailable in this deployed environment." };
+  if (!enabled) return { status: "stopped", detail: "Autonomy is off; the queue is not being advanced." };
+  const live = serveMatches(serves, /run-loop|auto-resume|orchestrator/);
+  if (live) return { status: "advancing", detail: `Autonomous runner active${live.name ? ` (${live.name})` : ""}.` };
+  return { status: "idle", detail: "Autonomy is on but no runner process is active." };
+}
+
+function buildNextReason(queue: QueueItem[]): string | null {
+  const next = queue.find((item) => item.next);
+  if (next) return `${next.priority} · ${next.blocker ? `blocked by ${next.blocker}` : "ready"}`;
+  if (queue.length > 0) return "Every queued job is waiting on approval, capacity, or a dependency.";
+  return null;
+}
+
+function buildControls(local: boolean, enabled: boolean): ControlState[] {
   const reason = local ? null : "Local controls are unavailable in a deployed environment.";
+  const autonomyReason = local && !enabled ? "Autonomy is off (enable it in .agents/orchestrator.json)." : null;
   return [
-    { key: "orchestrator-pause", available: local, reason, requiresConfirm: true },
-    { key: "orchestrator-resume", available: local, reason, requiresConfirm: false },
+    { key: "orchestrator-pause", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: true },
+    { key: "orchestrator-resume", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: false },
     { key: "feedback-kill", available: local, reason, requiresConfirm: true },
     { key: "feedback-unkill", available: local, reason, requiresConfirm: false },
   ];
@@ -700,6 +777,15 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
     localArtifactsAvailable: false,
     limitation: { code: "local-telemetry-unavailable", message: LIMITATION_MESSAGE },
     generatedAt,
+    enabled: false,
+    runner: { status: "unknown", detail: LIMITATION_MESSAGE },
+    nextReason: null,
+    budget: {
+      configured: false,
+      perRunUsd: null,
+      monthlyUsd: null,
+      note: "No unattended-run budget is available in a deployed environment.",
+    },
     verdict: {
       overall: "unknown",
       reason: "Local telemetry unavailable",
@@ -709,7 +795,7 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
     lanes,
     factory: {
       ...factory,
-      intake: { available: false, note: LIMITATION_MESSAGE },
+      intake: { available: false, note: LIMITATION_MESSAGE, rows: [] },
     },
     orchestrator: {
       status: "unknown",
@@ -724,7 +810,7 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
     timeline: [],
     queue: [],
     metrics: [],
-    controls: buildControls(false),
+    controls: buildControls(false, false),
     sources: [],
   };
 }
@@ -742,7 +828,10 @@ function sourceStatus(filePath: string, value: { raw: unknown; error: string | n
  * `unknown` for its lane, and a non-development or artifact-less checkout yields
  * the explicit deployed response with no local controls.
  */
-export async function readAgentLoop(root: string = process.cwd()): Promise<AgentLoopResponse> {
+export async function readAgentLoop(
+  root: string = process.cwd(),
+  options: { rows?: FactoryBoardRow[] } = {}
+): Promise<AgentLoopResponse> {
   const generatedAt = new Date().toISOString();
   const now = Date.parse(generatedAt);
 
@@ -766,6 +855,7 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
   const orchestratorStatePath = devRoot(root, ".serve", "orchestrator", "state.json");
   const orchestratorEventsPath = devRoot(root, ".serve", "orchestrator", "events.jsonl");
   const landLockPath = devRoot(root, ".serve", "orchestrator", "land.lock", "holder.json");
+  const orchestratorConfigPath = devRoot(root, ".agents", "orchestrator.json");
 
   const nightly = readJsonFile(nightlyPath) as NightlyReport | null;
   const healState = readJsonFile(healStatePath) as HealState | null;
@@ -773,8 +863,10 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
   const feedbackPolicy = readJsonFile(feedbackPath) as FeedbackPolicy | null;
   const checkpoint = readJsonFile(checkpointPath) as AutoCheckpoint | null;
   const orchestratorState = readJsonFile(orchestratorStatePath) as OrchestratorState | null;
+  const orchestratorConfig = readJsonFile(orchestratorConfigPath) as OrchestratorConfig | null;
   const landLock = readJsonFile(landLockPath) as LandLockRecord | null;
   const eventLog = readEventLog(orchestratorEventsPath);
+  const enabled = isAutonomyEnabled(root, orchestratorConfig);
 
   const serves = readLiveServes(root);
   const { lane: orchestratorLane, queue, summary: orchestratorSummary } = readOrchestrator(orchestratorState, now);
@@ -793,6 +885,7 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
     pause: orchestratorState?.paused ?? null,
     approvals: orchestratorState?.approvals ?? {},
     landLock,
+    rows: options.rows,
   });
 
   return {
@@ -800,6 +893,10 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
     localArtifactsAvailable: true,
     limitation: null,
     generatedAt,
+    enabled,
+    runner: buildRunner(enabled, true, serves),
+    nextReason: buildNextReason(queue),
+    budget: buildBudget(orchestratorConfig),
     verdict: buildVerdict(lanes, now),
     lanes,
     factory,
@@ -807,7 +904,7 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
     timeline: readTimeline(nightly, eventLog.events, checkpoint),
     queue,
     metrics: readMetrics(healState, nightly),
-    controls: buildControls(true),
+    controls: buildControls(true, enabled),
     sources: [
       sourceStatus(nightlyPath, { raw: nightly, error: null }),
       sourceStatus(healStatePath, { raw: healState, error: null }),
@@ -815,6 +912,7 @@ export async function readAgentLoop(root: string = process.cwd()): Promise<Agent
       sourceStatus(feedbackPath, { raw: feedbackPolicy, error: null }),
       sourceStatus(checkpointPath, { raw: checkpoint, error: null }),
       sourceStatus(orchestratorStatePath, { raw: orchestratorState, error: null }),
+      sourceStatus(orchestratorConfigPath, { raw: orchestratorConfig, error: null }),
     ],
   };
 }

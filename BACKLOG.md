@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-138 | console-loop | Console: feed board rows into the factory Intake station (port the CLI factory-view intake into agent-loop-factory) | .agents/handoffs/F-138.md (worktree: ../.worktrees/agent-harness/f-138; branch: f-138-console-loop) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -229,6 +228,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-134 | ? | fix(harness): auto-move the session into the created feature worktree after backlog_worktree | shipped |
 | F-135 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | shipped |
 | F-136 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | shipped |
+| F-138 | console-loop | Console: feed board rows into the factory Intake station (port the CLI factory-view intake into agent-loop-factory) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

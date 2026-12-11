@@ -267,7 +267,8 @@ test("F-399 factory: missing history and cost are unavailable, never zero; attri
   assert.equal(attributed.health.cost.coverage.attributedFeatures, 2);
 
   assert.equal(missing.intake.available, false);
-  assert.match(missing.intake.note, /journal/i);
+  assert.match(missing.intake.note, /board rows could not be read/i);
+  assert.deepEqual(missing.intake.rows, []);
   assert.equal(missing.empty, true);
 });
 
@@ -336,8 +337,16 @@ test("F-399: populated snapshot separates running vs last state per lane", async
       assert.equal(cost?.value, null);
       assert.equal(cost?.partial, true);
 
-      // Local controls are offered in development.
-      assert.ok(res.controls.every((control) => control.available));
+      // Local feedback controls are offered; allocation controls stay off until
+      // the autonomy flag is enabled (no .agents/orchestrator.json here).
+      assert.ok(res.controls.filter((control) => control.key.startsWith("feedback-")).every((control) => control.available));
+      const pause = res.controls.find((control) => control.key === "orchestrator-pause");
+      assert.equal(pause?.available, false);
+      assert.match(pause?.reason ?? "", /autonomy is off/i);
+      assert.equal(res.enabled, false);
+      assert.equal(res.runner.status, "stopped");
+      assert.equal(res.budget.configured, false);
+      assert.equal(res.nextReason, "P2 · ready");
     },
   );
 });
@@ -531,4 +540,75 @@ test("F-399: orchestrator pause and feedback kill switch surface as paused", asy
       assert.equal(res.orchestrator.nextFeature, "F-101");
     },
   );
+});
+
+test("F-138 factory: eligible board rows fill Intake; journaled/archived/frozen rows are excluded", () => {
+  const now = FACTORY_NOW;
+  const rows = [
+    { id: "F-401", task: "open row", priority: "P1", kind: "open", epic: "console-loop" },
+    { id: "F-402", task: "journaled row", priority: "P1", kind: "queued", epic: "console-loop" },
+    { id: "F-403", task: "queued row", priority: "P2", kind: "queued", epic: "console-loop" },
+    { id: "F-404", task: "in progress row", priority: "?", kind: "inprogress", epic: "console-loop" },
+    { id: "F-405", task: "archived row", priority: "P2", kind: "archive", epic: "console-loop" },
+    { id: "F-406", task: "frozen row", priority: "P3", kind: "frozen", epic: "console-loop" },
+  ];
+  const factory = buildFactoryView({
+    now,
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    jobs: [{ feature: "F-402", phase: "design", state: "queued" }],
+    rows,
+  });
+
+  assert.equal(factory.intake.available, true);
+  assert.deepEqual(factory.intake.rows.map((row) => row.id), ["F-401", "F-403", "F-404"]);
+  assert.deepEqual(byStation(factory).intake, ["F-401", "F-403", "F-404"]);
+
+  const open = factory.stations.find((station) => station.key === "intake")?.items[0];
+  assert.equal(open?.phase, "intake");
+  assert.equal(open?.boardKind, "open");
+  assert.equal(open?.boardPriority, "P1");
+  assert.equal(open?.task, "open row");
+  assert.equal(factory.empty, false);
+
+  // Undefined rows mean the board could not be read — unavailable, not empty.
+  const unavailable = buildFactoryView({ now, events: [], pause: null, approvals: {}, landLock: null, jobs: [] });
+  assert.equal(unavailable.intake.available, false);
+  assert.deepEqual(unavailable.intake.rows, []);
+});
+
+test("F-138: autonomy enablement drives runner, controls, and the budget card", async () => {
+  await withTempRoot(
+    {
+      ".agents/orchestrator.json": { enabled: true, budget: { perRunUsd: 2.5, monthlyUsd: 40 } },
+      ".serve/run-loop.pid": { pid: process.pid, name: "run-loop", cmd: "agent-harness run" },
+    },
+    async () => {
+      env.NODE_ENV = "development";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      assert.equal(res.enabled, true);
+      assert.equal(res.runner.status, "advancing");
+      assert.equal(res.controls.find((control) => control.key === "orchestrator-pause")?.available, true);
+      assert.equal(res.budget.configured, true);
+      assert.equal(res.budget.perRunUsd, 2.5);
+      assert.equal(res.budget.monthlyUsd, 40);
+    },
+  );
+
+  await withTempRoot({ ".agents/orchestrator.json": { enabled: false } }, async () => {
+    env.NODE_ENV = "development";
+    delete env.VERCEL;
+
+    const res = await readAgentLoop();
+    assert.equal(res.enabled, false);
+    assert.equal(res.runner.status, "stopped");
+    const pause = res.controls.find((control) => control.key === "orchestrator-pause");
+    assert.equal(pause?.available, false);
+    assert.match(pause?.reason ?? "", /autonomy is off/i);
+    assert.equal(res.budget.configured, false);
+  });
 });

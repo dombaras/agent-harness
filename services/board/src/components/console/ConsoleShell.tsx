@@ -29,6 +29,15 @@ export function ConsoleShell({ project, root }: { project: string; root: string 
   const [board, setBoard] = useState<BacklogBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [boardFocus, setBoardFocus] = useState<string | null>(null);
+
+  /** Agent-loop feature ids jump to the same row on the board. The focus id is
+   *  cleared once the board consumes it, so re-selecting the same feature works. */
+  const selectFeature = useCallback((feature: string) => {
+    setBoardFocus(feature);
+    setView("board");
+  }, []);
+  const clearBoardFocus = useCallback(() => setBoardFocus(null), []);
 
   const loadBoard = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -116,10 +125,12 @@ export function ConsoleShell({ project, root }: { project: string; root: string 
             retry={() => void loadBoard(false)}
             onAction={onAction}
             onCreate={onCreate}
+            focusId={boardFocus}
+            onFocusHandled={clearBoardFocus}
           />
         ) : null}
         {view === "testing" ? <TestingHealthPanel /> : null}
-        {view === "loop" ? <AgentLoopPanel /> : null}
+        {view === "loop" ? <AgentLoopPanel onSelectFeature={selectFeature} /> : null}
       </main>
 
       <Toaster />

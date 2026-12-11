@@ -1,10 +1,40 @@
 import { NextResponse } from "next/server";
 import { requireConsoleProject } from "@/lib/console-auth";
 import { projectRoot } from "@/lib/projects";
-import { readAgentLoop } from "@/lib/agent-loop";
+import { readAgentLoop, type FactoryBoardRow } from "@/lib/agent-loop";
+import { board } from "@/lib/board";
+import type { BacklogBoard } from "@/lib/types";
+import { NotFoundError } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+/** Board rows the factory may admit; mirrors the CLI factory view's eligibility. */
+function factoryRows(value: BacklogBoard): FactoryBoardRow[] {
+  return [
+    ...value.open.map((row) => ({
+      id: row.id,
+      task: row.task,
+      priority: row.priority,
+      kind: "open",
+      epic: row.epic,
+    })),
+    ...value.queued.map((row) => ({
+      id: row.id,
+      task: row.task,
+      priority: row.priority,
+      kind: "queued",
+      epic: row.epic,
+    })),
+    ...value.inprogress.map((row) => ({
+      id: row.id,
+      task: row.task,
+      priority: "?",
+      kind: "inprogress",
+      epic: row.epic,
+    })),
+  ];
+}
 
 /** Token-gated, project-scoped agent-loop snapshot (ADR 0002 §2). */
 export async function GET(request: Request) {
@@ -18,8 +48,19 @@ export async function GET(request: Request) {
       { status: 400 }
     );
   }
+
+  /* The board is the factory's front door. A board read failure degrades the
+   * Intake station to "unavailable"; it never breaks the rest of the snapshot. */
+  let rows: FactoryBoardRow[] | undefined;
   try {
-    return NextResponse.json(await readAgentLoop(root));
+    rows = factoryRows(await board(auth.project));
+  } catch (error) {
+    if (!(error instanceof NotFoundError)) console.error("Agent loop board read error:", error);
+    rows = undefined;
+  }
+
+  try {
+    return NextResponse.json(await readAgentLoop(root, { rows }));
   } catch (error) {
     console.error("Agent loop console error:", error);
     return NextResponse.json({ error: "Server error" }, { status: 500 });
