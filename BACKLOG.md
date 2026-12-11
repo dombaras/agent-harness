@@ -36,6 +36,7 @@ in-file; no code change needed.
 | context-economy | Context economy | Cut the repeated token cost of session orientation and state loading: static prefix, rulebook auto-injection, checkpoint size, and progressive disclosure for large state docs. |
 | parallel-orchestration | Parallel orchestration | Run independent feature pipelines concurrently under a deterministic, resource-aware control plane: queue, admission, leases, one lander, conflict control, and crash recovery. |
 | unified-runtime | Unified runtime (OpenCode + agy) | One unified agent-harness core with thin OpenCode and Antigravity CLI adapters: zero cross-CLI prefix tax, enforced personas, unified telemetry, bounded-context governance, and dual-runtime self-healing. |
+| console-loop | Console agentic loop | Make the superadmin console a truthful control center: backlog rows flow into the factory, the operator can allocate/supervise autonomous work, and board vs factory state is one traceable lifecycle. |
 
 ## Active / next
 
