@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireSuperadmin } from "@/lib/auth";
@@ -22,7 +23,10 @@ const ACTIONS = [
 
 type AgentLoopAction = (typeof ACTIONS)[number];
 
-const PAUSE_REASON = "Paused from the superadmin Agent loop tab";
+/* The canonical reason the orchestrator's admission understands as a full stop.
+ * `detail` carries the human-readable provenance shown in the tab. */
+const PAUSE_REASON = "operator";
+const PAUSE_DETAIL = "Paused from the superadmin Agent loop tab";
 
 function isAllowedAction(value: unknown): value is AgentLoopAction {
   return typeof value === "string" && (ACTIONS as readonly string[]).includes(value);
@@ -66,9 +70,22 @@ function applyOrchestrator(state: Record<string, unknown> | null, pause: boolean
     version: Number(base.version) || 1,
     seq: (Number(base.seq) || 0) + 1,
     updatedAt: Date.now(),
-    paused: pause ? { reason: PAUSE_REASON, detail: "superadmin-agent-loop", at: Date.now() } : null,
+    paused: pause ? { reason: PAUSE_REASON, detail: PAUSE_DETAIL, at: Date.now() } : null,
     jobs,
   };
+}
+
+/* Prefer the harness store so the UI writes the same atomic state + journal
+ * event as the CLI. Loaded lazily from the checkout; the deployed route never
+ * reaches this path (it is 403 before an action is applied). */
+function orchestratorStore(): { setPause: (root: string, reason: string | null, detail: string | null) => unknown } | null {
+  try {
+    const load = createRequire(import.meta.url);
+    const mod = load(path.join(process.cwd(), "scripts", "qa", "orchestrator-store.js"));
+    return typeof mod?.setPause === "function" ? mod : null;
+  } catch {
+    return null;
+  }
 }
 
 function applyFeedback(policy: Record<string, unknown> | null, kill: boolean): Record<string, unknown> {
@@ -101,8 +118,14 @@ export async function POST(request: Request) {
 
   try {
     if (action === "orchestrator-pause" || action === "orchestrator-resume") {
+      const pause = action === "orchestrator-pause";
+      const store = orchestratorStore();
+      if (store) {
+        const paused = store.setPause(process.cwd(), pause ? PAUSE_REASON : null, pause ? PAUSE_DETAIL : null);
+        return NextResponse.json({ ok: true, action, paused: Boolean(paused) });
+      }
       const filePath = devRoot(".serve", "orchestrator", "state.json");
-      const next = applyOrchestrator(readJson(filePath), action === "orchestrator-pause");
+      const next = applyOrchestrator(readJson(filePath), pause);
       writeJsonAtomic(filePath, next);
       return NextResponse.json({ ok: true, action, paused: Boolean(next.paused) });
     }

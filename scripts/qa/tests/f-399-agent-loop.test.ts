@@ -299,6 +299,18 @@ test("F-399: populated snapshot separates running vs last state per lane", async
       assert.equal(lanes.orchestrator.status, "running");
       assert.equal(lanes.orchestrator.lastResult, "pass");
 
+      // The first-class orchestrator summary mirrors the journal for the card.
+      assert.deepEqual(res.orchestrator, {
+        status: "running",
+        paused: false,
+        reason: null,
+        detail: null,
+        since: null,
+        activeCount: 2,
+        queuedCount: 2,
+        nextFeature: "F-101",
+      });
+
       // A reported failure is never presented as healthy.
       assert.equal(res.verdict.overall, "attention");
       assert.match(res.verdict.reason, /nightly|heal/);
@@ -438,6 +450,16 @@ test("F-399: deployed guard returns an explicit limitation and no local controls
     assert.equal(res.factory.health.sampleSize, null);
     assert.equal(res.factory.health.cost.status, "unavailable");
     assert.match(res.factory.intake.note, /not available/i);
+    assert.deepEqual(res.orchestrator, {
+      status: "unknown",
+      paused: false,
+      reason: null,
+      detail: null,
+      since: null,
+      activeCount: 0,
+      queuedCount: 0,
+      nextFeature: null,
+    });
   });
 });
 
@@ -478,7 +500,11 @@ test("F-399: orchestrator pause and feedback kill switch surface as paused", asy
     {
       ".agents/feedback.json": { schema: "feedback-policy/1", kill_switch: true },
       ".serve/orchestrator/state.json": {
-        paused: { reason: "operator pause", at: 1767225600000 },
+        paused: {
+          reason: "operator",
+          detail: "Paused from the superadmin Agent loop tab",
+          at: 1767225600000,
+        },
         jobs: ORCHESTRATOR_STATE.jobs,
       },
     },
@@ -492,6 +518,16 @@ test("F-399: orchestrator pause and feedback kill switch surface as paused", asy
       assert.equal(lanes.heal.status, "paused");
       assert.equal(lanes.orchestrator.status, "paused");
       assert.match(res.verdict.reason, /feedback|heal|orchestrator/);
+
+      // The card's summary names the operator pause, not just the lane.
+      assert.equal(res.orchestrator.status, "paused");
+      assert.equal(res.orchestrator.paused, true);
+      assert.equal(res.orchestrator.reason, "operator");
+      assert.equal(res.orchestrator.detail, "Paused from the superadmin Agent loop tab");
+      assert.equal(res.orchestrator.since, "2026-01-01T00:00:00.000Z");
+      assert.equal(res.orchestrator.activeCount, 2);
+      assert.equal(res.orchestrator.queuedCount, 2);
+      assert.equal(res.orchestrator.nextFeature, "F-101");
     },
   );
 });

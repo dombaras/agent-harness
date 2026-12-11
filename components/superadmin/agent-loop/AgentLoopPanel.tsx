@@ -38,6 +38,7 @@ import type {
   FactoryView,
   LaneResult,
   LaneStatus,
+  OrchestratorSummary,
   QueueItem,
   TimelineEntry,
 } from "@/lib/agent-loop";
@@ -469,6 +470,17 @@ function controlIcon(key: ControlKey) {
   return key === "orchestrator-pause" ? Pause : key === "orchestrator-resume" ? Play : ShieldAlert;
 }
 
+function orchestratorStatusVariant(status: OrchestratorSummary["status"]): "default" | "destructive" | "secondary" {
+  if (status === "paused") return "destructive";
+  if (status === "running") return "default";
+  return "secondary";
+}
+
+function renderControlIcon(controlKey: ControlKey) {
+  const Icon = controlIcon(controlKey);
+  return <Icon className="me-2 h-4 w-4" aria-hidden="true" />;
+}
+
 export function AgentLoopPanel() {
   const t = useTranslations("Superadmin");
   const locale = useLocale();
@@ -549,6 +561,10 @@ export function AgentLoopPanel() {
     data.lanes.every((lane) => lane.status === "unknown") &&
     data.timeline.length === 0 &&
     data.queue.length === 0;
+  const orchestratorControl = data.controls.find(
+    (control) => control.key === (data.orchestrator.paused ? "orchestrator-resume" : "orchestrator-pause"),
+  );
+  const feedbackControls = data.controls.filter((control) => control.key.startsWith("feedback-"));
 
   return (
     <div className="space-y-6">
@@ -600,6 +616,100 @@ export function AgentLoopPanel() {
       </Card>
 
       {error ? <StateError error={error} retry={() => void load(false)} /> : null}
+
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0 pb-2">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <ListOrdered className="h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
+            {t("agentLoop.orchestrator.title")}
+          </CardTitle>
+          {data.localArtifactsAvailable ? (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">
+                {t("agentLoop.orchestrator.statusLabel")}
+              </span>
+              <Badge variant={orchestratorStatusVariant(data.orchestrator.status)}>
+                {t(`agentLoop.orchestrator.${data.orchestrator.status}`)}
+              </Badge>
+            </div>
+          ) : null}
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm">
+          {!data.localArtifactsAvailable ? (
+            <p className="text-muted-foreground">{t("agentLoop.orchestrator.stateUnavailable")}</p>
+          ) : (
+            <>
+              <dl className="grid gap-4 text-start sm:grid-cols-3">
+                <div>
+                  <dt className="text-xs text-muted-foreground">{t("agentLoop.orchestrator.active")}</dt>
+                  <dd className="font-medium">{data.orchestrator.activeCount}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">{t("agentLoop.orchestrator.queued")}</dt>
+                  <dd className="font-medium">{data.orchestrator.queuedCount}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">{t("agentLoop.orchestrator.nextFeature")}</dt>
+                  <dd className="font-medium">
+                    {data.orchestrator.nextFeature ?? t("agentLoop.orchestrator.none")}
+                  </dd>
+                </div>
+              </dl>
+
+              {data.orchestrator.paused ? (
+                <div
+                  role="status"
+                  className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/10 p-3"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
+                    <p className="font-medium">
+                      {t("agentLoop.orchestrator.pausedDetail", {
+                        detail:
+                          data.orchestrator.detail ??
+                          data.orchestrator.reason ??
+                          t("agentLoop.orchestrator.unknown"),
+                      })}
+                    </p>
+                  </div>
+                  {data.orchestrator.reason ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("agentLoop.orchestrator.pausedCode", { reason: data.orchestrator.reason })}
+                    </p>
+                  ) : null}
+                  {data.orchestrator.since ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("agentLoop.orchestrator.since", {
+                        time:
+                          formatDateTime(data.orchestrator.since, locale, { timeStyle: "short" }) ?? "",
+                      })}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {orchestratorControl ? (
+                <div className="flex flex-col items-start gap-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!orchestratorControl.available || busy === orchestratorControl.key}
+                    onClick={() => void runControl(orchestratorControl)}
+                  >
+                    {renderControlIcon(orchestratorControl.key)}
+                    {controlLabel(t, orchestratorControl.key)}
+                  </Button>
+                  {!orchestratorControl.available && orchestratorControl.reason ? (
+                    <p className="max-w-56 text-xs text-muted-foreground">
+                      {t("agentLoop.controlsUnavailable", { reason: orchestratorControl.reason })}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          )}
+        </CardContent>
+      </Card>
 
       {idleEmpty ? (
         <Card>
@@ -684,7 +794,7 @@ export function AgentLoopPanel() {
               {t("agentLoop.controlsTitle")}
             </h2>
             <div className="flex flex-wrap gap-2">
-              {data.controls.map((control) => {
+              {feedbackControls.map((control) => {
                 const Icon = controlIcon(control.key);
                 return (
                   <div key={control.key} className="flex flex-col gap-1">

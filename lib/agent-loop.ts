@@ -93,6 +93,17 @@ export interface ControlState {
   requiresConfirm: boolean;
 }
 
+export interface OrchestratorSummary {
+  status: LaneStatus;
+  paused: boolean;
+  reason: string | null;
+  detail: string | null;
+  since: string | null;
+  activeCount: number;
+  queuedCount: number;
+  nextFeature: string | null;
+}
+
 export interface SourceStatus {
   path: string;
   available: boolean;
@@ -117,6 +128,7 @@ export interface AgentLoopResponse {
   };
   lanes: AgentLane[];
   factory: FactoryView;
+  orchestrator: OrchestratorSummary;
   timeline: TimelineEntry[];
   queue: QueueItem[];
   metrics: AgentMetric[];
@@ -421,9 +433,13 @@ function readNightly(serves: ServeRecord[], nightly: NightlyReport | null, now: 
 
 const ACTIVE_JOB_STATES = ["queued", "ready", "dispatched", "running", "prep", "implement", "gating", "landing"];
 
-function readOrchestrator(state: OrchestratorState | null, now: number): { lane: AgentLane; queue: QueueItem[] } {
+function readOrchestrator(
+  state: OrchestratorState | null,
+  now: number,
+): { lane: AgentLane; queue: QueueItem[]; summary: OrchestratorSummary } {
   const jobs = Object.values(state?.jobs ?? {});
   const active = jobs.filter((job) => ACTIVE_JOB_STATES.includes(job.state ?? ""));
+  const queued = jobs.filter((job) => job.state === "queued");
   const failed = jobs.filter((job) => ["failed", "quarantined"].includes(job.state ?? ""));
   const paused = Boolean(state?.paused);
   const lastAt = newestIso(jobs.map((job) => toIso(job.updatedAt ?? job.readyAt ?? job.enqueuedAt)));
@@ -444,6 +460,17 @@ function readOrchestrator(state: OrchestratorState | null, now: number): { lane:
     blocker: job.reason ?? (job.state === "failed" || job.state === "quarantined" ? "failed" : null),
   }));
 
+  const summary: OrchestratorSummary = {
+    status,
+    paused,
+    reason: state?.paused?.reason ?? null,
+    detail: state?.paused?.detail ?? null,
+    since: toIso(state?.paused?.at),
+    activeCount: active.length,
+    queuedCount: queued.length,
+    nextFeature: queue[0]?.feature ?? null,
+  };
+
   return {
     lane: {
       lane: "orchestrator",
@@ -460,6 +487,7 @@ function readOrchestrator(state: OrchestratorState | null, now: number): { lane:
       stale: isStale(lastAt, FRESHNESS_MS.orchestrator, now),
     },
     queue,
+    summary,
   };
 }
 
@@ -683,6 +711,16 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
       ...factory,
       intake: { available: false, note: LIMITATION_MESSAGE },
     },
+    orchestrator: {
+      status: "unknown",
+      paused: false,
+      reason: null,
+      detail: null,
+      since: null,
+      activeCount: 0,
+      queuedCount: 0,
+      nextFeature: null,
+    },
     timeline: [],
     queue: [],
     metrics: [],
@@ -739,7 +777,7 @@ export async function readAgentLoop(): Promise<AgentLoopResponse> {
   const eventLog = readEventLog(orchestratorEventsPath);
 
   const serves = readLiveServes();
-  const { lane: orchestratorLane, queue } = readOrchestrator(orchestratorState, now);
+  const { lane: orchestratorLane, queue, summary: orchestratorSummary } = readOrchestrator(orchestratorState, now);
   const lanes: AgentLane[] = [
     readRunLoop(serves, checkpoint, now),
     readHeal(serves, healState, healLatest, feedbackPolicy, now),
@@ -765,6 +803,7 @@ export async function readAgentLoop(): Promise<AgentLoopResponse> {
     verdict: buildVerdict(lanes, now),
     lanes,
     factory,
+    orchestrator: orchestratorSummary,
     timeline: readTimeline(nightly, eventLog.events, checkpoint),
     queue,
     metrics: readMetrics(healState, nightly),
