@@ -104,7 +104,10 @@ product-specific and must stay in LibraryOS.
    board APIs, and the token-entry cookie flow are implemented; the token-entry
    round trip remains a manual browser check in the QA plan.
 4. Delete the moved paths from LibraryOS in a forward commit, remove the
-   sidebar entries, and point at the console URL. **Pending — LibraryOS repo.**
+   sidebar entries, and point at the console URL. **Done (F-400):** LibraryOS
+   `e4fc479` removed the three pages, their admin APIs, readers, panels, and
+   tests; the sidebar links out to `NEXT_PUBLIC_HARNESS_CONSOLE_URL` when
+   configured, and the removed paths return 404.
 5. Verify: harness `test:quick`/`test:board` + console tests; LibraryOS
-   `test:quick` + route inventory. **Harness side done (F-135);** LibraryOS
-   side lands with step 4.
+   `test:quick` + route inventory. **Done:** harness F-135/F-136; LibraryOS
+   F-400 pre-push 21/21 green and CI green (`48778160825`).

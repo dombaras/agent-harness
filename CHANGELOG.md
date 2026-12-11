@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ADR 0002 step 4: LibraryOS `e4fc479` removed the developer console (`/development`, `/testing`, `/agent-loop`, their admin APIs, readers, panels, and tests) and now links its sidebar to the harness console when `NEXT_PUBLIC_HARNESS_CONSOLE_URL` is set; the removed paths return 404. LibraryOS pre-push 21/21 green and CI green (`48778160825`).
 - F-136: the operator console now runs on its own cookie-gated surface. Panels use same-origin `/api/console/{board,items}` routes with allowlisted writes and refreshed-board responses (`services/board/src/lib/console-http.ts`); token entry exchanges the query token for an HttpOnly `board_token` cookie and redirects to a token-less `/console` (`services/board/src/app/console/actions.ts`). The token-entry flow remains a manual browser check in the QA plan.
 - F-135: the harness now owns the development console. The console source and its path-filtered history were imported from LibraryOS into `services/board/console-src/`; the pure board/testing/agent-loop readers and their 24 tests moved into `services/board/src/lib/`; and the board service gained a token-gated, project-scoped console shell at `/console` with reader APIs (`/api/console/{testing-health,agent-loop}`), allowlisted agent-loop controls, and a `BOARD_PROJECT_ROOTS` / `~/.config/agent-harness/projects.json` root registry. The rich React UI port is tracked as F-136. See `docs/adr-operator-console-ownership.md` (ADR 0002).
 - `8d82dfe` (orchestrator): every pause now blocks admission and the start paths.
