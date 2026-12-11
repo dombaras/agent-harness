@@ -15,6 +15,7 @@
  *
  * Policy (local only — CI has no developer worktrees):
  *   FAIL  main checkout behind origin/<base>
+ *   FAIL  main checkout left on a landed feature branch
  *   FAIL  merged + clean linked worktree left on disk
  *   FAIL  merged worktree with uncommitted work (cannot be pruned safely)
  *   WARN  main checkout dirty (unrelated WIP still present)
@@ -59,7 +60,13 @@ function main() {
   if (args.json) console.log(JSON.stringify(h, null, 2));
 
   const failures = [];
-  if (h.main.behind > 0) {
+  if (h.main.landedBranch) {
+    failures.push(
+      `main checkout is on landed feature branch ${h.main.landedBranch} — switch it back: ` +
+        `git -C ${h.main.path} switch ${h.base} && git -C ${h.main.path} merge --ff-only ${h.baseRef} && ` +
+        `git -C ${h.main.path} branch -d ${h.main.landedBranch}`
+    );
+  } else if (h.main.behind > 0) {
     failures.push(
       `main checkout is ${h.main.behind} commit(s) behind ${h.baseRef} — converge it: git -C ${h.main.path} merge --ff-only ${h.baseRef}`
     );

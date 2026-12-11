@@ -615,6 +615,44 @@ function boardServiceEnabled() {
   }
 }
 
+/* A landing started from the primary checkout leaves HEAD on the feature
+ * branch. Once that branch is fully merged and the checkout is clean, switch
+ * the primary checkout back to base (ff-only) and delete the merged local
+ * branch. A dirty or still-unmerged checkout is never switched. */
+function restoreMainCheckout(h) {
+  if (!h || !h.main || !h.main.landedBranch) {
+    return { ok: true, changed: false, reason: "not on a landed branch" };
+  }
+  if (h.main.dirty > 0) {
+    return {
+      ok: false,
+      changed: false,
+      reason: `checkout is dirty (${h.main.dirty} entr${h.main.dirty === 1 ? "y" : "ies"})`,
+    };
+  }
+  const other = h.worktrees.find((w) => !w.main && w.branch === h.base);
+  if (other) {
+    return { ok: false, changed: false, reason: `${h.base} is checked out in ${other.path}` };
+  }
+  const branch = h.main.landedBranch;
+  const runGit = (args) => spawnSync("git", ["-C", h.main.path, ...args], { encoding: "utf8" });
+  console.log(`[finalize] main checkout is on landed branch ${branch}; switching it back to ${h.base}.`);
+  const switched = runGit(["switch", h.base]);
+  if (switched.status !== 0) {
+    return { ok: false, changed: false, reason: String(switched.stderr || switched.stdout || "").trim() };
+  }
+  const fastForward = runGit(["merge", "--ff-only", h.baseRef]);
+  if (fastForward.status !== 0) {
+    return { ok: false, changed: true, reason: String(fastForward.stderr || fastForward.stdout || "").trim() };
+  }
+  const deleted = runGit(["branch", "-d", branch]);
+  if (deleted.status !== 0) {
+    return { ok: false, changed: true, reason: String(deleted.stderr || deleted.stdout || "").trim() };
+  }
+  console.log(`[finalize] main checkout is back on ${h.base}; deleted landed branch ${branch}.`);
+  return { ok: true, changed: true, reason: `switched to ${h.base}` };
+}
+
 /* After a landing: converge the main checkout (ff-only, only when clean) and
  * print the close-out steps that used to appear as a session-ending remark. */
 function closeOut(base, feature) {
@@ -642,7 +680,10 @@ function closeOut(base, feature) {
   if (!h) return;
   console.log(`\n[finalize] close-out: ${hygiene.describe(h)}`);
 
-  if (h.main.behind > 0 && h.main.dirty === 0) {
+  if (h.main.landedBranch) {
+    const restored = restoreMainCheckout(h);
+    if (!restored.ok) console.log(`[finalize] could not restore the main checkout: ${restored.reason}`);
+  } else if (h.main.behind > 0 && h.main.dirty === 0) {
     console.log(`[finalize] converging the main checkout: git -C ${h.main.path} merge --ff-only ${h.baseRef}`);
     const merged = spawnSync("git", ["-C", h.main.path, "merge", "--ff-only", h.baseRef], { encoding: "utf8" });
     if (merged.status === 0) console.log(`[finalize] main checkout is now up to date.`);
@@ -883,4 +924,5 @@ module.exports = {
   deriveDispatchLog,
   orphanHandoffs,
   worktreePaths,
+  restoreMainCheckout,
 };

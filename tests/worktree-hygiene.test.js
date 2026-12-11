@@ -15,6 +15,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const hygiene = require("../scripts/qa/worktree-hygiene.js");
+const finalize = require("../scripts/finalize.js");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -43,6 +44,19 @@ function fixture() {
   return { dir, origin, repo, wt };
 }
 
+/* Simulate a landing started from the primary checkout: commit on main, push
+ * HEAD to origin/main, rewind local main, then leave the primary checkout on
+ * the feature branch (the real post-finalize shape). */
+function landedFeature(f) {
+  fs.writeFileSync(path.join(f.repo, "feature.txt"), "feature\n");
+  git(f.repo, "add", "feature.txt");
+  git(f.repo, "commit", "-qm", "feature");
+  git(f.repo, "branch", "f-1");
+  git(f.repo, "push", "-q", "origin", "HEAD:main");
+  git(f.repo, "reset", "-q", "--hard", "HEAD~1");
+  git(f.repo, "checkout", "-q", "f-1");
+}
+
 test("hygiene flags a merged, clean worktree and stale main as leftovers", () => {
   const f = fixture();
   // The worktree starts at main's HEAD, so it is already merged.
@@ -61,6 +75,57 @@ test("hygiene flags a merged, clean worktree and stale main as leftovers", () =>
     hygiene.closeOutAdvice(h).some((a) => a.includes("worktree-prune")),
     "close-out advice names the prune command"
   );
+});
+
+test("hygiene flags a primary checkout left on a landed feature branch and restores it", () => {
+  const f = fixture();
+  landedFeature(f);
+
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  assert.strictEqual(h.main.onBase, false);
+  assert.strictEqual(h.main.landedBranch, "f-1");
+  assert.match(hygiene.describe(h), /landed feature branch f-1/);
+  assert.ok(
+    hygiene.closeOutAdvice(h).some((a) => a.includes("switch main") && a.includes("branch -d f-1")),
+    "close-out advice names the switch-back command"
+  );
+
+  const restored = finalize.restoreMainCheckout(h);
+  assert.strictEqual(restored.ok, true, restored.reason);
+  assert.strictEqual(git(f.repo, "branch", "--show-current"), "main");
+  assert.strictEqual(git(f.repo, "rev-list", "--count", "HEAD..origin/main"), "0");
+  assert.strictEqual(git(f.repo, "branch", "--list", "f-1"), "");
+
+  const after = hygiene.hygiene(f.repo, "main", f.repo);
+  assert.strictEqual(after.main.landedBranch, null);
+  assert.strictEqual(after.main.behind, 0);
+});
+
+test("restoreMainCheckout refuses to switch a dirty landed checkout", () => {
+  const f = fixture();
+  landedFeature(f);
+  fs.writeFileSync(path.join(f.repo, "dirty.txt"), "wip\n");
+
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  assert.strictEqual(h.main.dirty, 1);
+  const restored = finalize.restoreMainCheckout(h);
+  assert.strictEqual(restored.ok, false);
+  assert.match(restored.reason, /dirty/);
+  assert.strictEqual(git(f.repo, "branch", "--show-current"), "f-1");
+});
+
+test("an unlanded feature branch in the primary checkout is not restored", () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.repo, "feature.txt"), "unlanded\n");
+  git(f.repo, "add", "feature.txt");
+  git(f.repo, "commit", "-qm", "unlanded");
+  git(f.repo, "checkout", "-q", "-b", "f-1");
+
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  assert.strictEqual(h.main.landedBranch, null);
+  const restored = finalize.restoreMainCheckout(h);
+  assert.strictEqual(restored.changed, false);
+  assert.strictEqual(git(f.repo, "branch", "--show-current"), "f-1");
 });
 
 test("check-worktrees exits non-zero on leftovers and zero once they are pruned", () => {
@@ -83,6 +148,19 @@ test("check-worktrees exits non-zero on leftovers and zero once they are pruned"
   });
   assert.strictEqual(passed.status, 0, passed.stdout + passed.stderr);
   assert.match(passed.stdout, /check-worktrees: OK/);
+});
+
+test("check-worktrees fails when the primary checkout is on a landed feature branch", () => {
+  const f = fixture();
+  landedFeature(f);
+  const env = { ...process.env };
+  delete env.CI;
+  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts/qa/check-worktrees.js"), "--root", f.repo], {
+    encoding: "utf8",
+    env,
+  });
+  assert.strictEqual(res.status, 1, res.stdout + res.stderr);
+  assert.match(res.stderr, /landed feature branch f-1/);
 });
 
 test("check-worktrees is a no-op on CI runners", () => {

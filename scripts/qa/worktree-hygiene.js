@@ -104,6 +104,13 @@ function hygiene(root, base = "main", cwd = process.cwd()) {
   const mainBranch = main.branch || base;
   const mainHead = main.head || git(main.path, ["rev-parse", "HEAD"]).out;
 
+  // The primary checkout is allowed to sit on a feature branch after a landing
+  // (finalize ran there). That branch is a label, not active work: if origin/base
+  // already contains its HEAD, the checkout should be put back on base. Keep
+  // this separate from `merged`, which is the linked-worktree leftover signal.
+  const mainMerged = hasBase && isMerged(main.path, mainHead, baseRef);
+  const mainRawBranch = main.branch || null;
+
   const records = worktrees.map((wt) => {
     const dirty = statusEntries(wt.path);
     const merged = wt.path === main.path ? false : hasBase && isMerged(wt.path, wt.head, baseRef);
@@ -129,6 +136,12 @@ function hygiene(root, base = "main", cwd = process.cwd()) {
     main: {
       path: main.path,
       branch: mainBranch,
+      ref: mainRawBranch,
+      onBase: mainRawBranch === base,
+      merged: mainMerged,
+      // Set only when the primary checkout sits on a feature branch whose HEAD
+      // is already contained in origin/base — the exact post-landing leftover.
+      landedBranch: mainRawBranch && mainRawBranch !== base && mainMerged ? mainRawBranch : null,
       head: mainHead,
       dirty: mainDirty.length,
       dirtyEntries: mainDirty,
@@ -150,7 +163,9 @@ function hygiene(root, base = "main", cwd = process.cwd()) {
 function describe(h) {
   if (!h) return "worktree hygiene: not a git repository";
   const lines = [];
-  if (!h.hasBase) lines.push(`(no ${h.baseRef} yet — merge/behind counts skipped)`);
+  if (h.main.landedBranch)
+    lines.push(`main checkout is on landed feature branch ${h.main.landedBranch} (should be on ${h.base})`);
+  else if (!h.hasBase) lines.push(`(no ${h.baseRef} yet — merge/behind counts skipped)`);
   else if (h.main.behind > 0) lines.push(`main checkout is ${h.main.behind} commit(s) BEHIND ${h.baseRef}`);
   else if (h.main.ahead > 0) lines.push(`main checkout is ${h.main.ahead} commit(s) AHEAD of ${h.baseRef} (unpushed)`);
   else lines.push(`main checkout is in sync with ${h.baseRef}`);
@@ -165,7 +180,16 @@ function describe(h) {
 function closeOutAdvice(h) {
   const advice = [];
   if (!h) return advice;
-  if (h.main.behind > 0) {
+  if (h.main.landedBranch) {
+    const dirty = h.main.dirty
+      ? ` — its ${h.main.dirty} uncommitted entr${h.main.dirty === 1 ? "y" : "ies"} must be committed/stashed first`
+      : "";
+    advice.push(
+      `main checkout is on landed feature branch ${h.main.landedBranch}${dirty}; switch it back: ` +
+        `git -C ${h.main.path} switch ${h.base} && git -C ${h.main.path} merge --ff-only ${h.baseRef} && ` +
+        `git -C ${h.main.path} branch -d ${h.main.landedBranch}`
+    );
+  } else if (h.main.behind > 0) {
     advice.push(
       h.main.dirty
         ? `main checkout is ${h.main.behind} behind and has uncommitted work — commit/stash it, then: git -C ${h.main.path} merge --ff-only ${h.baseRef}`
