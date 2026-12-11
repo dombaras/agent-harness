@@ -78,6 +78,7 @@ Sorted by priority (P1 → P4).
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-140 | P2 | console-loop | Console: actionable attention + queue controls (approve/retry/release) replacing CLI text | W3 · services/board/src/lib/agent-loop-factory.ts:206,238 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 | F-141 | P2 | console-loop | Console: surface orchestrator enabled/runner/next-pick reason; disable controls when OFF; add dry-run preview | W5,W9 · services/board/src/lib/agent-loop.ts:606-614 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
+| F-142 | P3 | console-loop | Console: unify board-kind + factory-state vocabulary and cross-link row ↔ job | W4,W7 · services/board/src/lib/backlog-view.ts:8 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
