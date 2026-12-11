@@ -69,6 +69,7 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
+| F-135 | P1 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | PVL routes app/[locale]/{development,testing,agent-loop}, APIs /api/admin/{backlog,testing-health,agent-loop}, libs agent-loop*.ts/board-service.ts, feature docs f-321/f-399/f-295; harness already owns services/board + templates/scripts/orchestrator*. ADR 0001 Phase 4 left the dashboard in the project — reverse that. | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
