@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-148 | ? | board publish: a board-only push must skip the project pre-push code battery, so a red dev-tree gate cannot strand board rows as unpublished local commits | .agents/handoffs/F-148.md (worktree: ../.worktrees/agent-harness/f-148; branch: f-148) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -76,7 +77,6 @@ Sorted by priority (P1 → P4).
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-145 | P2 | ? | [feedback:ci:928bc8ec] hardening flake hardening: CI failed @ d6f0b27 (owner unassigned, expires 2026-12-25) | feedback fb-ci-928bc8ec · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
-| F-148 | P2 | ? | board publish: a board-only push must skip the project pre-push code battery, so a red dev-tree gate cannot strand board rows as unpublished local commits | LibraryOS main 4 ahead: F-032..F-034 stranded by test:quick .next/types failure | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
