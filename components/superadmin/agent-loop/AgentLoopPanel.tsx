@@ -565,6 +565,10 @@ export function AgentLoopPanel() {
     (control) => control.key === (data.orchestrator.paused ? "orchestrator-resume" : "orchestrator-pause"),
   );
   const feedbackControls = data.controls.filter((control) => control.key.startsWith("feedback-"));
+  const runLoopLane = data.lanes.find((lane) => lane.lane === "run-loop");
+  const loopRunning = runLoopLane?.status === "running";
+  const queueStalled =
+    !data.orchestrator.paused && data.orchestrator.activeCount === 0 && data.orchestrator.queuedCount > 0;
 
   return (
     <div className="space-y-6">
@@ -577,6 +581,61 @@ export function AgentLoopPanel() {
           <div className="space-y-1">
             <p className="font-medium">{t("agentLoop.limitationTitle")}</p>
             <p className="text-muted-foreground">{t("agentLoop.limitationBody")}</p>
+          </div>
+        </div>
+      ) : null}
+
+      {data.localArtifactsAvailable && runLoopLane ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-lg border bg-muted/30 p-4 text-sm"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={cn("h-2.5 w-2.5 rounded-full", loopRunning ? "bg-emerald-500" : "bg-amber-500")}
+              aria-hidden="true"
+            />
+            <span className="font-medium">{t("agentLoop.loopStatus.title")}</span>
+            <Badge variant={loopRunning ? "default" : "secondary"}>
+              {loopRunning ? t("agentLoop.loopStatus.running") : t("agentLoop.loopStatus.stopped")}
+            </Badge>
+            <span className="text-muted-foreground">
+              {loopRunning
+                ? t("agentLoop.loopStatus.runningDetail", {
+                    time: runLoopLane.lastAt
+                      ? (formatDateTime(runLoopLane.lastAt, locale, { timeStyle: "short" }) ?? "")
+                      : t("agentLoop.verdict.unknownActivity"),
+                  })
+                : t("agentLoop.loopStatus.stoppedDetail")}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-medium">{t("agentLoop.loopStatus.queueTitle")}</span>
+            <Badge
+              variant={
+                data.orchestrator.paused
+                  ? "destructive"
+                  : data.orchestrator.activeCount > 0
+                    ? "default"
+                    : "secondary"
+              }
+            >
+              {data.orchestrator.paused
+                ? t("agentLoop.loopStatus.paused")
+                : data.orchestrator.activeCount > 0
+                  ? t("agentLoop.loopStatus.queueActive", {
+                      active: data.orchestrator.activeCount,
+                      queued: data.orchestrator.queuedCount,
+                    })
+                  : t("agentLoop.loopStatus.queueIdle")}
+            </Badge>
+            {data.orchestrator.paused && data.orchestrator.detail ? (
+              <span className="text-muted-foreground">{data.orchestrator.detail}</span>
+            ) : queueStalled ? (
+              <span className="text-muted-foreground">
+                {t("agentLoop.loopStatus.queueStalled", { queued: data.orchestrator.queuedCount })}
+              </span>
+            ) : null}
           </div>
         </div>
       ) : null}
