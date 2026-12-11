@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-147 | ? | finalize leaves the primary checkout on the landed feature branch; close out by restoring the base checkout and gating it | .agents/handoffs/F-147.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -233,6 +232,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-143 | console-loop | Console: autonomy budget/cost card and spend guard | shipped in d6f0b27 (F-138 landing) |
 | F-144 | ? | [feedback:ci:928bc8ec] [ci] CI failed @ d6f0b27 (product/low) | flaky probe-cache assertion; CI rerun attempt 2 green on d6f0b27; feedback fb-ci-928bc8ec quarantined, hardening tracked in F-145 |
 | F-146 | console-loop | Console local telemetry: let the harness-owned /console read the checkout's .agents/.serve artifacts when served by `next start` — `BOARD_CONSOLE_LOCAL=1` opt-in in the agent-loop/testing-health readers, Vercel still degrades; unit tests cover production+flag and the deployed/VERCEL guards; board-service.sh writes the flag | shipped |
+| F-147 | ? | finalize leaves the primary checkout on the landed feature branch; close out by restoring the base checkout and gating it | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
