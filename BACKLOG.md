@@ -70,7 +70,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-139 | P1 | console-loop | Console: Take into factory action that delegates to orchestrator take, then refreshes the snapshot | W1 · services/board/src/app/api/console/agent-loop/actions/route.ts:18 · scripts/orchestrator.js:629 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
@@ -230,6 +229,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-135 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | shipped |
 | F-136 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | shipped |
 | F-138 | console-loop | Console: feed board rows into the factory Intake station (port the CLI factory-view intake into agent-loop-factory) | shipped |
+| F-139 | console-loop | Console: Take into factory action that delegates to orchestrator take, then refreshes the snapshot | shipped in d6f0b27 (F-138 landing) |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
