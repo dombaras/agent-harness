@@ -162,24 +162,14 @@ export function DevelopmentPanel({
 
   const openRow = (id: string) => {
     setSelectedId(id);
-    try {
-      writeRecents(pushRecent(recents, id));
-    } catch {
-      /* storage unavailable — recents stay in-memory for this session */
-    }
+    rememberRow(id);
   };
 
-  /* Cross-link from another view: open the requested row once per request.
-   * The latest recents are read from storage so this effect needs no recents
-   * dependency (which would re-open the row whenever recents change). */
+  /* Cross-link from another view: open the requested row once per request. */
   useEffect(() => {
     if (!focusId) return;
     setSelectedId(focusId);
-    try {
-      writeRecents(pushRecent(parseRecent(readRecents()), focusId));
-    } catch {
-      /* storage unavailable — the selection still applies */
-    }
+    rememberRow(focusId);
     onFocusHandled?.();
   }, [focusId, onFocusHandled]);
 
