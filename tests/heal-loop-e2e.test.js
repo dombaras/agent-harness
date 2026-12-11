@@ -49,7 +49,7 @@ function makeTempGitRepo(prefix = "heal-e2e-") {
   fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
   fs.copyFileSync(path.join(ROOT, "templates", "scripts", "backlog.js"), path.join(dir, "scripts", "backlog.js"));
   fs.mkdirSync(path.join(dir, "scripts", "qa"), { recursive: true });
-  for (const mod of ["board-lib.js", "board-client.js", "board-sync.js", "lease-lib.js"]) {
+  for (const mod of ["board-lib.js", "board-client.js", "board-sync.js", "lease-lib.js", "worktree-hygiene.js"]) {
     const src = path.join(ROOT, "templates", "scripts", "qa", mod);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dir, "scripts", "qa", mod));
   }

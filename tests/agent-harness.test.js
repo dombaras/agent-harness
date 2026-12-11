@@ -1712,12 +1712,20 @@ function scaffoldBacklogCliTarget() {
 
 /* Copy the shared standalone modules next to the board scripts (backlog.js at
  * scripts/, the QA gates at scripts/qa/) that require them: board-lib.js (row
- * primitive), lease-lib.js (session-lease liveness), and the board-sync /
- * merge-backlog pair (canonical checkout converge + row-aware reconcile). */
+ * primitive), lease-lib.js (session-lease liveness), worktree-hygiene.js
+ * (worktree-prune inventory), and the board-sync / merge-backlog pair
+ * (canonical checkout converge + row-aware reconcile). */
 function copyBoardLib(target) {
   const dir = path.join(target, "scripts", "qa");
   fs.mkdirSync(dir, { recursive: true });
-  for (const name of ["board-lib.js", "lease-lib.js", "board-sync.js", "merge-backlog.js", "board-client.js"]) {
+  for (const name of [
+    "board-lib.js",
+    "lease-lib.js",
+    "worktree-hygiene.js",
+    "board-sync.js",
+    "merge-backlog.js",
+    "board-client.js",
+  ]) {
     fs.copyFileSync(path.join(h.TEMPLATES_DIR, "scripts", "qa", name), path.join(dir, name));
   }
 }
@@ -1726,6 +1734,17 @@ function runBacklogCli(target, args) {
   const res = spawnSync(process.execPath, ["scripts/backlog.js", ...args], { cwd: target, encoding: "utf8" });
   return { status: res.status, out: (res.stdout || "") + (res.stderr || "") };
 }
+
+test("backlog CLI still boots when a pre-worktree-prune install lacks qa/worktree-hygiene.js", () => {
+  // worktree-hygiene.js is the `worktree-prune --remove-orphans` helper. It must
+  // load lazily: a deployment or fixture that predates the module still runs
+  // every other backlog command instead of dying at require time (CI run
+  // 48872587860 — 78 failures, all Cannot find module under a fixture copy).
+  const t = scaffoldBacklogCliTarget();
+  fs.rmSync(path.join(t, "scripts", "qa", "worktree-hygiene.js"));
+  const list = runBacklogCli(t, ["list"]);
+  assert.strictEqual(list.status, 0, list.out);
+});
 
 test("backlog CLI accumulates, sorts, and delegates deterministically (no LLM)", () => {
   const t = scaffoldBacklogCliTarget();

@@ -66,7 +66,6 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { splitCells, isSep, formatRow, findCycle } = require("./qa/board-lib.js");
 const leases = require("./qa/lease-lib.js");
-const worktreeHygiene = require("./qa/worktree-hygiene.js");
 const boardSync = require("./qa/board-sync.js");
 const boardClient = require("./qa/board-client.js");
 let agySettings = null;
@@ -1555,10 +1554,20 @@ function cmdWorktreePrune(state, argv) {
   // every non-build file is already in the object database and which no live
   // session owns is removed; the rest are named with a reason.
   if (argv["remove-orphans"]) {
-    const res = worktreeHygiene.pruneOrphans(entries, main);
-    for (const o of res.removed) notes.push(`removed orphan worktree dir ${o.name} (${o.path})`);
-    for (const o of res.kept) notes.push(`kept orphan worktree dir ${o.name} (${o.reason})`);
-    if (!res.removed.length && !res.kept.length) notes.push("no orphan worktree dirs");
+    // Loaded lazily: a deployment/fixture that predates this module must still
+    // run every other backlog command. The flag is the only consumer.
+    let worktreeHygiene = null;
+    try {
+      worktreeHygiene = require("./qa/worktree-hygiene.js");
+    } catch {
+      notes.push("orphan worktree scan unavailable (scripts/qa/worktree-hygiene.js not found)");
+    }
+    if (worktreeHygiene) {
+      const res = worktreeHygiene.pruneOrphans(entries, main);
+      for (const o of res.removed) notes.push(`removed orphan worktree dir ${o.name} (${o.path})`);
+      for (const o of res.kept) notes.push(`kept orphan worktree dir ${o.name} (${o.reason})`);
+      if (!res.removed.length && !res.kept.length) notes.push("no orphan worktree dirs");
+    }
   }
   const upstream = argv["no-fetch"] ? currentUpstream(root) : (refreshMainCheckout(root, { fetch: true }), currentUpstream(root));
   // Without an upstream there is no trustworthy "merged" reference — refuse
