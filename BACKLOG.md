@@ -72,6 +72,7 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
+| F-119 | P2 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | recurrence of heal-gate-069f20d3 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
@@ -206,7 +207,6 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-117 | ? | heal: a green nightly phase or doctor run must close older routed items (only phases that ran and passed; explicit ok:true / numeric drift:0); a skipped phase never resolves | shipped |
 | F-114 | ? | [heal:nightly:00a0dd82] [nightly] static-unit static-unit failed (product/T1) | resolved: nightly:static-unit passed at 2026-12-06T18:14:39.412Z |
 | F-118 | ? | heal: a resolved item must archive its tracked board row — a green rerun closes the store item but leaves the [heal:*] row open (F-114 still open after static-unit closed at 18:14Z); recurrence reopens the same row | shipped |
-| F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-06T20:27:52.993Z |
 | F-120 | ? | [F-120] heal status must name the actual block reason (mode/tier/escalation), not the risk rationale | shipped |
 | F-121 | ? | F-076 Phase 4 — heal improve: one eval-backed improvement proposal from the health report (candidate, counterfactual HHI delta, independent eval plan, human-gated promotion). No code/policy/threshold/version edits. | shipped |
 | F-081 | ? | Postmortem — F-076/F-077/F-078 self-healing: green tests shipped a blind loop (no producer for 2 of 3 sources, no nightly scheduler, no KPI ingestion, declared sources unimplemented). Analyze the SDLC/planning/persona/QA failure and land corrective gates (producer contract test, E2E red->routed item, 'unobserved != healthy'). | shipped |
