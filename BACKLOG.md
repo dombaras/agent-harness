@@ -77,6 +77,7 @@ Sorted by priority (P1 → P4).
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-145 | P2 | ? | [feedback:ci:928bc8ec] hardening flake hardening: CI failed @ d6f0b27 (owner unassigned, expires 2026-12-25) | feedback fb-ci-928bc8ec · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
 | F-151 | P2 | ? | [feedback:ci:53ff00e5] [ci] CI failed @ d9e23af (product/low) | fb-ci-53ff00e5 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48872587860 | ? |
+| F-153 | P2 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | fb-ci-6a66780e · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48874649461 | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
