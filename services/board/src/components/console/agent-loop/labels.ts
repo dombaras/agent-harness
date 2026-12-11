@@ -115,12 +115,6 @@ export function intakeKindLabel(kind: string): string {
   return INTAKE_KIND_LABELS[kind] ?? kind;
 }
 
-export function runnerVariant(status: AgentRunner["status"]): BadgeVariant {
-  if (status === "advancing") return "default";
-  if (status === "idle") return "secondary";
-  return "outline";
-}
-
 export function controlLabel(key: ControlKey): string {
   switch (key) {
     case "orchestrator-pause":

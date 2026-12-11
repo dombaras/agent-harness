@@ -163,6 +163,7 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
         loopLane={runLoopLane}
         orchestrator={data.orchestrator}
         queueStalled={queueStalled}
+        local={data.localArtifactsAvailable}
       />
 
       {data.localArtifactsAvailable ? (

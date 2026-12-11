@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | .agents/handoffs/F-149.md (worktree: ../.worktrees/agent-harness/f-149; branch: f-149-console-local-banner) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -235,6 +234,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-146 | console-loop | Console local telemetry: let the harness-owned /console read the checkout's .agents/.serve artifacts when served by `next start` — `BOARD_CONSOLE_LOCAL=1` opt-in in the agent-loop/testing-health readers, Vercel still degrades; unit tests cover production+flag and the deployed/VERCEL guards; board-service.sh writes the flag | shipped |
 | F-147 | ? | finalize leaves the primary checkout on the landed feature branch; close out by restoring the base checkout and gating it | shipped |
 | F-148 | ? | board publish: a board-only push must skip the project pre-push code battery, so a red dev-tree gate cannot strand board rows as unpublished local commits | shipped |
+| F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
