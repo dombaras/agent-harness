@@ -50,7 +50,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-136 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | .agents/handoffs/F-136.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -221,6 +220,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-133 | parallel-orchestration | Factory view: track and visualize the autonomous dev pipeline end-to-end. Render the orchestrator journal (design -> implement -> verify -> land -> deploy) as a live board: per-feature stage, queue/admission, active workers, lander lease, pauses, phase timings, retries/failures, capacity; surface throughput, cycle time and cost. Product framing: the harness is an agentic software dev factory, so the view shows work moving through stations, not raw JSON. | shipped |
 | F-134 | ? | fix(harness): auto-move the session into the created feature worktree after backlog_worktree | shipped |
 | F-135 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | shipped |
+| F-136 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
