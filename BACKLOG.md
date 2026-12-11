@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | .agents/handoffs/F-149.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -76,7 +77,6 @@ Sorted by priority (P1 → P4).
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-145 | P2 | ? | [feedback:ci:928bc8ec] hardening flake hardening: CI failed @ d6f0b27 (owner unassigned, expires 2026-12-25) | feedback fb-ci-928bc8ec · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
-| F-149 | P2 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | F-138 finalize race left a verified 3-file tail uncommitted in worktree f-138: RunBanner local prop + AgentLoopPanel pass-through + dead runnerVariant removal; tsc green and 17/17 board tests pass; code applies cleanly to main 2974473. Also lands the owed F-138 QA plan + tests.md (ignored by /.agents/ and never committed). | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
