@@ -76,7 +76,6 @@ Sorted by priority (P1 → P4).
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-144 | P2 | ? | [feedback:ci:928bc8ec] [ci] CI failed @ d6f0b27 (product/low) | fb-ci-928bc8ec · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
-| F-143 | P3 | console-loop | Console: autonomy budget/cost card and spend guard | W8 · services/board/src/lib/agent-loop.ts:594-601 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -230,6 +229,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-140 | console-loop | Console: actionable attention + queue controls (approve/retry/release) replacing CLI text | shipped in d6f0b27 (F-138 landing) |
 | F-141 | console-loop | Console: surface orchestrator enabled/runner/next-pick reason; disable controls when OFF; add dry-run preview | shipped in d6f0b27 (F-138 landing) |
 | F-142 | console-loop | Console: unify board-kind + factory-state vocabulary and cross-link row ↔ job | shipped in d6f0b27 (F-138 landing) |
+| F-143 | console-loop | Console: autonomy budget/cost card and spend guard | shipped in d6f0b27 (F-138 landing) |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
