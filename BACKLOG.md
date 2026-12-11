@@ -75,7 +75,6 @@ Sorted by priority (P1 → P4).
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
-| F-140 | P2 | console-loop | Console: actionable attention + queue controls (approve/retry/release) replacing CLI text | W3 · services/board/src/lib/agent-loop-factory.ts:206,238 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 | F-141 | P2 | console-loop | Console: surface orchestrator enabled/runner/next-pick reason; disable controls when OFF; add dry-run preview | W5,W9 · services/board/src/lib/agent-loop.ts:606-614 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 | F-144 | P2 | ? | [feedback:ci:928bc8ec] [ci] CI failed @ d6f0b27 (product/low) | fb-ci-928bc8ec · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
 | F-142 | P3 | console-loop | Console: unify board-kind + factory-state vocabulary and cross-link row ↔ job | W4,W7 · services/board/src/lib/backlog-view.ts:8 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
@@ -230,6 +229,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-136 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | shipped |
 | F-138 | console-loop | Console: feed board rows into the factory Intake station (port the CLI factory-view intake into agent-loop-factory) | shipped |
 | F-139 | console-loop | Console: Take into factory action that delegates to orchestrator take, then refreshes the snapshot | shipped in d6f0b27 (F-138 landing) |
+| F-140 | console-loop | Console: actionable attention + queue controls (approve/retry/release) replacing CLI text | shipped in d6f0b27 (F-138 landing) |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
