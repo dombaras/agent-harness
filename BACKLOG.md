@@ -69,6 +69,7 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
+| F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 
@@ -192,7 +193,6 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-110 | ? | [finalize] stage untracked feature docs/QA plan/handoff before landing (git add -u drops them; worktree prune removes them) | shipped |
 | F-111 | ? | [feedback:ci:da147b7b] [ci] CI failed @ 2873946 (product/low) | shipped |
 | F-112 | ? | [heal:doctor:1139ee73] [doctor] harness drift: 3 file(s) (product/T0) | healed 2026-12-05: update repaired stale manifest (794a489, manifest-only); doctor drift 0; F-112 tests 3/3 |
-| F-102 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | healed 2026-12-05: test:governance backfilled Dispatch log sections in 6 historical handoffs; process gate 18/18 green |
 | F-107 | ? | [feedback:ci:81f23b94] [ci] CI failed @ c97318c (product/low) | stale 2026-12-05: failing byte-identical worker/runtime tests pass on main; CI green @ 24540f4 |
 | F-103 | ? | [feedback:ci:df2954bb] hardening flake hardening: CI failed @ cb86c5e (owner main, expires 2026-12-19) | shipped b010586 2026-12-06 — serve isAlive treats a vanished /proc entry as gone; CI green |
 | F-113 | ? | [nightly:flow=static-unit] static-unit e2e failed | nightly-validated 2026-12-06 (.agents/qa-runs/nightly/2026-12-06T1953/report.json) |
