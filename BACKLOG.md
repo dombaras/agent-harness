@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | .agents/handoffs/F-150.md (worktree: ../.worktrees/agent-harness/f-150; branch: f-150) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -236,6 +235,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-147 | ? | finalize leaves the primary checkout on the landed feature branch; close out by restoring the base checkout and gating it | shipped |
 | F-148 | ? | board publish: a board-only push must skip the project pre-push code battery, so a red dev-tree gate cannot strand board rows as unpublished local commits | shipped |
 | F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | shipped |
+| F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | in_progress |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

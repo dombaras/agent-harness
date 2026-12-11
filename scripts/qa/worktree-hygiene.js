@@ -21,6 +21,7 @@
  *   node scripts/qa/worktree-hygiene.js [--root <dir>] [--base main] [--json]
  */
 const { spawnSync } = require("child_process");
+const fs = require("fs");
 const path = require("path");
 
 function git(dir, args) {
@@ -61,6 +62,153 @@ function listWorktrees(root) {
     }
   }
   return records;
+}
+
+/* The managed worktree container for `mainPath`: `<repo>/../.worktrees/<repo>`
+ * (the default `backlog worktree` location, line 29 of backlog.js). Orphan
+ * directories live here after `git worktree remove` pruned the admin entry but
+ * the checkout survived (or a hand-deleted admin dir). `git worktree list`
+ * cannot see them, so every close-out gate was blind to the pile-up. */
+function managedWorktreeRoot(mainPath) {
+  const repo = path.basename(path.resolve(mainPath));
+  return path.resolve(mainPath, "..", ".worktrees", repo);
+}
+
+/* Direct child directories of the managed root that `git worktree list` no
+ * longer knows about. Read-only and cheap (one readdir); safety analysis is
+ * deferred to `pruneOrphans` so every caller can name the leftovers first. */
+function orphanWorktrees(records, mainPath) {
+  const container = managedWorktreeRoot(mainPath);
+  let entries = [];
+  try {
+    entries = fs.readdirSync(container, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const known = new Set((records || []).map((r) => path.resolve(r.path)));
+  return entries
+    .filter((e) => e.isDirectory())
+    .map((e) => path.resolve(container, e.name))
+    .filter((dir) => !known.has(dir))
+    .map((dir) => ({ path: dir, name: path.basename(dir) }));
+}
+
+/* Generated output a removed checkout can safely lose; never part of the
+ * "content must be in the object database" proof. */
+const BUILD_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".next",
+  "dist",
+  "build",
+  "out",
+  "target",
+  "coverage",
+  ".turbo",
+  ".cache",
+  ".parcel-cache",
+  "vendor",
+]);
+
+function dataFiles(dir, rel = "", out = []) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(path.join(dir, rel), { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    if (BUILD_DIRS.has(e.name)) continue;
+    const child = rel ? path.join(rel, e.name) : e.name;
+    if (e.isDirectory()) dataFiles(dir, child, out);
+    else out.push(child);
+  }
+  return out;
+}
+
+/* Prove a file's content already exists in `repo`'s object database. A symlink
+ * is never provable (it may point outside the checkout). */
+function fileInObjectDb(repo, file) {
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    return false;
+  }
+  if (stat.isSymbolicLink()) return false;
+  const hashed = spawnSync("git", ["-C", repo, "hash-object", "--", file], { encoding: "utf8" });
+  const sha = String(hashed.stdout || "").trim();
+  if (hashed.status !== 0 || !sha) return false;
+  return spawnSync("git", ["-C", repo, "cat-file", "-e", sha], { encoding: "utf8" }).status === 0;
+}
+
+/* `{ ok, reason }` — every non-build file is content already committed to the
+ * repo's object database, so deleting the checkout loses no source. */
+function contentIsProvable(repo, dir) {
+  for (const rel of dataFiles(dir)) {
+    if (!fileInObjectDb(repo, path.join(dir, rel))) {
+      return { ok: false, reason: `content not in the git object database: ${rel}` };
+    }
+  }
+  return { ok: true };
+}
+
+/* Is the orphan checkout a live session's current root (a lease inside it) or
+ * the target of a live session's `.worktree` pointer in the main tree? */
+function ownedByLiveSession(mainPath, dir) {
+  let leases;
+  try {
+    leases = require("./lease-lib.js");
+  } catch {
+    return true; // cannot tell => keep (fail safe)
+  }
+  try {
+    if (leases.liveLeases(dir, { includeChildren: true }).length) return true;
+    for (const rec of leases.liveLeases(mainPath, { includeChildren: true })) {
+      const sid = rec.sessionID || (rec.name || "").replace(/\.json$/, "");
+      if (!sid) continue;
+      const pointer = leases.readWorktree(mainPath, sid);
+      if (pointer && path.resolve(pointer) === path.resolve(dir)) return true;
+    }
+  } catch {
+    return true; // unknown liveness => keep (fail safe)
+  }
+  return false;
+}
+
+/**
+ * Converge unregistered worktree directories. A directory is removed only when
+ * every non-build file is provably in the git object database AND no live
+ * session owns it; everything else is kept with a reason. `dryRun` reports
+ * without deleting.
+ *
+ * @returns {{container:string, removed:Array, kept:Array}}
+ */
+function pruneOrphans(records, mainPath, opts = {}) {
+  const orphans = orphanWorktrees(records, mainPath);
+  const removed = [];
+  const kept = [];
+  for (const orphan of orphans) {
+    if (ownedByLiveSession(mainPath, orphan.path)) {
+      kept.push({ ...orphan, reason: "in use by a live session" });
+      continue;
+    }
+    const proof = contentIsProvable(mainPath, orphan.path);
+    if (!proof.ok) {
+      kept.push({ ...orphan, reason: proof.reason });
+      continue;
+    }
+    if (!opts.dryRun) {
+      try {
+        fs.rmSync(orphan.path, { recursive: true, force: true });
+      } catch (err) {
+        kept.push({ ...orphan, reason: `could not remove: ${err.message}` });
+        continue;
+      }
+    }
+    removed.push(orphan);
+  }
+  return { container: managedWorktreeRoot(mainPath), removed, kept };
 }
 
 /* Dirty entries, excluding ignored files. */
@@ -129,6 +277,9 @@ function hygiene(root, base = "main", cwd = process.cwd()) {
   const mainAhead = hasBase ? revListCount(main.path, `${baseRef}..${mainHead}`) : 0;
   const mainBehind = hasBase ? revListCount(main.path, `${mainHead}..${baseRef}`) : 0;
 
+  const stale = linked.filter((w) => w.merged && w.dirty === 0);
+  const orphans = orphanWorktrees(worktrees, main.path);
+
   return {
     base,
     baseRef,
@@ -156,6 +307,10 @@ function hygiene(root, base = "main", cwd = process.cwd()) {
     // A merged worktree with uncommitted work cannot be pruned and will
     // collide with whichever session edits the same files next.
     mergedDirty: linked.filter((w) => w.merged && w.dirty > 0),
+    // Directories in the managed container `git worktree list` no longer knows
+    // about; `pruneOrphans` removes only provably-safe, session-free ones.
+    orphanRoot: managedWorktreeRoot(main.path),
+    orphans,
   };
 }
 
@@ -173,6 +328,10 @@ function describe(h) {
   if (h.stale.length) lines.push(`${h.stale.length} merged worktree(s) left on disk: ${h.stale.map((w) => w.branch || w.path).join(", ")}`);
   if (h.mergedDirty.length)
     lines.push(`${h.mergedDirty.length} merged worktree(s) still dirty (cannot prune): ${h.mergedDirty.map((w) => w.branch || w.path).join(", ")}`);
+  if (h.orphans.length)
+    lines.push(
+      `${h.orphans.length} unregistered worktree dir(s) under ${h.orphanRoot}: ${h.orphans.map((o) => o.name).join(", ")}`
+    );
   return lines.join("; ");
 }
 
@@ -206,25 +365,42 @@ function closeOutAdvice(h) {
         .join(", ")}`
     );
   }
+  if (h.orphans.length) {
+    advice.push(
+      `remove unregistered worktree dir(s) under ${h.orphanRoot} (only when their content is already in git and no session owns them): ` +
+        `node scripts/backlog.js worktree-prune --remove-orphans`
+    );
+  }
   return advice;
 }
 
 function main() {
   const argv = process.argv.slice(2);
-  const args = { base: "main", json: false, root: process.cwd() };
+  const args = { base: "main", json: false, root: process.cwd(), removeOrphans: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--root") args.root = path.resolve(argv[++i]);
     else if (a === "--base") args.base = argv[++i];
     else if (a === "--json") args.json = true;
+    else if (a === "--remove-orphans") args.removeOrphans = true;
     else if (a === "--help" || a === "-h") {
-      console.log("worktree-hygiene — report main-checkout drift and leftover merged worktrees\n\n  node scripts/qa/worktree-hygiene.js [--root <dir>] [--base main] [--json]");
+      console.log("worktree-hygiene — report main-checkout drift, leftover merged worktrees and unregistered dirs\n\n  node scripts/qa/worktree-hygiene.js [--root <dir>] [--base main] [--json] [--remove-orphans]");
       return;
     }
   }
-  const h = hygiene(args.root, args.base);
+  let h = hygiene(args.root, args.base);
+  let prunedOrphans = null;
+  if (h && args.removeOrphans) {
+    prunedOrphans = pruneOrphans(h.worktrees, h.main.path);
+    h = hygiene(args.root, args.base);
+    if (prunedOrphans && !args.json) {
+      for (const o of prunedOrphans.removed) console.log(`removed orphan worktree dir ${o.path}`);
+      for (const o of prunedOrphans.kept) console.log(`kept orphan worktree dir ${o.path} (${o.reason})`);
+      if (!prunedOrphans.removed.length && !prunedOrphans.kept.length) console.log("no orphan worktree dirs");
+    }
+  }
   if (args.json) {
-    console.log(JSON.stringify(h, null, 2));
+    console.log(JSON.stringify(prunedOrphans ? { ...h, prunedOrphans } : h, null, 2));
     return;
   }
   console.log(`worktree hygiene (${h ? h.base : "n/a"})\n  ${describe(h)}`);
@@ -238,4 +414,15 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { listWorktrees, statusEntries, isMerged, hygiene, describe, closeOutAdvice };
+module.exports = {
+  listWorktrees,
+  statusEntries,
+  isMerged,
+  hygiene,
+  describe,
+  closeOutAdvice,
+  managedWorktreeRoot,
+  orphanWorktrees,
+  pruneOrphans,
+  contentIsProvable,
+};

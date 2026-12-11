@@ -173,3 +173,73 @@ test("check-worktrees is a no-op on CI runners", () => {
   assert.strictEqual(res.status, 0, res.stdout + res.stderr);
   assert.match(res.stdout, /skipped in CI/);
 });
+
+/* An unregistered directory survives `git worktree remove` (or a hand-deleted
+ * admin dir), so `git worktree list` never sees it and it piles up forever. */
+function orphanFixture(t) {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  const container = path.join(f.dir, ".worktrees", "repo");
+  const orphan = path.join(container, "f-9");
+  fs.mkdirSync(orphan, { recursive: true });
+  return { ...f, container, orphan };
+}
+
+test("hygiene names unregistered worktree dirs and the CLI is report-only by default", (t) => {
+  const f = orphanFixture(t);
+  fs.writeFileSync(path.join(f.orphan, "README.md"), "base\n"); // already committed content
+  fs.mkdirSync(path.join(f.orphan, "node_modules", "pkg"), { recursive: true });
+  fs.writeFileSync(path.join(f.orphan, "node_modules", "pkg", "index.js"), "generated\n"); // build output
+
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  assert.deepStrictEqual(h.orphans.map((o) => o.name), ["f-9"]);
+  assert.match(hygiene.describe(h), /unregistered worktree dir/);
+  assert.ok(hygiene.closeOutAdvice(h).some((a) => a.includes("--remove-orphans")));
+
+  const env = { ...process.env };
+  delete env.CI;
+  const res = spawnSync(process.execPath, [path.join(ROOT, "scripts/qa/worktree-hygiene.js"), "--root", f.repo], {
+    encoding: "utf8",
+    env,
+  });
+  assert.strictEqual(res.status, 0, res.stderr);
+  assert.match(res.stdout, /unregistered worktree dir/);
+  assert.ok(fs.existsSync(f.orphan), "report-only by default: nothing removed");
+});
+
+test("pruneOrphans removes only content already in the object database", (t) => {
+  const f = orphanFixture(t);
+  fs.writeFileSync(path.join(f.orphan, "README.md"), "base\n"); // committed blob
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  const res = hygiene.pruneOrphans(h.worktrees, f.repo);
+  assert.strictEqual(res.removed.length, 1, JSON.stringify(res.kept));
+  assert.strictEqual(fs.existsSync(f.orphan), false);
+
+  const f2 = orphanFixture(t);
+  fs.writeFileSync(path.join(f2.orphan, "scratch.txt"), "unique uncommitted work\n");
+  const h2 = hygiene.hygiene(f2.repo, "main", f2.repo);
+  const kept = hygiene.pruneOrphans(h2.worktrees, f2.repo);
+  assert.strictEqual(kept.removed.length, 0);
+  assert.strictEqual(kept.kept.length, 1);
+  assert.match(kept.kept[0].reason, /not in the git object database/);
+  assert.ok(fs.existsSync(f2.orphan), "unprovable content is never deleted");
+});
+
+test("pruneOrphans keeps an orphan a live session still owns", (t) => {
+  const f = orphanFixture(t);
+  fs.writeFileSync(path.join(f.orphan, "README.md"), "base\n");
+  const sessions = path.join(f.repo, ".serve", "sessions");
+  fs.mkdirSync(sessions, { recursive: true });
+  fs.writeFileSync(
+    path.join(sessions, "ses_test.json"),
+    JSON.stringify({ sessionID: "ses_test", pid: process.pid, heartbeatAt: Date.now() })
+  );
+  fs.writeFileSync(path.join(sessions, "ses_test.worktree"), f.orphan);
+
+  const h = hygiene.hygiene(f.repo, "main", f.repo);
+  const res = hygiene.pruneOrphans(h.worktrees, f.repo);
+  assert.strictEqual(res.removed.length, 0);
+  assert.strictEqual(res.kept.length, 1);
+  assert.match(res.kept[0].reason, /live session/);
+  assert.ok(fs.existsSync(f.orphan));
+});

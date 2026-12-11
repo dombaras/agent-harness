@@ -90,6 +90,18 @@ function normalizeFeatureId(value) {
     .replace(/[^a-z0-9]/g, "");
 }
 
+/* Does `stem` name this feature, allowing a `-<suffix>` tail? `F-150` and
+ * `F-150-notes` belong to F-150; `F-1500` does not (the id must end on a
+ * boundary, never inside a longer number). */
+function isFeatureTailStem(stem, feature) {
+  const raw = String(stem == null ? "" : stem).trim();
+  const id = String(feature == null ? "" : feature).trim();
+  if (!id) return false;
+  if (normalizeFeatureId(raw) === normalizeFeatureId(id)) return true;
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${escaped}[-_.\\s]+\\S`, "i").test(raw);
+}
+
 /* The feature id from a branch name (`f-257` -> `F-257`, `feat/F-12-x` -> `F-12`). */
 function featureFromBranch(branch) {
   const m = String(branch || "").match(/(?:^|\/)[fF]-?([0-9]+)/);
@@ -152,7 +164,7 @@ function tailFilesIn(dir, feature) {
     }
     for (const name of names) {
       if (!name.toLowerCase().endsWith(".md")) continue;
-      if (normalizeFeatureId(name.slice(0, -3)) !== want) continue;
+      if (!isFeatureTailStem(name.slice(0, -3), feature)) continue;
       out.push(path.posix.join(".agents", sub, name));
     }
   };
@@ -273,21 +285,32 @@ function deriveDispatchLog(feature) {
   return { file, ...applied };
 }
 
-/* Untracked handoffs OTHER sessions left in the shared main checkout. They are
- * not this landing's work, but they must not stay invisible either. */
+/* Untracked tail files (handoffs and review reports) OTHER sessions left in the
+ * shared main checkout. They are not this landing's work, but they must not
+ * stay invisible either. A review report lives under `.agents/reviews/<id>/`,
+ * so ownership is checked on every path segment, not just the basename. */
+function belongsToFeature(rel, feature) {
+  const parts = String(rel).split("/").filter(Boolean);
+  const stem = path.basename(rel).replace(/\.md$/i, "");
+  if (isFeatureTailStem(stem, feature)) return true;
+  return parts.slice(0, -1).some((part) => isFeatureTailStem(part, feature));
+}
+
 function orphanHandoffs(feature) {
   const main = worktreePaths()[0];
   if (!main || path.resolve(main) === path.resolve(root)) return [];
-  const res = spawnSync("git", ["-C", main, "status", "--porcelain", "--untracked-files=all", "--", ".agents/handoffs"], {
-    encoding: "utf8",
-  });
+  const res = spawnSync(
+    "git",
+    ["-C", main, "status", "--porcelain", "--untracked-files=all", "--", ".agents/handoffs", ".agents/reviews"],
+    { encoding: "utf8" }
+  );
   if (res.status !== 0) return [];
   return String(res.stdout || "")
     .split(/\r?\n/)
     .filter((l) => /^\?\?\s/.test(l))
     .map((l) => l.replace(/^\?\?\s+/, "").trim().replace(/^"|"$/g, ""))
     .filter((rel) => rel.toLowerCase().endsWith(".md") && path.basename(rel).toLowerCase() !== "readme.md")
-    .filter((rel) => normalizeFeatureId(path.basename(rel).replace(/\.md$/i, "")) !== normalizeFeatureId(feature));
+    .filter((rel) => !belongsToFeature(rel, feature));
 }
 
 /* The handoff's recorded outcome, if any (`## Session metadata` -> `- outcome:`). */
@@ -567,10 +590,16 @@ function stageTail(feature, opts = {}) {
       blocked.push(rel);
       continue;
     }
-    // Another feature's handoff is never part of this landing; it is either a
-    // stale copy from a shared checkout or work that belongs to that session.
-    if (rel.startsWith(".agents/handoffs/") && rel !== `.agents/handoffs/${feature}.md`) {
+    // Another feature's handoff/review is never part of this landing; it is
+    // either a stale copy from a shared checkout or work that belongs to that
+    // session.
+    const tailStem = path.basename(rel).replace(/\.md$/i, "");
+    if (rel.startsWith(".agents/handoffs/") && !isFeatureTailStem(tailStem, feature)) {
       blocked.push(`${rel} (another feature's handoff)`);
+      continue;
+    }
+    if (rel.startsWith(".agents/reviews/") && !belongsToFeature(rel, feature)) {
+      blocked.push(`${rel} (another feature's review)`);
       continue;
     }
     if (!run("git", ["add", "--", rel], { cwd: root })) return { ok: false, blocked };
@@ -925,4 +954,6 @@ module.exports = {
   orphanHandoffs,
   worktreePaths,
   restoreMainCheckout,
+  isFeatureTailStem,
+  belongsToFeature,
 };

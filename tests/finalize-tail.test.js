@@ -112,3 +112,29 @@ test("syncTail is idempotent, case-insensitive and never overwrites the landing 
   assert.strictEqual(fs.readFileSync(path.join(f.wt, ".agents", "qa-plans", "F-110.md"), "utf8"), "landing\n");
   assert.strictEqual(fs.readFileSync(path.join(f.main, ".agents", "qa-plans", "f-110.md"), "utf8"), "shared\n");
 });
+
+test("a <feature>-<suffix> handoff is this feature's tail; a longer id is not", (t) => {
+  const f = fixture();
+  t.after(() => fs.rmSync(f.dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(f.main, ".agents", "handoffs"), { recursive: true });
+  fs.writeFileSync(path.join(f.main, ".agents", "handoffs", "F-110-notes.md"), "# suffixed tail\n");
+  fs.writeFileSync(path.join(f.main, ".agents", "handoffs", "F-1100.md"), "# another feature\n");
+
+  const tail = finalize.tailFilesIn(f.main, "F-110");
+  assert.ok(tail.includes(".agents/handoffs/F-110-notes.md"), "boundary suffix belongs to F-110");
+  assert.ok(!tail.includes(".agents/handoffs/F-1100.md"), "F-1100 is a different feature");
+
+  const moved = finalize.syncTail("F-110", { root: f.wt, worktrees: [f.main, f.wt] });
+  assert.deepStrictEqual(moved, [path.join(f.wt, ".agents", "handoffs", "F-110-notes.md")]);
+  assert.ok(fs.existsSync(path.join(f.wt, ".agents", "handoffs", "F-110-notes.md")));
+  assert.ok(fs.existsSync(path.join(f.main, ".agents", "handoffs", "F-1100.md")), "another feature is untouched");
+});
+
+test("review reports belong to a feature by directory segment, not basename", () => {
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/F-110/report.md", "F-110"), true);
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/f-110/report.md", "f-110"), true);
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/F-1100/report.md", "F-110"), false);
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/other/report.md", "F-110"), false);
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/F-110-audit/report.md", "F-110"), true);
+  assert.strictEqual(finalize.belongsToFeature(".agents/reviews/F-110/report.md", "F-1100"), false);
+});

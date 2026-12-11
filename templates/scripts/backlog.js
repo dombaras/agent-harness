@@ -66,6 +66,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 const { splitCells, isSep, formatRow, findCycle } = require("./qa/board-lib.js");
 const leases = require("./qa/lease-lib.js");
+const worktreeHygiene = require("./qa/worktree-hygiene.js");
 const boardSync = require("./qa/board-sync.js");
 const boardClient = require("./qa/board-client.js");
 let agySettings = null;
@@ -1549,6 +1550,16 @@ function cmdWorktreePrune(state, argv) {
     }
   }
   const main = mainWorktreeRoot(root) || root;
+  // Unregistered checkout directories are invisible to `git worktree list`, so
+  // they never reach the loop below. Converge them here: only a directory whose
+  // every non-build file is already in the object database and which no live
+  // session owns is removed; the rest are named with a reason.
+  if (argv["remove-orphans"]) {
+    const res = worktreeHygiene.pruneOrphans(entries, main);
+    for (const o of res.removed) notes.push(`removed orphan worktree dir ${o.name} (${o.path})`);
+    for (const o of res.kept) notes.push(`kept orphan worktree dir ${o.name} (${o.reason})`);
+    if (!res.removed.length && !res.kept.length) notes.push("no orphan worktree dirs");
+  }
   const upstream = argv["no-fetch"] ? currentUpstream(root) : (refreshMainCheckout(root, { fetch: true }), currentUpstream(root));
   // Without an upstream there is no trustworthy "merged" reference — refuse
   // rather than guess, UNLESS the caller named the branches explicitly.
@@ -1716,6 +1727,7 @@ function parseArgs(argv) {
     else if (a === "--files") args.files = argv[++i];
     else if (a === "--take") args.take = true;
     else if (a === "--self") args.self = true;
+    else if (a === "--remove-orphans") args["remove-orphans"] = true;
     else if (a === "--open") args.open = true;
     else if (a === "--open-cmd") args["open-cmd"] = argv[++i];
     else if (a === "--agent") args.agent = argv[++i];
@@ -1750,7 +1762,7 @@ function usage() {
       "  node scripts/backlog.js sync [--root <dir>] [--no-fetch]\n" +
       "  node scripts/backlog.js worktree <id> [--branch b] [--dir d] [--handoff path] [--no-fetch] [--open] [--agent opencode|agy] [--model id|alias]\n" +
       "    (prints `worktree-dir: <absolute path>` on success for machine callers)\n" +
-      "  node scripts/backlog.js worktree-prune [<branch>...] [--self] [--dir d] [--no-fetch]\n" +
+      "  node scripts/backlog.js worktree-prune [<branch>...] [--self] [--dir d] [--no-fetch] [--remove-orphans]\n" +
       "  node scripts/backlog.js epic-add <key> --label <x> [--goal <y>]\n" +
       "  node scripts/backlog.js epic <id> --to <key>\n"
   );
