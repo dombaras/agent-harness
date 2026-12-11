@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | .agents/handoffs/F-150.md (worktree: ../.worktrees/agent-harness/f-150; branch: f-150) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -76,7 +77,6 @@ Sorted by priority (P1 → P4).
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-145 | P2 | ? | [feedback:ci:928bc8ec] hardening flake hardening: CI failed @ d6f0b27 (owner unassigned, expires 2026-12-25) | feedback fb-ci-928bc8ec · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
-| F-150 | P2 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | templates/scripts/backlog.js:1538 + templates/scripts/qa/worktree-hygiene.js:37 (git worktree list only); templates/scripts/finalize.js:142-160 (exact stem), :281 (handoffs only); observed publicvirtuallibrary f-394/f-399/f-400 unregistered + 8 handoffs/1 review untracked | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
