@@ -237,7 +237,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-148 | ? | board publish: a board-only push must skip the project pre-push code battery, so a red dev-tree gate cannot strand board rows as unpublished local commits | shipped |
 | F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | shipped |
 | F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | in_progress |
-| F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | pending finalize/ci |
+| F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | shipped in 0.9.19 — guard landed 5d40534, fix-forward f7c9bac green, tag v0.9.19 + npm 0.9.19, Deploy UAT green |
 | F-153 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | resolved fb-ci-6a66780e — fixture fix f7c9bac (CI green 3b2b370); 0.9.19 published 2026-12-11 |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
