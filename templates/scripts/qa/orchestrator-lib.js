@@ -410,6 +410,15 @@ function conflictWith(job, active) {
   return null;
 }
 
+/* Scheduler-wide pause reasons the loop understands itself. Unknown reasons
+ * (the superadmin tab writes `operator`) are treated as a full stop: a pause is
+ * never silently ignored just because its label changed. */
+const POLICY_PAUSE_REASONS = new Set(["provider_funds", "red_main", "capacity"]);
+
+function isOperatorPause(pause) {
+  return Boolean(pause && pause.reason && !POLICY_PAUSE_REASONS.has(pause.reason));
+}
+
 /*
  * Decide which jobs may start now. Deterministic and side-effect free.
  *
@@ -417,7 +426,7 @@ function conflictWith(job, active) {
  *   ctx.limits — DEFAULT_LIMITS-shaped overrides
  *   ctx.capacity — { ok, reasons: [] } normalised from capacity-lib.evaluate
  *   ctx.heavyLock — { held, holder } (serve.js machine-wide heavy lock)
- *   ctx.pause — { reason: "provider_funds"|"red_main"|"capacity"|null, detail }
+ *   ctx.pause — { reason: "provider_funds"|"red_main"|"capacity"|"operator"|null, detail }
  *   ctx.now   — injected clock
  *
  * Returns { admitted: [{id, resource}], blocked: [{id, code, reason}], limits }.
@@ -445,6 +454,10 @@ function admission(jobs, ctx = {}) {
   const admitting = [];
 
   for (const job of queueOrder(list)) {
+    if (isOperatorPause(pause)) {
+      blocked.push({ id: job.id, code: "paused", reason: pause.detail || `scheduler paused: ${pause.reason}` });
+      continue;
+    }
     if (pause.reason === "provider_funds") {
       blocked.push({ id: job.id, code: "provider_funds", reason: pause.detail || "provider funds exhausted" });
       continue;
@@ -674,6 +687,12 @@ function blockingReason(job, ctx = {}) {
     return { code: job.state, sentence: `${job.state}; waiting for the next phase` };
   }
   const pause = ctx.pause || {};
+  if (isOperatorPause(pause)) {
+    return {
+      code: "paused",
+      sentence: `scheduler paused${pause.reason === "operator" ? " by the operator" : `: ${pause.reason}`}${pause.detail ? ` (${pause.detail})` : ""}`,
+    };
+  }
   if (pause.reason === "provider_funds") {
     return { code: "provider_funds", sentence: "admissions paused: provider funds exhausted" };
   }
@@ -866,6 +885,8 @@ module.exports = {
   legacyReadyJobs,
   dependencyBlocked,
   asList,
+  POLICY_PAUSE_REASONS,
+  isOperatorPause,
   admission,
   aimd,
   retryDecision,

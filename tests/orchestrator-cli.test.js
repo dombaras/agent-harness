@@ -182,6 +182,39 @@ test("admit refuses a paused scheduler and reports the reason code", () => {
   assert.equal(store.readState(dir).jobs["F-1:implement"].state, "queued");
 });
 
+test("an operator pause refuses enqueue, admit, work and run without mutating the queue", () => {
+  const dir = repo();
+  seed(dir);
+  assert.equal(run(dir, ["enqueue", "--feature", "F-1", "--owns", "src/a.js"]).status, 0);
+  assert.equal(run(dir, ["pause", "--reason", "operator", "--detail", "paused from the tab"]).status, 0);
+  assert.equal(store.readState(dir).paused.reason, "operator");
+
+  const enqueue = run(dir, ["enqueue", "--feature", "F-2", "--owns", "src/b.js"]);
+  assert.equal(enqueue.status, 2);
+  assert.match(enqueue.stderr, /scheduler paused \(operator\)/);
+  assert.equal(store.readState(dir).jobs["F-2:implement"], undefined);
+
+  const admit = run(dir, ["admit", "--json"]);
+  assert.equal(admit.status, 2);
+  assert.match(admit.stderr, /scheduler paused \(operator\)/);
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "queued");
+
+  const loop = run(dir, ["run", "--json"]);
+  assert.equal(loop.status, 0);
+  const out = JSON.parse(loop.stdout);
+  assert.equal(out.log[0].action, "stop");
+  assert.equal(out.log[0].code, "paused");
+  assert.equal(out.log[0].reason, "operator");
+
+  assert.equal(run(dir, ["resume"]).status, 0);
+  assert.equal(run(dir, ["admit", "--json"]).status, 0);
+  assert.equal(run(dir, ["pause", "--reason", "operator"]).status, 0);
+  const work = run(dir, ["work", "--feature", "F-1"]);
+  assert.equal(work.status, 2);
+  assert.match(work.stderr, /scheduler paused \(operator\)/);
+  assert.equal(store.readState(dir).jobs["F-1:implement"].state, "admitted");
+});
+
 test("status warns about a legacy ready-enqueue job and requeue migrates it", () => {
   const dir = repo();
   seed(dir);

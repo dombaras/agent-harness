@@ -212,6 +212,24 @@ test("provider funds pause stops every admission; red main stops landings only",
   assert.equal(red.blocked.find((b) => b.id === "B:ready").code, "red_main");
 });
 
+test("an operator pause (or any unrecognised reason) stops every admission and is named", () => {
+  const queued = job({ id: "A:implement" });
+  const ready = job({ id: "B:ready", feature: "B", phase: "ready", state: "ready" });
+  const operator = lib.admission(
+    [queued, ready],
+    ctx({ pause: { reason: "operator", detail: "paused from the tab" } })
+  );
+  assert.equal(operator.admitted.length, 0);
+  assert.ok(operator.blocked.every((b) => b.code === "paused"));
+  assert.equal(operator.blocked.find((b) => b.id === "A:implement").reason, "paused from the tab");
+
+  const unknown = lib.admission([queued], ctx({ pause: { reason: "something-new" } }));
+  assert.equal(unknown.blocked[0].code, "paused");
+  assert.equal(lib.isOperatorPause({ reason: "operator" }), true);
+  assert.equal(lib.isOperatorPause({ reason: "red_main" }), false);
+  assert.equal(lib.isOperatorPause(null), false);
+});
+
 test("AIMD decreases on pressure, cools down, then increases after two healthy ticks", () => {
   const down = lib.aimd({ limit: 2 }, { now: NOW, swapUsedPct: 70 });
   assert.equal(down.action, "decrease");
@@ -248,6 +266,14 @@ test("blockingReason names the exact blocker", () => {
     lib.blockingReason(dep, ctx({ jobs: [dep], limits: {}, now: NOW })).code,
     "waiting_for_dependency"
   );
+
+  const queued = job({ id: "A:implement" });
+  const paused = lib.blockingReason(
+    queued,
+    ctx({ jobs: [queued], pause: { reason: "operator", detail: "tab" } })
+  );
+  assert.equal(paused.code, "paused");
+  assert.match(paused.sentence, /operator/);
 });
 
 test("dry-run planner is bounded and emits the phase pipeline", () => {
