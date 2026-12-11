@@ -51,7 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | .agents/handoffs/F-152.md |
+| F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | .agents/handoffs/F-152.md (worktree: ../.worktrees/agent-harness/f-152; branch: f-152) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
