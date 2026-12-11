@@ -78,7 +78,6 @@ Sorted by priority (P1 → P4).
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
 | F-145 | P2 | ? | [feedback:ci:928bc8ec] hardening flake hardening: CI failed @ d6f0b27 (owner unassigned, expires 2026-12-25) | feedback fb-ci-928bc8ec · https://github.com/dombaras/agent-harness/actions/runs/48788857011 | ? |
 | F-151 | P2 | ? | [feedback:ci:53ff00e5] [ci] CI failed @ d9e23af (product/low) | fb-ci-53ff00e5 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48872587860 | ? |
-| F-153 | P2 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | fb-ci-6a66780e · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48874649461 | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -239,6 +238,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | shipped |
 | F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | in_progress |
 | F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | pending finalize/ci |
+| F-153 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | resolved fb-ci-6a66780e — fixture fix f7c9bac (CI green 3b2b370); 0.9.19 published 2026-12-11 |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
