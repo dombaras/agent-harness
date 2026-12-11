@@ -1,3 +1,4 @@
+// test-wiring-waived: executed by services/board package.json "test" (tsx --test src/lib/*.test.ts)
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { formatCostAmount, formatDateTime, formatDuration, formatElapsed } from "./console-format";
