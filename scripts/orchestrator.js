@@ -9,7 +9,7 @@
  *   node scripts/orchestrator.js enqueue --feature <id> --owns "glob, ..." [--contracts "..."]
  *   node scripts/orchestrator.js work --feature <id> [--runtime opencode|agy|auto]
  *   node scripts/orchestrator.js land [--feature <id>] [--dry-run]
- *   node scripts/orchestrator.js pause --reason funds|red-main|capacity [--detail "..."]
+ *   node scripts/orchestrator.js pause --reason funds|red-main|capacity|operator [--detail "..."]
  *   node scripts/orchestrator.js resume
  *
  * Exit codes: 0 success/ok, 2 refused/blocked (actionable), 1 technical failure.
@@ -197,7 +197,7 @@ function usage() {
       "                                 run one admitted job on a runtime worker\n" +
       "  land [--feature <id>] [--dry-run]  single lander: finalize, CI, archive\n" +
       "  requeue --feature <id>        migrate a legacy ready-enqueue job to queued\n" +
-      "  pause --reason funds|red-main|capacity [--detail \"...\"]\n" +
+      "  pause --reason funds|red-main|capacity|operator [--detail \"...\"]\n" +
       "  resume\n\n" +
       "Feature flag: enabled in .agents/orchestrator.json (default off) or\n" +
       "AGENT_HARNESS_ORCHESTRATOR=1. Workers never push; only the lander lands."
@@ -422,6 +422,11 @@ function cmdEnqueue(root, args) {
   }
   if (!enabled) {
     console.error("orchestrator enqueue: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const paused = store.readState(root).paused;
+  if (paused) {
+    console.error(`orchestrator enqueue: scheduler paused (${paused.reason || "paused"})${paused.detail ? ` — ${paused.detail}` : ""}.`);
     return 2;
   }
   if (validation.failures.length) {
@@ -654,6 +659,11 @@ function cmdTake(root, args) {
   }
   if (!enabled) {
     console.error("orchestrator take: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
+    return 2;
+  }
+  const paused = store.readState(root).paused;
+  if (paused) {
+    console.error(`orchestrator take: scheduler paused (${paused.reason || "paused"})${paused.detail ? ` — ${paused.detail}` : ""}.`);
     return 2;
   }
   const wt = ensureWorktree(root, id, { worktree: args.worktree });
@@ -903,7 +913,7 @@ function cmdAdmit(root, args) {
     return 2;
   }
   const pauseReason = (ctx.pause && ctx.pause.reason) || null;
-  if (pauseReason === "provider_funds" || pauseReason === "capacity") {
+  if (pauseReason) {
     print(payload, args.json);
     console.error(`orchestrator admit: scheduler paused (${pauseReason})${ctx.pause.detail ? ` — ${ctx.pause.detail}` : ""}.`);
     return 2;
@@ -926,7 +936,7 @@ function cmdAdmit(root, args) {
   }
   payload.admitted = claimed;
   print(payload, args.json);
-  if (!claimed.length && (!ctx.capacity.ok || pauseReason === "provider_funds" || pauseReason === "capacity")) return 2;
+  if (!claimed.length && !ctx.capacity.ok) return 2;
   return 0;
 }
 
@@ -1224,6 +1234,11 @@ async function cmdWork(root, args) {
     console.error("orchestrator work: flag is OFF (set enabled in .agents/orchestrator.json or AGENT_HARNESS_ORCHESTRATOR=1).");
     return 2;
   }
+  const paused = store.readState(root).paused;
+  if (paused) {
+    console.error(`orchestrator work: scheduler paused (${paused.reason || "paused"})${paused.detail ? ` — ${paused.detail}` : ""}.`);
+    return 2;
+  }
   const ctx = schedulerContext(root);
   const job = findJob(ctx, id, args.phase);
   if (!job) {
@@ -1327,8 +1342,8 @@ async function cmdRun(root, args) {
   const log = [];
   for (let step = 0; step < maxSteps; step++) {
     const ctx = schedulerContext(root);
-    if (ctx.pause && ["provider_funds", "capacity", "deploy_failed"].includes(ctx.pause.reason)) {
-      log.push({ step, action: "stop", code: ctx.pause.reason });
+    if (ctx.pause && ctx.pause.reason) {
+      log.push({ step, action: "stop", code: "paused", reason: ctx.pause.reason });
       break;
     }
     const plan = advanceOnce(root, args, { dryRun: false });
@@ -1375,10 +1390,10 @@ function printRun(log, args, code) {
 }
 
 function cmdPause(root, args) {
-  const map = { funds: "provider_funds", "red-main": "red_main", capacity: "capacity" };
+  const map = { funds: "provider_funds", "red-main": "red_main", capacity: "capacity", operator: "operator" };
   const reason = map[args.reason];
   if (!reason) {
-    console.error("orchestrator pause: --reason funds|red-main|capacity");
+    console.error("orchestrator pause: --reason funds|red-main|capacity|operator");
     return 2;
   }
   const paused = store.setPause(root, reason, args.detail || null);
