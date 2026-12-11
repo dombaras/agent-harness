@@ -9,21 +9,23 @@ import { NotFoundError } from "@/lib/errors";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-/** Board rows the factory may admit; mirrors the CLI factory view's eligibility. */
+/** Board rows the factory may admit; mirrors the CLI factory view's eligibility.
+ *  Queued rows are already allocated in the Development tab, so they are offered
+ *  first; open rows follow, and rows already in progress come last. */
 function factoryRows(value: BacklogBoard): FactoryBoardRow[] {
   return [
-    ...value.open.map((row) => ({
-      id: row.id,
-      task: row.task,
-      priority: row.priority,
-      kind: "open",
-      epic: row.epic,
-    })),
     ...value.queued.map((row) => ({
       id: row.id,
       task: row.task,
       priority: row.priority,
       kind: "queued",
+      epic: row.epic,
+    })),
+    ...value.open.map((row) => ({
+      id: row.id,
+      task: row.task,
+      priority: row.priority,
+      kind: "open",
       epic: row.epic,
     })),
     ...value.inprogress.map((row) => ({

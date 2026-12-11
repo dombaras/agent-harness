@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-154 | console-loop | Agent loop intake: show Development-tab queued rows first; queued rows lead the available-for-factory list | .agents/handoffs/F-154.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -240,6 +239,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-150 | ? | worktree + tail-doc hygiene: detect unregistered worktree dirs that git no longer lists (partial/interrupted removal), and stop orphaning feature-prefixed handoffs/reviews in finalize (exact-stem tail match; reviews not scanned) | in_progress |
 | F-152 | ? | Release 0.9.18 and make the harness version-bump guard run on the landing path (finalize/test:integrate), so bin/templates changes can no longer land without a new package version and npm/deploy trailing behind | shipped in 0.9.19 — guard landed 5d40534, fix-forward f7c9bac green, tag v0.9.19 + npm 0.9.19, Deploy UAT green |
 | F-153 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | resolved fb-ci-6a66780e — fixture fix f7c9bac (CI green 3b2b370); 0.9.19 published 2026-12-11 |
+| F-154 | console-loop | Agent loop intake: show Development-tab queued rows first; queued rows lead the available-for-factory list | queued-first agent-loop intake; services/board tests + tsc green |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

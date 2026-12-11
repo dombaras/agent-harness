@@ -171,6 +171,14 @@ function intakeEligible(row: FactoryBoardRow): boolean {
   return kind === "open" || kind === "queued" || kind === "inprogress";
 }
 
+/** Queued rows are already allocated to a worker, so they enter the factory
+ *  first; open rows follow, and rows already in progress come last. */
+const FACTORY_INTAKE_ORDER: Record<string, number> = { queued: 0, open: 1, inprogress: 2 };
+
+function intakeRank(row: FactoryBoardRow): number {
+  return FACTORY_INTAKE_ORDER[String(row.kind || "").toLowerCase()] ?? FACTORY_INTAKE_ORDER.open;
+}
+
 function factoryStationOf(job: FactoryJob): FactoryStationKey | null {
   const state = job.state ?? "";
   if (state === "landing") return "land";
@@ -386,11 +394,12 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
   }
 
   /* Board rows are the factory's front door. Rows already carrying an
-   * orchestrator job are excluded so the same feature never appears twice. */
+   * orchestrator job are excluded so the same feature never appears twice.
+   * Queued rows (already allocated in the Development tab) are listed first. */
   const rows = Array.isArray(input.rows) ? input.rows : [];
-  const intakeRows = rows.filter(
-    (row) => row && row.id && intakeEligible(row) && !journaled.has(String(row.id).toUpperCase())
-  );
+  const intakeRows = rows
+    .filter((row) => row && row.id && intakeEligible(row) && !journaled.has(String(row.id).toUpperCase()))
+    .sort((a, b) => intakeRank(a) - intakeRank(b));
   for (const row of intakeRows) lanes.get("intake")?.push(intakeItem(row));
 
   const stations: FactoryStation[] = FACTORY_STATIONS.map((key) => ({

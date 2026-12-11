@@ -564,7 +564,7 @@ test("F-399: orchestrator pause and feedback kill switch surface as paused", asy
   );
 });
 
-test("F-138 factory: eligible board rows fill Intake; journaled/archived/frozen rows are excluded", () => {
+test("F-138 factory: eligible board rows fill Intake; queued rows come first, journaled/archived/frozen rows are excluded", () => {
   const now = FACTORY_NOW;
   const rows = [
     { id: "F-401", task: "open row", priority: "P1", kind: "open", epic: "console-loop" },
@@ -573,6 +573,7 @@ test("F-138 factory: eligible board rows fill Intake; journaled/archived/frozen 
     { id: "F-404", task: "in progress row", priority: "?", kind: "inprogress", epic: "console-loop" },
     { id: "F-405", task: "archived row", priority: "P2", kind: "archive", epic: "console-loop" },
     { id: "F-406", task: "frozen row", priority: "P3", kind: "frozen", epic: "console-loop" },
+    { id: "F-407", task: "second queued row", priority: "P3", kind: "queued", epic: "console-loop" },
   ];
   const factory = buildFactoryView({
     now,
@@ -585,11 +586,16 @@ test("F-138 factory: eligible board rows fill Intake; journaled/archived/frozen 
   });
 
   assert.equal(factory.intake.available, true);
-  assert.deepEqual(factory.intake.rows.map((row) => row.id), ["F-401", "F-403", "F-404"]);
-  assert.deepEqual(byStation(factory).intake, ["F-401", "F-403", "F-404"]);
+  assert.deepEqual(factory.intake.rows.map((row) => row.id), ["F-403", "F-407", "F-401", "F-404"]);
+  assert.deepEqual(byStation(factory).intake, ["F-403", "F-407", "F-401", "F-404"]);
 
-  const open = factory.stations.find((station) => station.key === "intake")?.items[0];
-  assert.equal(open?.phase, "intake");
+  const intakeItems = factory.stations.find((station) => station.key === "intake")?.items ?? [];
+  const queued = intakeItems[0];
+  assert.equal(queued?.phase, "intake");
+  assert.equal(queued?.boardKind, "queued");
+  assert.equal(queued?.boardPriority, "P2");
+  assert.equal(queued?.task, "queued row");
+  const open = intakeItems.find((item) => item.feature === "F-401");
   assert.equal(open?.boardKind, "open");
   assert.equal(open?.boardPriority, "P1");
   assert.equal(open?.task, "open row");
