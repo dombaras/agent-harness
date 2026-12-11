@@ -51,7 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | .agents/handoffs/F-149.md |
+| F-149 | ? | console agent-loop: hide local-only loop/queue status when local artifacts are unavailable (F-138 tail) | .agents/handoffs/F-149.md (worktree: ../.worktrees/agent-harness/f-149; branch: f-149-console-local-banner) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
