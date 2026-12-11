@@ -70,6 +70,7 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
+| F-138 | P1 | console-loop | Console: feed board rows into the factory Intake station (port the CLI factory-view intake into agent-loop-factory) | W2 · services/board/src/lib/agent-loop-factory.ts:138-139,349 · scripts/qa/factory-view.js:45-52,81-92,223-227 · .agents/reviews/agentic-loop-ux/REPORT.md | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
