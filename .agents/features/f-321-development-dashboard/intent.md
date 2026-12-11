@@ -33,3 +33,11 @@ detail view that lists same-epic related items and the row's actions.
 - [x] The row detail shows the full task/evidence/handoff and clickable same-epic related items.
 - [x] Empty filter results show an explicit no-matches state; five UI states preserved.
 - [x] Client-side only — no API, schema, auth, or data-model change; RTL-safe logical props.
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: lib/backlog-view.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/DevelopmentPanel.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

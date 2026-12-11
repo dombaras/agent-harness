@@ -1,3 +1,4 @@
+// test-wiring-waived: executed by services/board package.json "test" (tsx --test src/lib/*.test.ts)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,7 +11,7 @@ import {
   readAgentLoop,
   type AgentLane,
   type FactoryView,
-} from "../../../lib/agent-loop";
+} from "./agent-loop";
 
 /** `process.env` is typed read-only; this alias keeps the test's env juggling typed. */
 const env = process.env as Record<string, string | undefined>;

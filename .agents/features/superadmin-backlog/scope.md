@@ -88,3 +88,9 @@ per session), not to add file locks to this script.
 
 No API route, no React UI, no schema/DB changes, no git auto-commit (the file
 is persisted; committing remains the operator's/agent's job — see intent.md).
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: .opencode/tools/backlog.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

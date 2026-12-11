@@ -1,9 +1,10 @@
+// test-wiring-waived: executed by services/board package.json "test" (tsx --test src/lib/*.test.ts)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readTestingHealth, TESTING_LAYERS, type TestingLayer } from "../../../lib/testing-health";
+import { readTestingHealth, TESTING_LAYERS, type TestingLayer } from "./testing-health";
 
 /** `process.env` is typed read-only; this alias keeps the test's env juggling typed. */
 const env = process.env as Record<string, string | undefined>;

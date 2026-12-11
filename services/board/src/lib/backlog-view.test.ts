@@ -1,3 +1,4 @@
+// test-wiring-waived: executed by services/board package.json "test" (tsx --test src/lib/*.test.ts)
 import { test } from 'node:test';
 import assert from 'node:assert';
 import {
@@ -11,7 +12,7 @@ import {
   RECENT_MAX,
   type BoardLike,
   type TriageOptions,
-} from '../../../lib/backlog-view';
+} from './backlog-view';
 
 const epics = [
   { key: 'devops', label: 'DevOps & platform ops', goal: 'ops' },

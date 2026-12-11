@@ -137,8 +137,8 @@ interface ServeRecord {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function devRoot(...segments: string[]): string {
-  return path.join(process.cwd(), ...segments);
+function devRoot(root: string, ...segments: string[]): string {
+  return path.join(root, ...segments);
 }
 
 function readJsonFile(filePath: string): unknown {
@@ -174,8 +174,8 @@ function isProcessAlive(pid: number): boolean {
   return true;
 }
 
-function readLiveServes(): ServeRecord[] {
-  const dir = devRoot(".serve");
+function readLiveServes(root: string): ServeRecord[] {
+  const dir = devRoot(root, ".serve");
   let entries: string[];
   try {
     entries = fs.readdirSync(dir);
@@ -325,12 +325,12 @@ function deployedResponse(generatedAt: string): TestingHealthResponse {
  * yields `unknown`/inactive for its layer, and a non-development or
  * artifact-less checkout yields the explicit deployed response.
  */
-export async function readTestingHealth(): Promise<TestingHealthResponse> {
+export async function readTestingHealth(root: string = process.cwd()): Promise<TestingHealthResponse> {
   const generatedAt = new Date().toISOString();
 
   let hasAgentsDir = false;
   try {
-    hasAgentsDir = fs.existsSync(devRoot(".agents"));
+    hasAgentsDir = fs.existsSync(devRoot(root, ".agents"));
   } catch {
     hasAgentsDir = false;
   }
@@ -340,9 +340,9 @@ export async function readTestingHealth(): Promise<TestingHealthResponse> {
     return deployedResponse(generatedAt);
   }
 
-  const nightly = readJsonFile(devRoot(".agents", "qa-runs", "nightly", "latest.json")) as NightlyReport | null;
-  const mobile = readJsonFile(devRoot(".serve", "mobile-e2e-last-run.json")) as MobileRunReport | null;
-  const serves = readLiveServes();
+  const nightly = readJsonFile(devRoot(root, ".agents", "qa-runs", "nightly", "latest.json")) as NightlyReport | null;
+  const mobile = readJsonFile(devRoot(root, ".serve", "mobile-e2e-last-run.json")) as MobileRunReport | null;
+  const serves = readLiveServes(root);
 
   const layers: TestingLayer[] = TESTING_LAYERS.map((layer) => ({
     layer,

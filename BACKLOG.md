@@ -69,10 +69,10 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-135 | P1 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | PVL routes app/[locale]/{development,testing,agent-loop}, APIs /api/admin/{backlog,testing-health,agent-loop}, libs agent-loop*.ts/board-service.ts, feature docs f-321/f-399/f-295; harness already owns services/board + templates/scripts/orchestrator*. ADR 0001 Phase 4 left the dashboard in the project — reverse that. | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
+| F-136 | P2 | ? | Port the imported development-console React UI from services/board/console-src into services/board/src/app: board queue/take/archive/freeze dialogs, testing layer cards, agent-loop controls. The token-gated shell at /console and the reader APIs under /api/console/* already shipped in F-135. | F-135 imported history under services/board/console-src; ADR 0002 step 3 (port UI); readers + tests already live in services/board/src/lib | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -220,6 +220,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-131 | unified-runtime | orchestrator: take a board item end-to-end (intake -> product design -> technical design -> dev -> QA -> UAT deploy), auto-satisfying enqueue prerequisites | shipped |
 | F-133 | parallel-orchestration | Factory view: track and visualize the autonomous dev pipeline end-to-end. Render the orchestrator journal (design -> implement -> verify -> land -> deploy) as a live board: per-feature stage, queue/admission, active workers, lander lease, pauses, phase timings, retries/failures, capacity; surface throughput, cycle time and cost. Product framing: the harness is an agentic software dev factory, so the view shows work moving through stations, not raw JSON. | shipped |
 | F-134 | ? | fix(harness): auto-move the session into the created feature worktree after backlog_worktree | shipped |
+| F-135 | ? | Separate repo ownership: move the harness-owned development console (superadmin Development/Testing/Agent-loop UI, readers, APIs, feature docs, history) from LibraryOS into agent-harness; keep product superadmin (users/communities/dashboard) in LibraryOS | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

@@ -1,3 +1,4 @@
+// test-wiring-waived: imported reference test from LibraryOS (F-135); executed by the F-136 UI port
 // Phase 4 (ADR 0001) — the superadmin backlog route reads/writes the external
 // board service when it is configured, and falls back to the legacy file CLI
 // otherwise. This exercises `lib/board-service.ts` against a real mock HTTP

@@ -108,3 +108,26 @@ Ordered by user value, not by layer/tech. The smallest slice that delivers the c
 ## Risk flags
 
 - **None blocking.** The only judgment call already decided: a "running" layer is one whose `.serve/<name>.pid` process is *actually alive* (stale pid files are pruned by `serve.js`); the implementer should reuse `serve.js`'s liveness probe rather than trusting a pid file alone. If a richer "in-flight run" signal is later wanted (e.g. the mobile-E2E job record under `/tmp/opencode/mobile-e2e-jobs/`), it is a phase-2 addition, not this feature.
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: .serve/mobile-e2e-last-run.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/overview/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: lib/testing-health.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: .next/server/… reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/[locale]/testing/page.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/[locale]/development/page.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/testing/TestingHealthPanel.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/StateError.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/testing/LayerCard.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/app-sidebar.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: messages/en.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: messages/he.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: latest.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: opencode-go/deepseek-v4.1-flash reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/testing-health/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/dev/health-strip/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: serve.js reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

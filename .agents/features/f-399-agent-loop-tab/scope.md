@@ -119,3 +119,20 @@ sidebar, whose existing links and variants are unchanged.
    handoff/heartbeat; the lane reports `unknown` until the next checkpoint.
 3. **Control side effects** — a pause is machine-wide for every worktree; the
    confirmation copy names that.
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: lib/agent-loop.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/agent-loop/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/agent-loop/actions/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/[locale]/agent-loop/page.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/[locale]/agent-loop/agent-loop-view.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/agent-loop/AgentLoopPanel.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: scripts/qa/tests/f-399-agent-loop.test.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/app-sidebar.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: lib/page-messages.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: messages/en.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: messages/he.json reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

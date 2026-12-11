@@ -244,8 +244,8 @@ interface AutoCheckpoint {
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
 
-function devRoot(...segments: string[]): string {
-  return path.join(process.cwd(), ...segments);
+function devRoot(root: string, ...segments: string[]): string {
+  return path.join(root, ...segments);
 }
 
 function relRoot(...segments: string[]): string {
@@ -280,8 +280,8 @@ function readEventLog(filePath: string): { events: Array<Record<string, unknown>
   return { events, available: true };
 }
 
-function readLiveServes(): ServeRecord[] {
-  const dir = devRoot(".serve");
+function readLiveServes(root: string): ServeRecord[] {
+  const dir = devRoot(root, ".serve");
   let entries: string[];
   try {
     entries = fs.readdirSync(dir);
@@ -742,13 +742,13 @@ function sourceStatus(filePath: string, value: { raw: unknown; error: string | n
  * `unknown` for its lane, and a non-development or artifact-less checkout yields
  * the explicit deployed response with no local controls.
  */
-export async function readAgentLoop(): Promise<AgentLoopResponse> {
+export async function readAgentLoop(root: string = process.cwd()): Promise<AgentLoopResponse> {
   const generatedAt = new Date().toISOString();
   const now = Date.parse(generatedAt);
 
   let hasAgentsDir = false;
   try {
-    hasAgentsDir = fs.existsSync(devRoot(".agents"));
+    hasAgentsDir = fs.existsSync(devRoot(root, ".agents"));
   } catch {
     hasAgentsDir = false;
   }
@@ -758,14 +758,14 @@ export async function readAgentLoop(): Promise<AgentLoopResponse> {
     return deployedResponse(generatedAt);
   }
 
-  const nightlyPath = devRoot(".agents", "qa-runs", "nightly", "latest.json");
-  const healStatePath = devRoot(".agents", "qa-runs", "heal", "state.json");
-  const healLatestPath = devRoot(".agents", "qa-runs", "heal", "latest.json");
-  const feedbackPath = devRoot(".agents", "feedback.json");
-  const checkpointPath = devRoot(".agents", "auto-checkpoint.json");
-  const orchestratorStatePath = devRoot(".serve", "orchestrator", "state.json");
-  const orchestratorEventsPath = devRoot(".serve", "orchestrator", "events.jsonl");
-  const landLockPath = devRoot(".serve", "orchestrator", "land.lock", "holder.json");
+  const nightlyPath = devRoot(root, ".agents", "qa-runs", "nightly", "latest.json");
+  const healStatePath = devRoot(root, ".agents", "qa-runs", "heal", "state.json");
+  const healLatestPath = devRoot(root, ".agents", "qa-runs", "heal", "latest.json");
+  const feedbackPath = devRoot(root, ".agents", "feedback.json");
+  const checkpointPath = devRoot(root, ".agents", "auto-checkpoint.json");
+  const orchestratorStatePath = devRoot(root, ".serve", "orchestrator", "state.json");
+  const orchestratorEventsPath = devRoot(root, ".serve", "orchestrator", "events.jsonl");
+  const landLockPath = devRoot(root, ".serve", "orchestrator", "land.lock", "holder.json");
 
   const nightly = readJsonFile(nightlyPath) as NightlyReport | null;
   const healState = readJsonFile(healStatePath) as HealState | null;
@@ -776,7 +776,7 @@ export async function readAgentLoop(): Promise<AgentLoopResponse> {
   const landLock = readJsonFile(landLockPath) as LandLockRecord | null;
   const eventLog = readEventLog(orchestratorEventsPath);
 
-  const serves = readLiveServes();
+  const serves = readLiveServes(root);
   const { lane: orchestratorLane, queue, summary: orchestratorSummary } = readOrchestrator(orchestratorState, now);
   const lanes: AgentLane[] = [
     readRunLoop(serves, checkpoint, now),

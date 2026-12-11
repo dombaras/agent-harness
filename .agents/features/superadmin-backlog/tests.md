@@ -29,3 +29,15 @@ consumes: `.agents/features/superadmin-backlog/scope.md` (read/write contract) Â
 
 Run (qa-runner): `npx tsx --test scripts/qa/tests/backlog.test.ts`, then
 `npm run test:qa-plan`.
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: .agents/qa-plans/F-060.md reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/backlog/route.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: auth.test.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/DevelopmentPanel.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/[locale]/page.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: scripts/qa/tests/backlog.test.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

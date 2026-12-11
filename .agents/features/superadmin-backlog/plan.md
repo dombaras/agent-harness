@@ -91,3 +91,12 @@ the outcome.
 
 No schema/DB changes · no mobile surface · no fine-grained statuses beyond the four-section
 ladder · no git auto-commit (persist to file only).
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: app/[locale]/page.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: components/superadmin/DevelopmentPanel.tsx reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness
+waived-ref: app/api/admin/backlog/ reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- F-135: the harness now owns the development console. The console source and its path-filtered history were imported from LibraryOS into `services/board/console-src/`; the pure board/testing/agent-loop readers and their 24 tests moved into `services/board/src/lib/`; and the board service gained a token-gated, project-scoped console shell at `/console` with reader APIs (`/api/console/{testing-health,agent-loop}`), allowlisted agent-loop controls, and a `BOARD_PROJECT_ROOTS` / `~/.config/agent-harness/projects.json` root registry. The rich React UI port is tracked as F-136. See `docs/adr-operator-console-ownership.md` (ADR 0002).
+- `8d82dfe` (orchestrator): every pause now blocks admission and the start paths.
 - `5391ed0` (F-131): the dry-run planner test now expects the `design` phase first, matching the shipped lifecycle pipeline (`design → prep → implement → verify → land → deploy`).
 - F-133: add the read-only orchestrator factory view with `node scripts/orchestrator.js view [--json] [--watch]`.
 

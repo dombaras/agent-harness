@@ -24,3 +24,10 @@ Intent-level acceptance tests + the minimal tier. Points to
 Minimal tier: `npm run test:quick` (reader unit tests + typecheck + translation
 parity) plus `npm run test:routes` for the live page, then the process battery
 (`test:qa-plan`, `test:product`, `test:docs`, `test:wiring`).
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: .agents/qa-plans/F-399.md reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

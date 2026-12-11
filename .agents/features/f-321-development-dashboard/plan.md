@@ -26,3 +26,10 @@
 - **Continuation over accumulation**: "focus: continuation" + recently-opened favor finishing in-flight work over opening new rows.
 - **RTL-safe**: logical `start`/`me`/`ms` utilities only; no physical left/right.
 - **No hardcoded data**: everything renders from the live board payload; recents are local UI state, never a data source.
+
+## Reference waivers (F-135 import)
+
+These paths are product-relative in the original LibraryOS checkout (ADR 0002 import).
+They are intentionally absent in agent-harness; the live equivalents live under `services/board/`.
+
+waived-ref: lib/backlog-view.ts reason: imported from LibraryOS by F-135 (ADR 0002); product-relative path intentionally absent in agent-harness

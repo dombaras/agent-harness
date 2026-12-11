@@ -1,3 +1,4 @@
+// test-wiring-waived: imported reference test from LibraryOS (F-135); executed by the F-136 UI port
 import { test } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
