@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-170 | ? | Enforce mechanical context capping in agy: hard token ceiling (PreToolUse wrap-up gate + PreInvocation terminate), hard-band mapping at intervene/cap, and Stop primary/subagent lease cleanup | .agents/handoffs/F-170.md (worktree: ../.worktrees/agent-harness/f-170; branch: f-170) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-170 | P1 | ? | Enforce mechanical context capping in agy: hard token ceiling (PreToolUse wrap-up gate + PreInvocation terminate), hard-band mapping at intervene/cap, and Stop primary/subagent lease cleanup | Live agy transcripts (d6c00a30=299K/70t, 71764958=408K/93t, e76b3e73=408K/92t, a2c58818=278K/23t) and guard-events.jsonl (0 context-resume writes vs 180 skips: 125 shared-main lease from unclosed primary/invoke_subagent leases, 55 no-checkpoint) | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
