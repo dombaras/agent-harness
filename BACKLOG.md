@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-163 | ? | Console Run loop badge reports Stopped while the bounded one-shot runner is live: the reader only looks for a long-lived .serve/*.pid, but the runner records .serve/orchestrator/runner.json and logs to runner.log | .agents/handoffs/F-163.md (worktree: ../.worktrees/agent-harness/f-163; branch: f-163) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -249,6 +248,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-158 | console-loop | Harness console one-click handoff: superadmin link lands authenticated on the agentic loop (ADR 0002 step 4) — board /console/handoff exchanges the project token for the HttpOnly board_token cookie, board-service.sh console-url/link/link-all, LibraryOS admin route | shipped — relative Location keeps the cookie on the caller's host (0.9.22, 7e62d9f) |
 | F-157 | console-loop | Agent-loop take queues a design job but nothing starts the runner: the console has no run/auto-start trigger, so an eligible journal job sits queued until an operator runs `orchestrator run` in a terminal | shipped |
 | F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-12T06:05:08.300Z |
+| F-163 | ? | Console Run loop badge reports Stopped while the bounded one-shot runner is live: the reader only looks for a long-lived .serve/*.pid, but the runner records .serve/orchestrator/runner.json and logs to runner.log | pending ci |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

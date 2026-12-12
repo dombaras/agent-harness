@@ -27,6 +27,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildFactoryView, type FactoryBoardRow, type FactoryView } from "./agent-loop-factory";
 import { isProcessAlive } from "./agent-loop-process";
+import {
+  isRunnerRecordLive,
+  readRunnerLock,
+  runnerLogPath,
+  type RunnerLockRecord,
+} from "./orchestrator-runner-lock";
 
 export { FACTORY_STATIONS, buildFactoryView } from "./agent-loop-factory";
 export type {
@@ -376,16 +382,27 @@ const FRESHNESS_MS = {
   orchestrator: 15 * 60 * 1000,
 } as const;
 
-function readRunLoop(serves: ServeRecord[], checkpoint: AutoCheckpoint | null, now: number): AgentLane {
+function readRunLoop(
+  serves: ServeRecord[],
+  checkpoint: AutoCheckpoint | null,
+  runner: RunnerLockRecord | null,
+  runnerLive: boolean,
+  now: number,
+): AgentLane {
   const live = serveMatches(serves, /run-loop|auto-resume|finalize|runner/);
-  const lastAt = newestIso([checkpoint?.at ?? null, live?.startedAt ?? null]);
-  const running = Boolean(live);
-  const status: LaneStatus = running ? "running" : checkpoint ? "idle" : "unknown";
+  const runnerAt = runner ? toIso(runner.startedAt) : null;
+  const lastAt = newestIso([checkpoint?.at ?? null, live?.startedAt ?? null, runnerAt]);
+  const running = Boolean(live) || runnerLive;
+  const status: LaneStatus = running ? "running" : runner || checkpoint ? "idle" : "unknown";
   const detail = running
-    ? `Runner process active${live?.name ? ` (${live.name})` : ""}`
-    : checkpoint?.feature
-      ? `Last activity ${checkpoint.activity ?? "unknown"} on ${checkpoint.feature}`
-      : "No auto-resume runner activity recorded";
+    ? runnerLive
+      ? `One-shot runner active${runner?.pid ? ` (pid ${runner.pid})` : ""} · log ${runnerLogPath("")}`
+      : `Runner process active${live?.name ? ` (${live.name})` : ""}`
+    : runner
+      ? `Last one-shot runner exited · log ${runnerLogPath("")}`
+      : checkpoint?.feature
+        ? `Last activity ${checkpoint.activity ?? "unknown"} on ${checkpoint.feature}`
+        : "No auto-resume runner activity recorded";
   return {
     lane: "run-loop",
     status,
@@ -665,11 +682,24 @@ function buildBudget(config: OrchestratorConfig | null): AgentBudget {
   };
 }
 
-function buildRunner(enabled: boolean, local: boolean, serves: ServeRecord[]): AgentRunner {
+function buildRunner(
+  enabled: boolean,
+  local: boolean,
+  serves: ServeRecord[],
+  runner: RunnerLockRecord | null,
+  runnerLive: boolean,
+): AgentRunner {
   if (!local) return { status: "unknown", detail: "Local runner state is unavailable in this deployed environment." };
   if (!enabled) return { status: "stopped", detail: "Autonomy is off; the queue is not being advanced." };
+  if (runnerLive) {
+    return {
+      status: "advancing",
+      detail: `One-shot runner active${runner?.pid ? ` (pid ${runner.pid})` : ""}; it advances a bounded batch, then exits. Log ${runnerLogPath("")}.`,
+    };
+  }
   const live = serveMatches(serves, /run-loop|auto-resume|orchestrator/);
   if (live) return { status: "advancing", detail: `Autonomous runner active${live.name ? ` (${live.name})` : ""}.` };
+  if (runner) return { status: "idle", detail: `The last one-shot runner exited. Log ${runnerLogPath("")}.` };
   return { status: "idle", detail: "Autonomy is on but no runner process is active." };
 }
 
@@ -881,9 +911,11 @@ export async function readAgentLoop(
   const enabled = isAutonomyEnabled(root, orchestratorConfig);
 
   const serves = readLiveServes(root);
+  const runnerRecord = readRunnerLock(root);
+  const runnerLive = isRunnerRecordLive(runnerRecord);
   const { lane: orchestratorLane, queue, summary: orchestratorSummary } = readOrchestrator(orchestratorState, now);
   const lanes: AgentLane[] = [
-    readRunLoop(serves, checkpoint, now),
+    readRunLoop(serves, checkpoint, runnerRecord, runnerLive, now),
     readHeal(serves, healState, healLatest, feedbackPolicy, now),
     readFeedback(healState, feedbackPolicy, now),
     readNightly(serves, nightly, now),
@@ -900,7 +932,7 @@ export async function readAgentLoop(
     rows: options.rows,
   });
 
-  const runner = buildRunner(enabled, true, serves);
+  const runner = buildRunner(enabled, true, serves, runnerRecord, runnerLive);
   return {
     environment: "development",
     localArtifactsAvailable: true,

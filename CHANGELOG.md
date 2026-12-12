@@ -2,6 +2,7 @@
 
 ## 0.9.22 — 2026-12-12
 
+- F-163: the console's Run loop status now follows the bounded one-shot runner instead of only looking for a long-lived `.serve/*.pid`. `services/board/src/lib/agent-loop.ts` reads `.serve/orchestrator/runner.json` through the shared boot/start liveness probe in `services/board/src/lib/orchestrator-runner-lock.ts` (extracted from the starter), so a live runner reports Running/Advancing and names `runner.log`; an exited runner reports Idle with the same log path and the run control is re-offered. The banner maps the lane status (Running/Idle/Unknown) rather than a hard-coded Running/Stopped pair. Coverage: `services/board/src/lib/agent-loop.test.ts` (live pid → running/advancing; dead pid → idle/exited) plus the existing runner-start suite; QA plan `.agents/qa-plans/F-157.md`.
 - Fix: the console handoff now 303s with a relative `Location` instead of one rebuilt from `request.url`. Next reports `localhost` for a `127.0.0.1` request, so the absolute redirect left the host-only `board_token` cookie behind and dropped the operator at the "enter board token" gate. The relative target resolves against the host the browser actually used, so the cookie always travels. Coverage: `services/board/src/lib/console-handoff.test.ts` asserts every redirect starts with `/`, plus a live cookie-jar probe (`curl -L`) that lands on the console instead of the token gate.
 
 ## 0.9.21 — 2026-12-12

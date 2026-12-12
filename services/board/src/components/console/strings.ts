@@ -209,10 +209,8 @@ export const S = {
     },
     loopStatus: {
       title: "Run loop",
-      running: "Running",
-      stopped: "Stopped",
-      runningDetail: "Last seen {time}",
-      stoppedDetail: "No run-loop process is active.",
+      runningDetail: "Active since {time}",
+      stoppedDetail: "No runner process is active.",
       queueTitle: "Queue",
       paused: "Paused",
       queueActive: "{active} active · {queued} queued",

@@ -13,8 +13,18 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { isProcessAlive, readBootId, readProcessStart } from "./agent-loop-process";
+import { readBootId, readProcessStart } from "./agent-loop-process";
 import { ORCHESTRATOR_RUN_STEPS } from "./console-orchestrator";
+import {
+  isRunnerLive,
+  runnerLockPath,
+  runnerLogPath,
+  type RunnerLockProbeDeps,
+  type RunnerLockRecord,
+} from "./orchestrator-runner-lock";
+
+export { isRunnerLive, runnerLockPath, runnerLogPath } from "./orchestrator-runner-lock";
+export type { RunnerLockRecord } from "./orchestrator-runner-lock";
 
 export type RunnerStartReason =
   | "started"
@@ -32,39 +42,19 @@ export interface RunnerStart {
   detail?: string;
 }
 
-export interface RunnerLockRecord {
-  pid: number;
-  start: string | null;
-  bootId: string | null;
-  startedAt: number;
-  log: string;
-  cmd: string;
-}
-
 export interface RunnerChild {
   pid?: number;
   unref: () => void;
   on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
 }
 
-export interface RunnerDeps {
+export interface RunnerDeps extends RunnerLockProbeDeps {
   spawn?: (file: string, args: string[], options: { cwd: string; detached: boolean; stdio: Array<number | "ignore"> }) => RunnerChild;
-  isAlive?: (pid: number) => boolean;
-  bootId?: () => string | null;
-  processStart?: (pid: number) => string | null;
   now?: () => number;
 }
 
 /** States the bounded loop can still act on; anything else means "nothing to do". */
 const FINISHED_STATES = new Set(["done", "quarantined", "failed", "cancelled", "archived", "landed"]);
-
-export function runnerLockPath(root: string): string {
-  return path.join(root, ".serve", "orchestrator", "runner.json");
-}
-
-export function runnerLogPath(root: string): string {
-  return path.join(root, ".serve", "orchestrator", "runner.log");
-}
 
 /** A shell-safe single argv element for `serve run --cmd`. */
 export function shellQuote(value: string): string {
@@ -78,32 +68,6 @@ function readJson(filePath: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-function readLock(root: string): RunnerLockRecord | null {
-  const parsed = readJson(runnerLockPath(root));
-  if (!parsed || !Number.isInteger(parsed.pid)) return null;
-  return {
-    pid: Number(parsed.pid),
-    start: typeof parsed.start === "string" ? parsed.start : null,
-    bootId: typeof parsed.bootId === "string" ? parsed.bootId : null,
-    startedAt: Number(parsed.startedAt) || 0,
-    log: typeof parsed.log === "string" ? parsed.log : "",
-    cmd: typeof parsed.cmd === "string" ? parsed.cmd : "",
-  };
-}
-
-/** True only for a still-live process recorded against this boot + start time. */
-export function isRunnerLive(root: string, deps: RunnerDeps = {}): boolean {
-  const record = readLock(root);
-  if (!record || record.pid <= 1) return false;
-  const alive = deps.isAlive ?? isProcessAlive;
-  if (!alive(record.pid)) return false;
-  const bootId = (deps.bootId ?? readBootId)();
-  if (record.bootId && bootId && record.bootId !== bootId) return false;
-  const start = (deps.processStart ?? readProcessStart)(record.pid);
-  if (record.start && start && record.start !== start) return false;
-  return true;
 }
 
 function isEnabled(root: string): boolean {

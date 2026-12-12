@@ -12,7 +12,7 @@ import { Badge } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import { formatDateTime } from "@/lib/console-format";
 import type { AgentLane, AgentRunner, OrchestratorSummary } from "@/lib/agent-loop";
-import { runnerLabel } from "./labels";
+import { runnerLabel, statusLabel } from "./labels";
 
 export function RunBanner({
   enabled,
@@ -30,7 +30,21 @@ export function RunBanner({
   local: boolean;
 }) {
   const t = S.agentLoop;
-  const loopRunning = loopLane?.status === "running";
+  const loopStatus = loopLane?.status ?? "unknown";
+  const loopRunning = loopStatus === "running";
+  const loopLastSeen = loopLane?.lastAt
+    ? formatDateTime(loopLane.lastAt, "en-US", { timeStyle: "short" })
+    : null;
+  const loopDetail = loopRunning
+    ? [loopLane?.detail, loopLastSeen ? t.loopStatus.runningDetail.replace("{time}", loopLastSeen) : null]
+        .filter(Boolean)
+        .join(" · ")
+    : loopLane?.detail ?? t.loopStatus.stoppedDetail;
+  const loopDot = loopRunning
+    ? " c-dot--on"
+    : loopStatus === "unknown" || loopLane?.stale
+      ? " c-dot--warn"
+      : "";
 
   return (
     <div
@@ -56,21 +70,10 @@ export function RunBanner({
       {local ? (
         <>
           <div className="c-row" style={{ gap: 6 }}>
-            <span className={`c-dot${loopRunning ? " c-dot--on" : " c-dot--warn"}`} aria-hidden="true" />
+            <span className={`c-dot${loopDot}`} aria-hidden="true" />
             <span style={{ fontWeight: 500 }}>{t.loopStatus.title}</span>
-            <Badge variant={loopRunning ? "default" : "secondary"}>
-              {loopRunning ? t.loopStatus.running : t.loopStatus.stopped}
-            </Badge>
-            <span className="c-muted c-small">
-              {loopRunning
-                ? t.loopStatus.runningDetail.replace(
-                    "{time}",
-                    loopLane.lastAt
-                      ? formatDateTime(loopLane.lastAt, "en-US", { timeStyle: "short" }) ?? ""
-                      : t.verdict.unknownActivity,
-                  )
-                : t.loopStatus.stoppedDetail}
-            </span>
+            <Badge variant={loopRunning ? "default" : "secondary"}>{statusLabel(loopStatus)}</Badge>
+            <span className="c-muted c-small">{loopDetail}</span>
           </div>
 
           <div className="c-row" style={{ gap: 6 }}>

@@ -357,6 +357,68 @@ test("F-399: populated snapshot separates running vs last state per lane", async
   );
 });
 
+test("F-157: a live one-shot runner lock is reported as the run-loop running", async () => {
+  await withTempRoot(
+    {
+      ".agents/orchestrator.json": { enabled: true },
+      ".serve/orchestrator/runner.json": {
+        pid: process.pid,
+        start: null,
+        bootId: null,
+        startedAt: Date.now() - 5_000,
+        log: ".serve/orchestrator/runner.log",
+        cmd: "node scripts/orchestrator.js run",
+      },
+    },
+    async () => {
+      env.NODE_ENV = "development";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      const lanes = byLane(res.lanes);
+      assert.equal(lanes["run-loop"].status, "running");
+      assert.match(lanes["run-loop"].detail ?? "", /one-shot runner active/i);
+      assert.match(lanes["run-loop"].detail ?? "", /runner\.log/);
+      assert.equal(res.runner.status, "advancing");
+      assert.match(res.runner.detail ?? "", /one-shot runner active/i);
+
+      const run = res.controls.find((control) => control.key === "orchestrator-run");
+      assert.equal(run?.available, false);
+      assert.match(run?.reason ?? "", /already active/i);
+    },
+  );
+});
+
+test("F-157: an exited one-shot runner reports idle, not a phantom running lane", async () => {
+  await withTempRoot(
+    {
+      ".agents/orchestrator.json": { enabled: true },
+      ".serve/orchestrator/runner.json": {
+        pid: 2 ** 30,
+        start: null,
+        bootId: null,
+        startedAt: Date.now() - 5_000,
+        log: ".serve/orchestrator/runner.log",
+        cmd: "node scripts/orchestrator.js run",
+      },
+    },
+    async () => {
+      env.NODE_ENV = "development";
+      delete env.VERCEL;
+
+      const res = await readAgentLoop();
+      const lanes = byLane(res.lanes);
+      assert.equal(lanes["run-loop"].status, "idle");
+      assert.match(lanes["run-loop"].detail ?? "", /exited/i);
+      assert.equal(res.runner.status, "idle");
+      assert.match(res.runner.detail ?? "", /exited/i);
+
+      const run = res.controls.find((control) => control.key === "orchestrator-run");
+      assert.equal(run?.available, true);
+    },
+  );
+});
+
 test("F-399 factory: the reader wires the journal, events, pause, and a stale lander lease", async () => {
   const now = Date.now();
   await withTempRoot(
