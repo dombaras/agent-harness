@@ -1,11 +1,11 @@
 {
-  "version": "0.9.22",
+  "version": "0.9.23",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-12T05:52:45.441Z",
+  "updatedAt": "2026-12-12T08:17:11.039Z",
   "files": {
-    "package.json": "f72afc7209a72df41410385f6066af1e5437f6a44434303ed2a0bbf4c1d1c28e",
+    "package.json": "c050b7dff685d7fdda90ccf75f0fda92d09868ab82b328b03e9192f0b68d18d3",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -100,7 +100,7 @@
     "scripts/harness-update.js": "0b45dd5957a8bd49212a2d4e9a2853aa08a05eacd9d371846529cba078d3e852",
     "scripts/heal.js": "ba6e9f1a57fc0915e3e67e489219f52b9c25c75de4212022970b2511b58c7560",
     "scripts/nightly.js": "702304581c34a945303cebddddc7850389583f484d489d44d7ade59cc242d3b8",
-    "scripts/orchestrator.js": "70b0ffe6c595f60adde21c681f12680d82b01d7093cd9a43b20439f42e1c838f",
+    "scripts/orchestrator.js": "80ba5b7cce451e24a4922fdb462a573a021f9b3fe44d5e2cb48de4b286b6cd34",
     "scripts/orient.js": "1496b503fa6e215449045b82b6a8d9ac8435df405f40a5167b966cfe50931028",
     "scripts/qa/agy-persona-lib.js": "872347a3bb8f6c9d085004679072f12508634845fa5709584bd8637b0ecd7fc2",
     "scripts/qa/agy-settings-merge.js": "c3a5f69f33a5f2b4fa02838d47ed7e255b2864bf08005674074ecacaaedfff96",
