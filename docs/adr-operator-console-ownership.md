@@ -106,8 +106,20 @@ product-specific and must stay in LibraryOS.
 4. Delete the moved paths from LibraryOS in a forward commit, remove the
    sidebar entries, and point at the console URL. **Done (F-400):** LibraryOS
    `e4fc479` removed the three pages, their admin APIs, readers, panels, and
-   tests; the sidebar links out to `NEXT_PUBLIC_HARNESS_CONSOLE_URL` when
-   configured, and the removed paths return 404.
+   tests; the sidebar links out to the console when
+   `NEXT_PUBLIC_HARNESS_CONSOLE_URL` is configured, and the removed paths
+   return 404.
+   **Follow-up (seamless handoff):** the sidebar link now goes through
+   LibraryOS `app/api/admin/harness-console/route.ts`, which enforces
+   `SUPER_ADMIN`, attaches `HARNESS_CONSOLE_TOKEN` server-side, and redirects to
+   `<console>/console/handoff?token=…&view=loop`. The console exchanges the
+   token for its HttpOnly cookie and lands on the agentic loop; the secret
+   never sits in page markup or the final URL, and the operator never searches
+   for or pastes a token. `board-service.sh link <project-dir>` writes
+   `HARNESS_CONSOLE_URL`, `HARNESS_CONSOLE_TOKEN`, and the `BACKLOG_*` pair into
+   the project's `.env.local` (idempotent managed block), and `install` runs
+   `link-all` over `~/.config/agent-harness/projects.json` so every
+   harness-managed repo is wired automatically.
 5. Verify: harness `test:quick`/`test:board` + console tests; LibraryOS
    `test:quick` + route inventory. **Done:** harness F-135/F-136; LibraryOS
    F-400 pre-push 21/21 green and CI green (`48778160825`).

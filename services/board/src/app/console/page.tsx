@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
 import { setToken } from "@/app/console/actions";
-import { ConsoleShell } from "@/components/console/ConsoleShell";
+import { ConsoleShell, type ConsoleView } from "@/components/console/ConsoleShell";
 import { S } from "@/components/console/strings";
 import { projectForToken } from "@/lib/console-auth";
 import { projectRoot } from "@/lib/projects";
@@ -10,6 +11,11 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const TOKEN_COOKIE = "board_token";
+const VIEWS = new Set<ConsoleView>(["board", "testing", "loop"]);
+
+function consoleView(value: string | undefined): ConsoleView | undefined {
+  return value && VIEWS.has(value as ConsoleView) ? (value as ConsoleView) : undefined;
+}
 
 /** Token entry: the form posts to a server action that exchanges the raw token
  *  for the HttpOnly `board_token` cookie, so the secret never stays in the URL. */
@@ -48,10 +54,26 @@ function Notice({ title, detail }: { title: string; detail: string }) {
   );
 }
 
-export default async function ConsolePage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
-  const token = (await cookies()).get(TOKEN_COOKIE)?.value;
-  const project = projectForToken(token);
+export default async function ConsolePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string; token?: string; view?: string }>;
+}) {
+  const { error, token, view } = await searchParams;
+  const initialView = consoleView(view);
+
+  // A token in the URL is a handoff (superadmin links, bookmarks). Exchange it
+  // for the HttpOnly cookie through a route handler, because a server component
+  // cannot set cookies itself.
+  const queryToken = (token ?? "").trim();
+  if (queryToken) {
+    const params = new URLSearchParams({ token: queryToken });
+    if (initialView) params.set("view", initialView);
+    redirect(`/console/handoff?${params.toString()}`);
+  }
+
+  const cookieToken = (await cookies()).get(TOKEN_COOKIE)?.value;
+  const project = projectForToken(cookieToken);
 
   if (!project) {
     if (error === "unknown-token") {
@@ -63,5 +85,5 @@ export default async function ConsolePage({ searchParams }: { searchParams: Prom
   const root = projectRoot(project);
   if (!root) return <Notice title={S.shell.noRoot} detail={S.shell.noRootDetail} />;
 
-  return <ConsoleShell project={project} root={root} />;
+  return <ConsoleShell project={project} root={root} initialView={initialView} />;
 }

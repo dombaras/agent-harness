@@ -13,6 +13,7 @@ import type { BacklogBoard, BoardAction } from "@/components/console/backlog/typ
 const BOARD_POLL_MS = 60_000;
 
 type View = "board" | "testing" | "loop";
+export type ConsoleView = View;
 
 const TABS: { id: View; label: string }[] = [
   { id: "board", label: S.shell.tabs.board },
@@ -24,8 +25,8 @@ const TABS: { id: View; label: string }[] = [
  *  The server page already validated the token and set the HttpOnly
  *  `board_token` cookie; `project`/`root` are display values only, and every
  *  panel fetch is same-origin so the cookie travels implicitly. */
-export function ConsoleShell({ project, root }: { project: string; root: string }) {
-  const [view, setView] = useState<View>("board");
+export function ConsoleShell({ project, root, initialView = "board" }: { project: string; root: string; initialView?: View }) {
+  const [view, setView] = useState<View>(initialView);
   const [board, setBoard] = useState<BacklogBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

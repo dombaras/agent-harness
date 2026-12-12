@@ -9,6 +9,9 @@
 #   board-service.sh down        stop it
 #   board-service.sh status      running? + health probe
 #   board-service.sh env         print the client env exports
+#   board-service.sh console-url print a one-click, already-authenticated console URL
+#   board-service.sh link <dir>  write this project's console env into <dir>/.env.local
+#   board-service.sh link-all    link every project in ~/.config/agent-harness/projects.json
 #   board-service.sh install     persist: systemd --user unit (+ bashrc fallback)
 #   board-service.sh uninstall   stop + remove the unit
 #
@@ -50,6 +53,94 @@ service_dir() {
 }
 
 url() { printf 'http://127.0.0.1:%s' "$DEFAULT_PORT"; }
+
+env_value() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^export $1=\"\(.*\)\"$/\1/p" "$ENV_FILE" | head -n1
+}
+
+client_token() { printf '%s' "${BACKLOG_API_TOKEN:-$(env_value BACKLOG_API_TOKEN)}"; }
+client_project() { printf '%s' "${BACKLOG_PROJECT:-$(env_value BACKLOG_PROJECT)}"; }
+
+project_registry() { printf '%s/%s' "$CONFIG_DIR" "projects.json"; }
+
+# Print the one-click console URL the project superadmin links to. The token
+# never has to be found or typed; the console swaps it for an HttpOnly cookie
+# and redirects to the requested view (the agentic loop by default).
+cmd_console_url() {
+  local view="${1:-loop}" token project
+  case "$view" in board|testing|loop) ;; *) view=loop ;; esac
+  token="$(client_token)"
+  project="$(client_project)"
+  if [ -z "$token" ]; then
+    say "no BACKLOG_API_TOKEN in $ENV_FILE — run 'board-service.sh install' first" >&2
+    return 1
+  fi
+  if ! [[ "$token" =~ ^[A-Za-z0-9._~-]+$ ]]; then
+    say "BACKLOG_API_TOKEN contains characters that need URL encoding" >&2
+    return 1
+  fi
+  printf '%s console: %s\n' "${project:-project}" "$(url)/console/handoff?token=$token&view=$view"
+}
+
+# Refresh the managed env block in a project's .env.local. Next.js loads this
+# file for both `next dev` and `next start`, so the superadmin handoff route
+# finds its token without a manual shell export.
+LINK_BEGIN="# >>> agent-harness console >>>"
+LINK_END="# <<< agent-harness console <<<"
+
+link_project() {
+  local dir="${1:?usage: board-service.sh link <project-dir> [project-name]}"
+  local project="${2:-$(basename "$dir")}"
+  local file="$dir/.env.local" token
+  [ -d "$dir" ] || { say "not a directory: $dir" >&2; return 1; }
+  token="$(client_token)"
+  if [ -z "$token" ]; then
+    say "no BACKLOG_API_TOKEN in $ENV_FILE — run 'board-service.sh install' first" >&2
+    return 1
+  fi
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '  [dry-run] link %s -> %s\n' "$project" "$file"
+    return 0
+  fi
+  touch "$file"
+  chmod 600 "$file"
+  awk -v b="$LINK_BEGIN" -v e="$LINK_END" '$0==b{skip=1;next} skip&&$0==e{skip=0;next} !skip{print}' "$file" >"$file.tmp.$$" && mv "$file.tmp.$$" "$file"
+  {
+    printf '%s\n' "$LINK_BEGIN"
+    printf '# Managed by agent-harness board-service.sh — edits here are overwritten.\n'
+    printf 'BACKLOG_API_URL="%s"\n' "$(url)"
+    printf 'BACKLOG_API_TOKEN="%s"\n' "$token"
+    printf 'BACKLOG_PROJECT="%s"\n' "$project"
+    printf 'HARNESS_CONSOLE_URL="%s"\n' "$(url)"
+    printf 'HARNESS_CONSOLE_TOKEN="%s"\n' "$token"
+    printf '%s\n' "$LINK_END"
+  } >>"$file"
+  say "linked $project -> $file"
+}
+
+cmd_link_all() {
+  local registry
+  registry="$(project_registry)"
+  if [ ! -f "$registry" ]; then
+    say "no project registry at $registry (nothing to link)"
+    return 0
+  fi
+  if ! have node; then say "node not found — cannot read $registry" >&2; return 1; fi
+  local linked=0
+  while IFS=$'\t' read -r project dir; do
+    [ -n "$dir" ] || continue
+    link_project "$dir" "$project" || say "skipped $project"
+    linked=$((linked + 1))
+  done < <(node -e '
+    const fs = require("fs");
+    const registry = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    for (const [project, dir] of Object.entries(registry)) {
+      if (typeof dir === "string" && dir) process.stdout.write(project + "\t" + dir + "\n");
+    }
+  ' "$registry")
+  say "linked $linked project(s)"
+}
 
 is_up() {
   have curl || return 1
@@ -185,6 +276,7 @@ cmd_install() {
     say "systemd --user unavailable — bashrc hook + detached start is the persistence path."
   fi
   cmd_up
+  cmd_link_all || true
   say "persisted. Client env in $ENV_FILE (source your shell or open a new one)."
 }
 
@@ -199,7 +291,7 @@ cmd_uninstall() {
 }
 
 usage() {
-  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 ACTION="${1:-status}"
@@ -210,6 +302,9 @@ case "$ACTION" in
   restart) cmd_down; cmd_up ;;
   status) cmd_status ;;
   env) cmd_env ;;
+  console-url) cmd_console_url "${1:-loop}" ;;
+  link) link_project "${1:-}" "${2:-}" ;;
+  link-all) cmd_link_all ;;
   install) cmd_install ;;
   uninstall) cmd_uninstall ;;
   help|-h|--help) usage ;;
