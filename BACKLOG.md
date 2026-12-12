@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-168 | ? | Redesign software factory UI: separate Dev loop and Heal loop tabs, pipeline rail, heal fix-item queue ready to enter dev loop | .agents/handoffs/F-168.md (worktree: ../.worktrees/agent-harness/f-168; branch: f-168) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -81,7 +82,6 @@ Sorted by priority (P1 → P4).
 | F-160 | P2 | ? | [heal] auto-close/auto-archive gaps: activation-quarantined items never re-resolved; board reconcile reads legacy file board, not the shared service (ADR 0001) | Found live on LibraryOS F-398 (2026-12-12): heal item heal-doctor-c9930977 was quarantined 2026-12-07 ('activation: waiting for the first nightly artifact'); the source re-ran green (doctor 0 failures) but 'heal run --no-repair --refresh-sources --json' gave signals_resolved:0, board_resolved:0. Cause (a): templates/scripts/heal.js resolveItems skips state 'quarantined' as well as 'closed'. Cause (b): heal.js boardRows() spawns 'backlog.js list --all --json --root <main>' (legacy file board; empty there) while ADR 0001 rows live on the shared board service, so buildBoardResolveAction returns {action:'none', reason:'no open row tracks this signature'}. Consequence: the heal marker row never closes/archives; it had to be closed via scripts/qa/heal-store.js updateItem plus a manual board archive. Repro data: F-398 archived 2026-12-12, note 'resolved: doctor readiness green 2026-12-12T05:03Z'. | ? |
 | F-161 | P2 | ? | [heal:gate:473ac57b] [gate] gate process failed (product/T1) | heal-gate-473ac57b · product/T1 · repro in ledger | ? |
 | F-162 | P2 | ? | [heal:gate:9a05674a] [gate] gate process failed (product/T1) | heal-gate-9a05674a · product/T1 · repro in ledger | ? |
-| F-168 | P2 | ? | Redesign software factory UI: separate Dev loop and Heal loop tabs, pipeline rail, heal fix-item queue ready to enter dev loop | ? | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
