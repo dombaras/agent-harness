@@ -31,6 +31,17 @@ even when the turn count is low.
 | checkpoint | 120K | strong checkpoint recommendation |
 | intervene | 160K+ | forced lifecycle intervention (checkpoint + fresh context) |
 
+### Antigravity CLI (`agy`) mechanical context cap
+
+Interactive `agy` sessions enforce a two-stage mechanical cap below the 200K
+long-context cliff (disable explicitly with `AGENT_AGY_CONTEXT_CAP=0`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `agy_wrap_up_tokens` | 160K | Stage 1: `PreToolUse` enters wrap-up mode (allows checkpoint, finalize/ship, handoff read/write, `update_steps`, read-only git, serve stop; denies new work) |
+| `agy_hard_terminate_tokens` | 190K | Stage 2: `PreInvocation` saves a fallback checkpoint, arms `.agents/context-resume.json`, and terminates cleanly before 200K unless finalizing |
+| `agy_wrap_up_grace_turns` | 4 | Stage 2 turn cap: maximum invocations allowed in wrap-up mode before clean termination (skipped during finalization carve-out; reset on `/compact`) |
+
 ## Machine capacity envelope
 
 WSL2 is one Linux VM: every agent, worktree, emulator, dev server, and gate
@@ -153,7 +164,7 @@ session:
   V2 plugin API has no todo store) — the model's `todowrite` call is the single
   writer.
 
-Two guards BLOCK a tool call instead of nudging:
+Two guards BLOCK a tool call instead of nudging (plus `agy`'s mechanical context cap above):
 
 - **branch-switch** — `git checkout`/`git switch` is refused while another live
   primary session shares the checkout (the 2026-09-18 direct-push-to-main

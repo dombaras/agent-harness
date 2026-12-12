@@ -625,6 +625,152 @@ test("agy-guard main-checkout context-resume respects ambiguity/sibling leases a
   assert.strictEqual(fs.existsSync(markerPath), false, "sibling lease skips main context-resume");
 });
 
+test("agy-guard releases primary lease on idle Stop without losing state/worktree and tags invoke_subagent children via SQLite DB so parent context-resume is never blocked", () => {
+  const mainRepo = tmpdir("agy-lease-f170-");
+  initGitFixture(mainRepo, "main");
+  copyHarnessScripts(mainRepo);
+  fs.writeFileSync(path.join(mainRepo, "README.md"), "# main\n");
+  execFileSync("git", ["add", "README.md"], { cwd: mainRepo });
+  execFileSync("git", ["commit", "-qm", "init"], { cwd: mainRepo });
+  fs.writeFileSync(
+    path.join(mainRepo, "BACKLOG.md"),
+    "# Board\n\n## In progress\n\n| id | p | epic | task | handoff |\n|---|---|---|---|---|\n| F-170 | P1 | agy | Cap | .agents/handoffs/F-170.md |\n",
+    "utf8"
+  );
+  fs.mkdirSync(path.join(mainRepo, ".agents", "memory"), { recursive: true });
+  fs.writeFileSync(
+    path.join(mainRepo, ".agents", "memory", "orchestration.md"),
+    "| `checkpoint_warning_turn` | 1 | w |\n| `soft_turn_budget` | 2 | cp |\n| `compaction_target_turn` | 2 | cp |\n",
+    "utf8"
+  );
+  writeHandoff(mainRepo, "F-170", { count: 1, next: "continue", session: "agy_sess-b" });
+
+  // 1. Primary session A starts, sets a worktree pointer, runs 1 turn, then hits idle Stop.
+  agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "sess-a", cwd: mainRepo },
+    { findAgyPid: () => process.pid, spawnDetached: () => {} }
+  );
+  leaseLib.writeWorktree(mainRepo, "agy_sess-a", mainRepo);
+  agyGuard.handleEvent(
+    { hookEventName: "PreInvocation", conversationId: "sess-a", cwd: mainRepo, invocationNum: 1 },
+    { findAgyPid: () => process.pid }
+  );
+  const leaseA = path.join(leaseLib.leaseDir(mainRepo), "agy_sess-a.json");
+  const stateA = agyGuard.stateFilePath(mainRepo, "agy_sess-a");
+  assert.strictEqual(fs.existsSync(leaseA), true);
+  assert.strictEqual(fs.existsSync(stateA), true);
+
+  agyGuard.handleEvent(
+    { hookEventName: "Stop", conversationId: "sess-a", cwd: mainRepo, fullyIdle: true, terminationReason: "NO_TOOL_CALL" },
+    { findAgyPid: () => process.pid, spawnDetached: () => {} }
+  );
+  // Active lease .json is released, while .state.json and .worktree stay intact for multi-turn resumption.
+  assert.strictEqual(fs.existsSync(leaseA), false, "idle primary Stop removes .json lease");
+  assert.strictEqual(fs.existsSync(stateA), true, "idle primary Stop preserves .state.json");
+  assert.strictEqual(leaseLib.readWorktree(mainRepo, "agy_sess-a"), mainRepo, "idle primary Stop preserves .worktree");
+
+  // 2. Session B starts right after A stopped and writes a checkpoint -> zero stale lease from A -> main context-resume writes cleanly!
+  agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "sess-b", cwd: mainRepo },
+    { findAgyPid: () => process.pid, spawnDetached: () => {} }
+  );
+  writeHandoff(mainRepo, "F-170", { count: 2, next: "continue", session: "agy_sess-b" });
+  agyGuard.handleEvent(
+    { hookEventName: "PreInvocation", conversationId: "sess-b", cwd: mainRepo, invocationNum: 1 },
+    { findAgyPid: () => process.pid }
+  );
+  agyGuard.handleEvent(
+    { hookEventName: "PreInvocation", conversationId: "sess-b", cwd: mainRepo, invocationNum: 2 },
+    { findAgyPid: () => process.pid }
+  );
+  const markerPath = path.join(mainRepo, ".agents", "context-resume.json");
+  assert.ok(fs.existsSync(markerPath), "ended session A did not block session B context-resume");
+
+  // 3. Follow-up turn in session A re-creates leaseA via touchLease and continues preserved turn count.
+  agyGuard.handleEvent(
+    { hookEventName: "PreInvocation", conversationId: "sess-a", cwd: mainRepo, invocationNum: 2 },
+    { findAgyPid: () => process.pid }
+  );
+  assert.strictEqual(fs.existsSync(leaseA), true, "follow-up turn re-arms lease");
+  const resumedState = JSON.parse(fs.readFileSync(stateA, "utf8"));
+  assert.strictEqual(resumedState.turns, 2, "multi-turn state preserved across idle Stop");
+
+  // 4. Hermetic SQLite conversation_summaries.db detects invoke_subagent children with no persona grant.
+  const sqlite = require("node:sqlite");
+  const dbPath = path.join(mainRepo, "conversation_summaries.db");
+  const db = new sqlite.DatabaseSync(dbPath);
+  db.exec(
+    "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, parent_conversation_id TEXT, nesting_depth INTEGER);"
+  );
+  db.prepare(
+    "INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, nesting_depth) VALUES (?, ?, ?)"
+  ).run("sub-db-1", "sess-b", 1);
+  db.prepare(
+    "INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, nesting_depth) VALUES (?, ?, ?)"
+  ).run("sess-b", "", 0);
+  db.close();
+
+  const resolvedSub = agyGuard.resolveSubagentParent(
+    { conversationId: "sub-db-1" },
+    { env: { AGY_DB: dbPath }, fsMod: fs, homeDir: mainRepo }
+  );
+  assert.deepStrictEqual(resolvedSub, {
+    isChild: true,
+    parentSessionId: "agy_sess-b",
+    confirmedPrimary: false,
+  });
+
+  // Child session writes child lease (role: "child"), skips primary state, does NOT block parent's otherLiveLeases, and cleans up on Stop.
+  agyGuard.handleEvent(
+    { hookEventName: "SessionStart", conversationId: "sub-db-1", cwd: mainRepo },
+    { findAgyPid: () => process.pid, spawnDetached: () => {}, env: { AGY_DB: dbPath } }
+  );
+  const subLease = leaseLib.readLeases(mainRepo).find((r) => r.sessionID === "agy_sub-db-1");
+  assert.ok(subLease, "subagent wrote lease");
+  assert.strictEqual(subLease.role, "child");
+  assert.strictEqual(subLease.parentSessionId, "agy_sess-b");
+  assert.strictEqual(fs.existsSync(agyGuard.stateFilePath(mainRepo, "agy_sub-db-1")), false, "subagent skips primary state");
+  assert.strictEqual(
+    leaseLib.otherLiveLeases(mainRepo, "agy_sess-b").some((r) => r.sessionID === "agy_sub-db-1"),
+    false,
+    "invoke_subagent child never poisons parent otherLiveLeases"
+  );
+
+  // PreToolUse on subagent preserves child role and never downgrades to primary.
+  const subTool = agyGuard.handleEvent(
+    {
+      hookEventName: "PreToolUse",
+      conversationId: "sub-db-1",
+      cwd: mainRepo,
+      toolCall: { name: "read_file", args: { Path: path.join(mainRepo, "README.md") } },
+    },
+    { findAgyPid: () => process.pid, env: { AGY_DB: dbPath } }
+  );
+  assert.deepStrictEqual(subTool, { decision: "allow" });
+  const subLeaseAfterTool = leaseLib.readLeases(mainRepo).find((r) => r.sessionID === "agy_sub-db-1");
+  assert.strictEqual(subLeaseAfterTool.role, "child");
+
+  agyGuard.handleEvent(
+    { hookEventName: "Stop", conversationId: "sub-db-1", cwd: mainRepo, fullyIdle: true, terminationReason: "NO_TOOL_CALL" },
+    { findAgyPid: () => process.pid, spawnDetached: () => {}, env: { AGY_DB: dbPath } }
+  );
+  assert.strictEqual(
+    leaseLib.readLeases(mainRepo).some((r) => r.sessionID === "agy_sub-db-1"),
+    false,
+    "subagent Stop clears child lease completely"
+  );
+
+  // Payload parentConversationId and env AGY_PARENT_CONVERSATION_ID also resolve as child.
+  assert.strictEqual(
+    agyGuard.resolveSubagentParent({ conversationId: "sub-pay-1", parentConversationId: "par-x" }, { env: {} }).isChild,
+    true
+  );
+  assert.strictEqual(
+    agyGuard.resolveSubagentParent({ conversationId: "sub-env-1" }, { env: { AGY_PARENT_CONVERSATION_ID: "par-y" } }).isChild,
+    true
+  );
+});
+
 // ------------------------------------------------------------------ 5. stream-json & agent-harness run --agent agy / opencode E2E
 
 test("run-loop-core parses agy stream-json and classifies technical failures and context overflows", () => {
@@ -838,6 +984,7 @@ test("template-vs-deployed F-091 governance files match byte-for-byte", () => {
       "templates/.agents/plugins/agent-harness/hooks/agy-guard.js",
       ".agents/plugins/agent-harness/hooks/agy-guard.js",
     ],
+    ["templates/.agents/memory/orchestration.md", ".agents/memory/orchestration.md"],
   ];
   for (const [tRel, dRel] of pairs) {
     const tBuf = fs.readFileSync(path.join(ROOT, tRel));

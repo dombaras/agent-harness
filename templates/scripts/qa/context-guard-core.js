@@ -47,6 +47,16 @@ const DEFAULT_REQUEST = Object.freeze({
   intervene: 160000,
 });
 
+/* Mechanical context-capping thresholds for Antigravity CLI (`agy`, F-170).
+ * Stage 1 (`agy_wrap_up_tokens`) enters PreToolUse wrap-up mode; Stage 2
+ * (`agy_hard_terminate_tokens` or > `agy_wrap_up_grace_turns` turns in wrap-up)
+ * terminates PreInvocation cleanly before the 200K long-context cliff. */
+const DEFAULT_AGY_CAP = Object.freeze({
+  agy_wrap_up_tokens: 160000,
+  agy_hard_terminate_tokens: 190000,
+  agy_wrap_up_grace_turns: 4,
+});
+
 /* Todo-list discipline. opencode's right-hand panel is driven ONLY by the
  * built-in `todowrite` tool, so a session that never calls it shows no panel and
  * one that calls it once shows a stale list. The guard cannot write the panel
@@ -108,7 +118,9 @@ const AGY_BAND_TEXT = Object.freeze({
   checkpoint:
     "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then at this phase boundary either STOP so a fresh bounded context resumes from the checkpoint OR ask the user to run `/compact` with focus instructions before continuing (auto-resume skips when sharing `main`, so do NOT cross 200K raw context uncompacted). Do not begin the next phase without compacting or handing off cleanly, and do not write a second checkpoint before then. FINALIZATION CARVE-OUT: if implementation + verification are complete and only the finalization tail remains (docs/CHANGELOG, archive, commit, land, confirm CI), do NOT stop — run `npm run finalize -- --feature <id>` ONCE and let it run to completion; that single call archives, commits, lands the branch directly on main, and confirms green CI (the deploy runs after CI).",
   "new-context":
-    "CONTEXT GUARD — strong new-context preference (approaching 200K long-context cost cliff): do not keep growing this transcript. Checkpoint once now to `.agents/handoffs/<feature-id>.md`, then ask the user to run `/compact` (preserving goal, edited files, decisions, and next step) or start a fresh `agy` session reading only the checkpoint — never keep compounding stale tool outputs. If only the finalization tail remains, run `npm run finalize -- --feature <id>` once instead of stopping — it archives, commits, lands directly on main, and confirms CI.",
+    "CONTEXT GUARD — strong new-context preference (approaching 200K long-context cost cliff; wrap-up gate active): do not keep growing this transcript. Non-wrap-up tools are now denied until `/compact` or a fresh session. Checkpoint once now to `.agents/handoffs/<feature-id>.md`, then ask the user to run `/compact` (preserving goal, edited files, decisions, and next step) or start a fresh `agy` session reading only the checkpoint — never keep compounding stale tool outputs. If only the finalization tail remains, run `npm run finalize -- --feature <id>` once instead of stopping — it archives, commits, lands directly on main, and confirms CI.",
+  hard:
+    "CONTEXT GUARD — hard safety ceiling reached (200K long-context cliff): stop starting new work immediately. A fallback checkpoint is recorded for the active feature; ask the user to run `/compact` or start a fresh `agy` session reading only the checkpoint. FINALIZATION CARVE-OUT: if only the finalization tail remains, run `npm run finalize -- --feature <id>` once and allow it to finish — it archives, commits, lands the branch directly on main, and confirms green CI.",
 });
 
 /* Provenance banner prepended to every injected block. The guard is delivered as
@@ -243,7 +255,22 @@ function parseThresholds(text) {
   const stuck = { ...DEFAULT_STUCK };
   const request = { ...DEFAULT_REQUEST };
   const todo = { ...DEFAULT_TODO };
+  const agyCap = { ...DEFAULT_AGY_CAP };
+  let explicitWrapUp = false;
+  let explicitHardTerminate = false;
+  let explicitIntervene = false;
   for (const line of String(text || "").split(/\r?\n/)) {
+    const capKeyed = line.match(
+      /^\|\s*`?(agy_wrap_up_tokens|agy_hard_terminate_tokens|agy_wrap_up_grace_turns)`?\s*\|\s*(\d+)\s*([Kk])?\+?\s*\|/
+    );
+    if (capKeyed) {
+      const raw = Number(capKeyed[2]);
+      const isTokenKey = capKeyed[1] !== "agy_wrap_up_grace_turns";
+      agyCap[capKeyed[1]] = isTokenKey && capKeyed[3] ? raw * 1000 : raw;
+      if (capKeyed[1] === "agy_wrap_up_tokens") explicitWrapUp = true;
+      if (capKeyed[1] === "agy_hard_terminate_tokens") explicitHardTerminate = true;
+      continue;
+    }
     const keyed = line.match(/^\|\s*`?([a-z_]+)`?\s*\|\s*(\d+)\s*\|/);
     if (keyed) {
       const value = Number(keyed[2]);
@@ -253,9 +280,18 @@ function parseThresholds(text) {
       continue;
     }
     const level = line.match(/^\|\s*(observe|warn|checkpoint|intervene)\s*\|\s*(\d+)\s*K?\+?\s*\|/);
-    if (level) request[level[1]] = Number(level[2]) * 1000;
+    if (level) {
+      request[level[1]] = Number(level[2]) * 1000;
+      if (level[1] === "intervene") explicitIntervene = true;
+    }
   }
-  return { turns, stuck, request, todo };
+  if (explicitIntervene && !explicitWrapUp) {
+    agyCap.agy_wrap_up_tokens = request.intervene;
+    if (!explicitHardTerminate && agyCap.agy_hard_terminate_tokens <= agyCap.agy_wrap_up_tokens) {
+      agyCap.agy_hard_terminate_tokens = agyCap.agy_wrap_up_tokens + 30000;
+    }
+  }
+  return { turns, stuck, request, todo, agyCap };
 }
 
 function turnBand(turn, turns) {
@@ -591,6 +627,11 @@ function createSessionState() {
     resumeArmed: false,
     lastInjectedHash: null,
     injectedPersistentKeys: new Set(),
+    // mechanical agy context-cap state (F-170)
+    capWrapUpActive: false,
+    capWrapUpTurns: 0,
+    capFinalizing: false,
+    lastCompactedStep: null,
   };
 }
 
@@ -673,6 +714,10 @@ function serializeSessionState(state) {
     resumeArmed: Boolean(s.resumeArmed),
     lastInjectedHash: s.lastInjectedHash || null,
     injectedPersistentKeys: setToArr(s.injectedPersistentKeys),
+    capWrapUpActive: Boolean(s.capWrapUpActive),
+    capWrapUpTurns: Math.max(0, Number(s.capWrapUpTurns) || 0),
+    capFinalizing: Boolean(s.capFinalizing),
+    lastCompactedStep: Number.isFinite(s.lastCompactedStep) ? s.lastCompactedStep : null,
   };
 }
 
@@ -766,6 +811,10 @@ function deserializeSessionState(raw) {
   base.resumeArmed = Boolean(raw.resumeArmed);
   base.lastInjectedHash = typeof raw.lastInjectedHash === "string" ? raw.lastInjectedHash : null;
   base.injectedPersistentKeys = toSet(raw.injectedPersistentKeys);
+  base.capWrapUpActive = Boolean(raw.capWrapUpActive);
+  base.capWrapUpTurns = Math.max(0, numOr(raw.capWrapUpTurns, 0));
+  base.capFinalizing = Boolean(raw.capFinalizing);
+  base.lastCompactedStep = numOr(raw.lastCompactedStep, null);
 
   return base;
 }
@@ -2300,6 +2349,357 @@ function shouldContinueOnStop(input) {
   return { continue: false, kind: null, reason: null };
 }
 
+/* ------------------------------------------- agy mechanical context cap (F-170)
+ *
+ * Interactive `agy` sessions ignore advisory nudges past 160K and blow past the
+ * 200K long-context cliff. Two-stage mechanical enforcement:
+ *   Stage 1 (PreToolUse wrap-up gate): at >= `agy_wrap_up_tokens` (160K) or
+ *     >= `hard_safety_turn_limit` (100), allow only checkpoint, finalization,
+ *     handoff read/write, checklist/user tools, read-only git status/diff, and
+ *     serve stop/prune; deny all new work (code edits, broad reads, subagents,
+ *     arbitrary shell).
+ *   Stage 2 (PreInvocation hard terminate): at >= `agy_hard_terminate_tokens`
+ *     (190K) or > `agy_wrap_up_grace_turns` (4) turns in wrap-up while NOT
+ *     finalizing, save a deterministic fallback checkpoint + arm
+ *     `.agents/context-resume.json` and terminate with strict protojson
+ *     `errorMessage` + `terminationBehavior: "terminate"`.
+ */
+const AGY_WRAP_UP_ALWAYS_ALLOW = new Set([
+  "update_steps",
+  "todowrite",
+  "task_boundary",
+  "notify_user",
+  "ask_question",
+]);
+const AGY_WRAP_UP_READ_TOOLS = new Set(["read_file", "view_file", "read"]);
+const AGY_WRAP_UP_SHELL_TOOLS = new Set(["run_command", "bash", "shell"]);
+const AGY_WRAP_UP_BACKLOG_SUBS = new Set(["archive", "worktree-prune", "sync", "list", "show", "status"]);
+const AGY_WRAP_UP_SERVE_SUBS = new Set(["stop", "stop-all", "prune", "reap", "list", "status"]);
+const AGY_WRAP_UP_GIT_READ_SUBS = new Set(["status", "diff", "rev-parse", "log", "branch"]);
+const NODE_DANGEROUS_FLAGS = new Set(["-e", "--eval", "-p", "--print", "-r", "--require", "--import"]);
+
+function agyContextCapEnabled(env) {
+  const e = env || process.env;
+  if (String(e.AGENT_AGY_CONTEXT_CAP || "") === "0") return false;
+  if (String(e.AGENT_AGY_HARD_CAP || "") === "0") return false;
+  return true;
+}
+
+function isAgyHandoffPath(rawPath, opts) {
+  const raw = String(rawPath || "").trim();
+  if (!raw) return false;
+  const homeDir = opts && opts.homeDir;
+  const base = opts && opts.repoRoot ? path.resolve(expandHomeDir(opts.repoRoot, homeDir)) : process.cwd();
+  const abs = path.resolve(base, expandHomeDir(raw, homeDir));
+  const posix = abs.replace(/\\/g, "/");
+  return /(?:^|\/)\.agents\/handoffs\/[^/]+\.md$/i.test(posix);
+}
+
+function classifyAgyWrapUpSegment(segment) {
+  const raw = String(segment || "").trim();
+  if (!raw) return { allow: true, finalizing: false };
+  const tokens = tokenize(raw);
+  if (!tokens.length) return { allow: true, finalizing: false };
+  if (contentCodeMutation(tokens, raw)) return { allow: false, finalizing: false };
+
+  const clean = tokens.filter((t) => !isRedirection(t));
+  const headInfo = commandHead(clean);
+  if (!headInfo) return { allow: false, finalizing: false };
+  const { head, args } = headInfo;
+
+  if (head === "cd") {
+    return { allow: args.length === 1 && !args[0].startsWith("-"), finalizing: false };
+  }
+
+  if (head === "npm") {
+    if (args[0] === "run" && args[1]) {
+      const script = args[1];
+      if (script === "finalize" || script === "ship") return { allow: true, finalizing: true };
+      if (script === "checkpoint") return { allow: true, finalizing: false };
+      if (script === "backlog") {
+        const sub = args.slice(2).find((a) => a !== "--" && !a.startsWith("-"));
+        return { allow: !sub || AGY_WRAP_UP_BACKLOG_SUBS.has(sub), finalizing: sub === "archive" };
+      }
+      if (script === "serve") {
+        const sub = args.slice(2).find((a) => a !== "--" && !a.startsWith("-"));
+        return { allow: Boolean(sub && AGY_WRAP_UP_SERVE_SUBS.has(sub)), finalizing: false };
+      }
+    }
+    return { allow: false, finalizing: false };
+  }
+
+  if (head === "node") {
+    let scriptIdx = -1;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      if (NODE_DANGEROUS_FLAGS.has(a) || /^--(?:eval|print|require|import)=/.test(a)) {
+        return { allow: false, finalizing: false };
+      }
+      if (!a.startsWith("-")) {
+        scriptIdx = i;
+        break;
+      }
+    }
+    if (scriptIdx === -1) return { allow: false, finalizing: false };
+    const script = args[scriptIdx].replace(/\\/g, "/");
+    const rest = args.slice(scriptIdx + 1);
+    if (/(?:^|\/)scripts\/(?:finalize|ship)\.js$/.test(script)) {
+      return { allow: true, finalizing: true };
+    }
+    if (/(?:^|\/)scripts\/checkpoint\.js$/.test(script)) {
+      return { allow: true, finalizing: false };
+    }
+    if (/(?:^|\/)scripts\/backlog\.js$/.test(script)) {
+      const sub = rest.find((a) => !a.startsWith("-"));
+      return {
+        allow: Boolean(sub && AGY_WRAP_UP_BACKLOG_SUBS.has(sub)),
+        finalizing: sub === "archive" || sub === "worktree-prune",
+      };
+    }
+    if (/(?:^|\/)scripts\/serve\.js$/.test(script)) {
+      const sub = rest.find((a) => !a.startsWith("-"));
+      return { allow: Boolean(sub && AGY_WRAP_UP_SERVE_SUBS.has(sub)), finalizing: false };
+    }
+    return { allow: false, finalizing: false };
+  }
+
+  const git = gitSubcommand(clean);
+  if (git && AGY_WRAP_UP_GIT_READ_SUBS.has(git.subcommand)) {
+    if (git.subcommand === "branch") {
+      const mutating = git.args.some(
+        (a) => /^-[dDmMcCf]$|^--(?:delete|move|copy|force|set-upstream|unset-upstream|edit-description)/.test(a)
+      );
+      const positionals = git.args.filter((a) => !a.startsWith("-"));
+      if (mutating || positionals.length > 0) return { allow: false, finalizing: false };
+    }
+    return { allow: true, finalizing: false };
+  }
+
+  return { allow: false, finalizing: false };
+}
+
+function isAgyFinalizationCommand(command) {
+  const segments = splitSegments(String(command || "")).filter((s) => s.trim().length > 0);
+  if (!segments.length) return false;
+  let sawFinalize = false;
+  for (const seg of segments) {
+    const res = classifyAgyWrapUpSegment(seg);
+    if (!res.allow) return false;
+    if (res.finalizing) sawFinalize = true;
+  }
+  return sawFinalize;
+}
+
+function isAgyWrapUpToolCall(toolName, args, opts) {
+  const tool = String(toolName || "").toLowerCase();
+  const a = args && typeof args === "object" ? args : {};
+  const o = opts && typeof opts === "object" ? opts : {};
+
+  if (AGY_WRAP_UP_ALWAYS_ALLOW.has(tool)) {
+    return { allow: true, finalizing: false, reason: null };
+  }
+
+  if (EDIT_TOOLS.has(tool) || AGY_WRAP_UP_READ_TOOLS.has(tool)) {
+    const rawTarget = a.Path || a.TargetFile || a.filePath || a.file_path || a.path || "";
+    if (isAgyHandoffPath(rawTarget, o)) {
+      return { allow: true, finalizing: false, reason: null };
+    }
+  } else if (AGY_WRAP_UP_SHELL_TOOLS.has(tool)) {
+    const cmd = String(a.CommandLine || a.command || "");
+    const segments = splitSegments(cmd).filter((s) => s.trim().length > 0);
+    if (segments.length > 0) {
+      let allAllow = true;
+      let finalizing = false;
+      for (const seg of segments) {
+        const res = classifyAgyWrapUpSegment(seg);
+        if (!res.allow) {
+          allAllow = false;
+          break;
+        }
+        if (res.finalizing) finalizing = true;
+      }
+      if (allAllow) return { allow: true, finalizing, reason: null };
+    }
+  }
+
+  const k = (n) => (Number.isFinite(n) ? `${Math.round(n / 1000)}K` : null);
+  const tokStr = k(o.tokens);
+  const capStr = k(o.wrapUpTokens) || `${Math.round(DEFAULT_AGY_CAP.agy_wrap_up_tokens / 1000)}K`;
+  const metric = tokStr ? `${tokStr} tokens >= ${capStr} cap` : `>= ${capStr} cap`;
+  const feature = o.feature ? String(o.feature) : "<id>";
+  return {
+    allow: false,
+    finalizing: false,
+    reason:
+      `CONTEXT CAP — wrap-up gate active (${metric}): blocked \`${tool || "tool"}\`. ` +
+      `Do not start new work past the cap. Allowed wrap-up actions only: write a checkpoint (\`node scripts/checkpoint.js write --feature ${feature} ...\`), ` +
+      `read/edit \`.agents/handoffs/${feature}.md\`, update \`update_steps\`, check read-only \`git status\`/\`git diff\`, stop serves, or run ` +
+      `\`npm run finalize -- --feature ${feature}\` if ready to land. Then STOP and ask the user to run \`/compact\` or start a fresh \`agy\` session. ` +
+      "(Set `AGENT_AGY_CONTEXT_CAP=0` to disable.)",
+  };
+}
+
+function agyCapTerminateMessage(info) {
+  const s = info && typeof info === "object" ? info : {};
+  const k = (n) => (Number.isFinite(n) ? `${Math.round(n / 1000)}K` : "?");
+  const feature = s.feature ? String(s.feature) : null;
+  const detail =
+    s.reason === "hard-token-ceiling"
+      ? `${k(s.tokens)} tokens reached ${k(s.hardTokens)} hard ceiling`
+      : s.reason === "wrap-up-grace-exceeded"
+        ? `exceeded ${s.graceTurns || DEFAULT_AGY_CAP.agy_wrap_up_grace_turns} wrap-up turns past ${k(s.wrapUpTokens)} cap (${k(s.tokens)} tokens)`
+        : `turn ${s.turns || "?"} reached hard safety ceiling (${k(s.tokens)} tokens)`;
+  const ckpt = feature
+    ? s.checkpointWritten
+      ? ` A fallback checkpoint was saved for ${feature} (\`.agents/handoffs/${feature}.md\`).`
+      : ` Resume state is tracked in \`.agents/handoffs/${feature}.md\`.`
+    : "";
+  const resumeCmd = feature
+    ? `\`node scripts/checkpoint.js resume --feature ${feature}\``
+    : "`node scripts/checkpoint.js resume --feature <id>`";
+  return (
+    `CONTEXT CAP — token budget exceeded (${detail}). Session stopped before the 200K long-context cliff.${ckpt} ` +
+    `Next step: run \`/compact\` with focus instructions to continue here, or open a fresh \`agy\` session and run ${resumeCmd}. ` +
+    "(Set `AGENT_AGY_CONTEXT_CAP=0` to disable.)"
+  );
+}
+
+function evaluateAgyContextCap(state, thresholds, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const cfg = (thresholds && thresholds.agyCap) || DEFAULT_AGY_CAP;
+  const wrapUpTokens = Number.isFinite(cfg.agy_wrap_up_tokens)
+    ? cfg.agy_wrap_up_tokens
+    : DEFAULT_AGY_CAP.agy_wrap_up_tokens;
+  const hardTokens = Number.isFinite(cfg.agy_hard_terminate_tokens)
+    ? cfg.agy_hard_terminate_tokens
+    : DEFAULT_AGY_CAP.agy_hard_terminate_tokens;
+  const graceTurns = Number.isFinite(cfg.agy_wrap_up_grace_turns)
+    ? cfg.agy_wrap_up_grace_turns
+    : DEFAULT_AGY_CAP.agy_wrap_up_grace_turns;
+  const hardTurns = Number.isFinite(thresholds?.turns?.hard_safety_turn_limit)
+    ? thresholds.turns.hard_safety_turn_limit
+    : DEFAULT_TURNS.hard_safety_turn_limit;
+
+  const tokens = state && Number.isFinite(state.requestTokens) ? state.requestTokens : null;
+  const turns = state && Number.isFinite(state.turns) ? state.turns : 0;
+
+  if (!agyContextCapEnabled(o.env)) {
+    if (state && typeof state === "object") {
+      state.capWrapUpActive = false;
+      state.capWrapUpTurns = 0;
+      state.capFinalizing = false;
+    }
+    return {
+      active: false,
+      action: "allow",
+      entered: false,
+      finalizing: false,
+      reason: "disabled",
+      tokens,
+      turns,
+      wrapUpTurns: 0,
+      wrapUpTokens,
+      hardTokens,
+      graceTurns,
+    };
+  }
+
+  const overWrapUpTokens = tokens != null && tokens >= wrapUpTokens;
+  const overHardTurns = turns >= hardTurns;
+  if (!overWrapUpTokens && !overHardTurns) {
+    if (state && typeof state === "object") {
+      state.capWrapUpActive = false;
+      state.capWrapUpTurns = 0;
+      state.capFinalizing = false;
+    }
+    return {
+      active: false,
+      action: "allow",
+      entered: false,
+      finalizing: false,
+      reason: null,
+      tokens,
+      turns,
+      wrapUpTurns: 0,
+      wrapUpTokens,
+      hardTokens,
+      graceTurns,
+    };
+  }
+
+  const entered = Boolean(state && !state.capWrapUpActive);
+  let wrapUpTurns = state ? Number(state.capWrapUpTurns) || 0 : 0;
+  if (state && typeof state === "object") {
+    state.capWrapUpActive = true;
+    if (o.newTurn !== false) {
+      wrapUpTurns += 1;
+      state.capWrapUpTurns = wrapUpTurns;
+    }
+  }
+
+  if (state && state.capFinalizing === true) {
+    return {
+      active: true,
+      action: "wrap-up",
+      entered,
+      finalizing: true,
+      reason: "finalization-carve-out",
+      tokens,
+      turns,
+      wrapUpTurns,
+      wrapUpTokens,
+      hardTokens,
+      graceTurns,
+    };
+  }
+
+  if (tokens != null && tokens >= hardTokens) {
+    return {
+      active: true,
+      action: "terminate",
+      entered,
+      finalizing: false,
+      reason: "hard-token-ceiling",
+      tokens,
+      turns,
+      wrapUpTurns,
+      wrapUpTokens,
+      hardTokens,
+      graceTurns,
+    };
+  }
+
+  if (wrapUpTurns > graceTurns) {
+    return {
+      active: true,
+      action: "terminate",
+      entered,
+      finalizing: false,
+      reason: overWrapUpTokens ? "wrap-up-grace-exceeded" : "hard-turn-ceiling",
+      tokens,
+      turns,
+      wrapUpTurns,
+      wrapUpTokens,
+      hardTokens,
+      graceTurns,
+    };
+  }
+
+  return {
+    active: true,
+    action: "wrap-up",
+    entered,
+    finalizing: false,
+    reason: overWrapUpTokens ? "wrap-up-tokens" : "hard-turns",
+    tokens,
+    turns,
+    wrapUpTurns,
+    wrapUpTokens,
+    hardTokens,
+    graceTurns,
+  };
+}
+
 module.exports = {
   CONTEXT_RESUME_SCHEMA,
   CONTEXT_RESUME_REL,
@@ -2313,6 +2713,7 @@ module.exports = {
   DEFAULT_TURNS,
   DEFAULT_STUCK,
   DEFAULT_REQUEST,
+  DEFAULT_AGY_CAP,
   DEFAULT_TODO,
   TODO_TEXTS,
   AGY_TODO_TEXTS,
@@ -2429,4 +2830,9 @@ module.exports = {
   STOP_TERMINAL_REASONS,
   isVerificationGateCommand,
   shouldContinueOnStop,
+  agyContextCapEnabled,
+  isAgyFinalizationCommand,
+  isAgyWrapUpToolCall,
+  agyCapTerminateMessage,
+  evaluateAgyContextCap,
 };

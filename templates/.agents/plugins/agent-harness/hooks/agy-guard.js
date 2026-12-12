@@ -56,7 +56,8 @@ const AGY_READ_TOOLS = new Set(["read_file", "view_file"]);
 const AGY_TODO_TOOLS = new Set(["update_steps", "todowrite"]);
 const PATH_ARG_KEYS = ["Path", "TargetFile", "filePath", "file_path", "path"];
 const CMD_ARG_KEYS = ["CommandLine", "command"];
-const TRANSCRIPT_TAIL_BYTES = 65536;
+const TRANSCRIPT_TAIL_BYTES = 262144;
+const VALID_RAW_CONV_ID_RE = /^[A-Za-z0-9._-]{4,128}$/;
 
 /* `agy` parses hook stdout as protojson and requires `decision` on
  * `PreToolUse`; an empty object leaves it unset and the CLI fails closed with
@@ -518,7 +519,20 @@ function readLatestTranscriptTokens(transcriptPath, fsMod) {
       } catch {
         continue;
       }
-      if (!entry || entry.type !== "PLANNER_RESPONSE") continue;
+      if (!entry) continue;
+      if (entry.type === "CHECKPOINT") {
+        // `/compact` appends a CHECKPOINT step before the next PLANNER_RESPONSE.
+        // Treat it as a fresh compacted window so we never read stale pre-compact
+        // token totals and lock out a freshly compacted session (F-170).
+        const stepIndex = Number.isFinite(Number(entry.step_index)) ? Number(entry.step_index) : null;
+        return {
+          input: Number(entry.output_tokens) || 0,
+          cache: { read: 0, write: 0 },
+          compacted: true,
+          stepIndex,
+        };
+      }
+      if (entry.type !== "PLANNER_RESPONSE") continue;
       const hasAny =
         Number.isFinite(Number(entry.input_tokens)) ||
         Number.isFinite(Number(entry.cache_read_tokens)) ||
@@ -531,6 +545,7 @@ function readLatestTranscriptTokens(transcriptPath, fsMod) {
           read: Number(entry.cache_read_tokens) || 0,
           write: Number(entry.cache_write_tokens ?? entry.cache_creation_tokens) || 0,
         },
+        compacted: false,
       };
     }
   } catch {
@@ -761,6 +776,154 @@ function ownedRunningServes(repoRoot, sid, fsMod) {
   return out;
 }
 
+function rawConversationId(payload) {
+  const raw = payload && typeof payload.conversationId === "string" ? payload.conversationId.trim() : "";
+  return VALID_RAW_CONV_ID_RE.test(raw) ? raw : "";
+}
+
+function resolveAgySummariesDbPath(ctx) {
+  const env = (ctx && ctx.env) || process.env;
+  if (env.AGY_DB) return String(env.AGY_DB);
+  if (env.AGY_DATA_DIR) return path.join(String(env.AGY_DATA_DIR), "conversation_summaries.db");
+  const home = (ctx && ctx.homeDir) || os.homedir();
+  return path.join(home, ".gemini", "antigravity-cli", "conversation_summaries.db");
+}
+
+/* Detect `invoke_subagent` children that carry no persona grant (F-170):
+ * checks injectable resolver, payload fields, env override, and finally a
+ * fast read-only parameterized SQLite lookup in `conversation_summaries.db`.
+ * Returns `{ isChild, parentSessionId, confirmedPrimary }` or null. */
+function resolveSubagentParent(payload, ctx) {
+  const p = payload && typeof payload === "object" ? payload : {};
+  const env = (ctx && ctx.env) || process.env;
+  const f = (ctx && ctx.fsMod) || fs;
+
+  if (ctx && typeof ctx.resolveParentConversation === "function") {
+    try {
+      const injected = ctx.resolveParentConversation(p, ctx);
+      if (injected && typeof injected === "object") {
+        if (injected.isChild || injected.parentConversationId || Number(injected.nestingDepth) > 0) {
+          const par = injected.parentConversationId ? sanitizeSessionId(injected.parentConversationId) : null;
+          return { isChild: true, parentSessionId: par, confirmedPrimary: false };
+        }
+        if (injected.confirmedPrimary) {
+          return { isChild: false, parentSessionId: null, confirmedPrimary: true };
+        }
+        return null;
+      }
+      if (typeof injected === "string" && injected.trim()) {
+        return { isChild: true, parentSessionId: sanitizeSessionId(injected.trim()), confirmedPrimary: false };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  const payloadParent = String(p.parentConversationId || p.parent_conversation_id || "").trim();
+  if (payloadParent) {
+    return { isChild: true, parentSessionId: sanitizeSessionId(payloadParent), confirmedPrimary: false };
+  }
+  if (Number(p.nestingDepth ?? p.nesting_depth) > 0) {
+    return { isChild: true, parentSessionId: null, confirmedPrimary: false };
+  }
+
+  const envParent = String(env.AGY_PARENT_CONVERSATION_ID || "").trim();
+  if (envParent) {
+    return { isChild: true, parentSessionId: sanitizeSessionId(envParent), confirmedPrimary: false };
+  }
+
+  const convId = rawConversationId(p);
+  if (!convId) return null;
+  const dbPath = resolveAgySummariesDbPath(ctx);
+  if (!dbPath || !f.existsSync(dbPath)) return null;
+
+  try {
+    const sqlite = require("node:sqlite");
+    if (!sqlite || typeof sqlite.DatabaseSync !== "function") return null;
+    const db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const row = db
+        .prepare("SELECT parent_conversation_id, nesting_depth FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
+        .get(convId);
+      if (!row) return null;
+      const parentRaw = row.parent_conversation_id ? String(row.parent_conversation_id).trim() : "";
+      if (parentRaw) {
+        return { isChild: true, parentSessionId: sanitizeSessionId(parentRaw), confirmedPrimary: false };
+      }
+      if (Number(row.nesting_depth) > 0) {
+        return { isChild: true, parentSessionId: null, confirmedPrimary: false };
+      }
+      return { isChild: false, parentSessionId: null, confirmedPrimary: true };
+    } finally {
+      try {
+        db.close();
+      } catch {
+        /* ignore close error */
+      }
+    }
+  } catch {
+    return null;
+  }
+}
+
+/* Remove ONLY the active primary lease `.json` on idle Stop so completed/idle
+ * conversations do not poison sibling `context-resume` or branch-switch checks,
+ * while preserving `.state.json` and `.worktree` for multi-turn resumption
+ * (`touchLease` re-creates `.json` on the next active event). */
+function releasePrimaryLease(ctx) {
+  const { repoRoot, sid, leaseLib, fsMod } = ctx;
+  if (!leaseLib || typeof leaseLib.leaseDir !== "function") return false;
+  const f = fsMod || fs;
+  try {
+    f.rmSync(path.join(leaseLib.leaseDir(repoRoot), `${sid}.json`), { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function writeFallbackForFeature(ctx, state, feature, stopReason) {
+  const { repoRoot, sid, fallback, featureResolver } = ctx;
+  if (!feature || !fallback || typeof fallback.writeFallbackCheckpoint !== "function") {
+    return { written: false, count: null, reason: "no feature or fallback module" };
+  }
+  let handoffPath;
+  try {
+    if (featureResolver && typeof featureResolver.resolveFeature === "function") {
+      const resolved = featureResolver.resolveFeature(repoRoot, feature);
+      if (resolved && resolved.file) handoffPath = resolved.file;
+    }
+  } catch {
+    /* fall back to default handoff path */
+  }
+  try {
+    const result = fallback.writeFallbackCheckpoint({
+      root: repoRoot,
+      feature,
+      handoffPath,
+      sessionID: sid,
+      stopReason,
+      baselineCount: state ? state.baselineCheckpointCount : null,
+      sessionStartedAt: state ? state.startedAt : null,
+      filesChanged:
+        typeof fallback.gitFilesChanged === "function" ? fallback.gitFilesChanged(repoRoot) : [],
+    });
+    logGuardEvent(ctx, {
+      kind: "auto-checkpoint",
+      sessionID: sid,
+      feature,
+      stopReason,
+      written: result.written,
+      count: result.count,
+      reason: result.reason,
+    });
+    return result;
+  } catch {
+    return { written: false, count: null, reason: "write failed" };
+  }
+}
+
 function handleSessionStart(payload, ctx) {
   const { repoRoot, sid, agyPid, leaseLib, guard, personaLib, fsMod, runSync, env } = ctx;
   const f = fsMod || fs;
@@ -772,7 +935,8 @@ function handleSessionStart(payload, ctx) {
     !personaRes.active && personaLib && typeof personaLib.inferPendingParent === "function"
       ? personaLib.inferPendingParent(repoRoot, sid, agyPid, leaseLib, f)
       : null;
-  const isChild = personaRes.active || Boolean(pendingParent);
+  const subagentInfo = !personaRes.active && !pendingParent ? resolveSubagentParent(payload, ctx) : null;
+  const isChild = personaRes.active || Boolean(pendingParent) || Boolean(subagentInfo && subagentInfo.isChild);
 
   if (leaseLib) {
     try {
@@ -786,11 +950,20 @@ function handleSessionStart(payload, ctx) {
             pid: agyPid,
             runtime: "agy",
             role: "child",
-            parentSessionId: (personaRes.binding && personaRes.binding.parentSessionId) || pendingParent || null,
+            parentSessionId:
+              (personaRes.binding && personaRes.binding.parentSessionId) ||
+              pendingParent ||
+              (subagentInfo && subagentInfo.parentSessionId) ||
+              null,
             persona: (personaRes.binding && personaRes.binding.persona) || null,
             grantId: (personaRes.binding && personaRes.binding.grantId) || null,
+            parentChecked: true,
           }
-        : { pid: agyPid, runtime: "agy" };
+        : {
+            pid: agyPid,
+            runtime: "agy",
+            ...(subagentInfo && subagentInfo.confirmedPrimary ? { parentChecked: true } : {}),
+          };
       leaseLib.writeLease(repoRoot, sid, leaseMeta);
     } catch {
       /* best-effort */
@@ -863,24 +1036,38 @@ function handlePreToolUse(payload, ctx) {
       ? personaLib.resolvePersonaBinding(repoRoot, sid, payload, { env, fs: f })
       : { active: false, binding: null };
   const binding = personaRes && personaRes.active ? personaRes.binding || { invalidGrant: true } : null;
-  const isChild = Boolean(binding);
+  const childLease = !binding ? isChildSession(ctx, payload) : false;
+  const isChild = Boolean(binding) || childLease;
 
   if (leaseLib) {
     try {
-      const leaseMeta = binding && !binding.invalidGrant
-        ? {
-            pid: agyPid,
-            runtime: "agy",
-            role: "child",
-            parentSessionId: binding.parentSessionId || null,
-            persona: binding.persona || null,
-            grantId: binding.grantId || null,
-          }
-        : { pid: agyPid, runtime: "agy" };
+      let existingLease = null;
+      if (typeof leaseLib.readLeases === "function") {
+        existingLease = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid) || null;
+      }
+      const leaseMeta =
+        binding && !binding.invalidGrant
+          ? {
+              pid: agyPid,
+              runtime: "agy",
+              role: "child",
+              parentSessionId: binding.parentSessionId || null,
+              persona: binding.persona || null,
+              grantId: binding.grantId || null,
+              parentChecked: true,
+            }
+          : childLease
+            ? {
+                pid: agyPid,
+                runtime: "agy",
+                role: "child",
+                parentSessionId: (existingLease && existingLease.parentSessionId) || null,
+                parentChecked: true,
+              }
+            : { pid: agyPid, runtime: "agy" };
       leaseLib.touchLease(repoRoot, sid, leaseMeta);
       if (binding && !binding.invalidGrant) {
-        const cur = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid);
-        if (cur && (!cur.role || !cur.persona || (!cur.parentSessionId && binding.parentSessionId))) {
+        if (existingLease && (!existingLease.role || !existingLease.persona || (!existingLease.parentSessionId && binding.parentSessionId))) {
           leaseLib.writeLease(repoRoot, sid, leaseMeta);
         }
       }
@@ -916,6 +1103,54 @@ function handlePreToolUse(payload, ctx) {
   const wtDir = sessionWorktreeRoot(ctx, binding ? binding.parentSessionId : null);
   const state = !isChild ? loadSessionState(ctx) : null;
   const thresholds = !isChild && state ? loadThresholds(ctx) : null;
+
+  // Track finalization carve-out even if initiated slightly before wrap-up, and
+  // enforce Stage 1 mechanical wrap-up gate past `agy_wrap_up_tokens` (F-170).
+  if (!isChild && state && guard) {
+    if (
+      toolName === "run_command" &&
+      typeof guard.isAgyFinalizationCommand === "function" &&
+      guard.isAgyFinalizationCommand(extractArg(args, CMD_ARG_KEYS).value) &&
+      !state.capFinalizing
+    ) {
+      state.capFinalizing = true;
+      saveSessionState(ctx, state);
+    }
+    if (
+      state.capWrapUpActive &&
+      typeof guard.agyContextCapEnabled === "function" &&
+      guard.agyContextCapEnabled(env) &&
+      typeof guard.isAgyWrapUpToolCall === "function"
+    ) {
+      const wrapCheck = guard.isAgyWrapUpToolCall(toolName, args, {
+        repoRoot,
+        homeDir,
+        tokens: state.requestTokens,
+        wrapUpTokens: thresholds?.agyCap?.agy_wrap_up_tokens,
+        feature: inferActiveFeature(ctx),
+      });
+      if (!wrapCheck.allow) {
+        logGuardEvent(ctx, {
+          kind: "context-cap-deny",
+          sessionID: sid,
+          tool: toolName,
+          tokens: state.requestTokens,
+          wrapUpTurns: state.capWrapUpTurns,
+        });
+        return { decision: "deny", reason: wrapCheck.reason };
+      }
+      if (wrapCheck.finalizing && !state.capFinalizing) {
+        state.capFinalizing = true;
+        saveSessionState(ctx, state);
+        logGuardEvent(ctx, {
+          kind: "context-cap-finalize-carveout",
+          sessionID: sid,
+          tool: toolName,
+          tokens: state.requestTokens,
+        });
+      }
+    }
+  }
 
   if (toolName === "run_command") {
     const cmdArg = extractArg(args, CMD_ARG_KEYS);
@@ -1212,7 +1447,7 @@ function handlePreToolUse(payload, ctx) {
 
 function handlePostToolUse(payload, ctx) {
   const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, homeDir } = ctx;
-  if (isChildSession(ctx)) return {};
+  if (isChildSession(ctx, payload)) return {};
 
   if (leaseLib) {
     try {
@@ -1268,6 +1503,7 @@ function handlePostToolUse(payload, ctx) {
         if (guard.isCodePath(rel)) {
           state.codeModified = true;
           state.codeModifiedSinceGate = true;
+          state.capFinalizing = false;
         }
       }
     }
@@ -1326,8 +1562,8 @@ function handlePostToolUse(payload, ctx) {
 }
 
 function handlePreInvocation(payload, ctx) {
-  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod } = ctx;
-  if (isChildSession(ctx)) return {};
+  const { repoRoot, sid, agyPid, leaseLib, guard, fsMod, env } = ctx;
+  if (isChildSession(ctx, payload)) return {};
 
   if (leaseLib) {
     try {
@@ -1349,6 +1585,30 @@ function handlePreInvocation(payload, ctx) {
     ? `inv:${payload.initialNumSteps ?? "x"}:${payload.invocationNum ?? "x"}`
     : `turn:${state.turns + 1}`;
   const tokens = readLatestTranscriptTokens(payload && payload.transcriptPath, f);
+
+  if (tokens && tokens.compacted === true) {
+    const isNewCompact = tokens.stepIndex == null || tokens.stepIndex !== state.lastCompactedStep;
+    if (isNewCompact) {
+      state.lastCompactedStep = tokens.stepIndex;
+      state.turns = 0;
+      state.band = null;
+      state.requestLevel = null;
+      state.capWrapUpActive = false;
+      state.capWrapUpTurns = 0;
+      state.capFinalizing = false;
+      state.resumeArmed = false;
+      state.resumePending = false;
+      state.injectedPersistentKeys = new Set();
+      if (typeof guard.clearOneShot === "function") guard.clearOneShot(state);
+      logGuardEvent(ctx, {
+        kind: "context-compact-reset",
+        sessionID: sid,
+        stepIndex: tokens.stepIndex,
+        tokens: tokens.input,
+      });
+    }
+  }
+
   const note = guard.noteAssistant(state, { id: turnId, tokens }, thresholds);
 
   if (note.bandChanged && note.band) {
@@ -1387,6 +1647,67 @@ function handlePreInvocation(payload, ctx) {
     }
   }
 
+  // Stage 1 / Stage 2 mechanical context cap evaluation (F-170).
+  if (typeof guard.evaluateAgyContextCap === "function") {
+    const feature = inferActiveFeature(ctx);
+    const cap = guard.evaluateAgyContextCap(state, thresholds, {
+      env,
+      feature,
+      newTurn: note.newTurn,
+    });
+    if (cap.action === "wrap-up" && cap.entered) {
+      logGuardEvent(ctx, {
+        kind: "context-cap-wrapup",
+        sessionID: sid,
+        reason: cap.reason,
+        tokens: cap.tokens,
+        turns: cap.turns,
+        wrapUpTokens: cap.wrapUpTokens,
+        hardTokens: cap.hardTokens,
+        feature: feature || null,
+      });
+    } else if (cap.action === "terminate") {
+      const fb = writeFallbackForFeature(ctx, state, feature, "context-cap");
+      if (!state.resumeArmed) {
+        const res = writeAgyContextResume(ctx, state, note.requestTokens);
+        if (res && res.written) {
+          state.resumeArmed = true;
+          state.resumePending = false;
+        }
+      }
+      logGuardEvent(ctx, {
+        kind: "context-cap-terminate",
+        sessionID: sid,
+        reason: cap.reason,
+        tokens: cap.tokens,
+        turns: cap.turns,
+        wrapUpTurns: cap.wrapUpTurns,
+        hardTokens: cap.hardTokens,
+        feature: feature || null,
+        checkpointWritten: Boolean(fb && fb.written),
+      });
+      saveSessionState(ctx, state);
+      const userMessage =
+        typeof guard.agyCapTerminateMessage === "function"
+          ? guard.agyCapTerminateMessage({
+              feature,
+              reason: cap.reason,
+              tokens: cap.tokens,
+              hardTokens: cap.hardTokens,
+              wrapUpTokens: cap.wrapUpTokens,
+              turns: cap.turns,
+              wrapUpTurns: cap.wrapUpTurns,
+              graceTurns: cap.graceTurns,
+              checkpointWritten: Boolean(fb && fb.written),
+            })
+          : "CONTEXT CAP — token budget exceeded. Run `/compact` or open a fresh session.";
+      return {
+        injectSteps: [{ errorMessage: { userMessage } }],
+        terminationBehavior: "terminate",
+      };
+    }
+  }
+
   // Delta composition dedupes persistent entries itself; the hash fallback keeps
   // older deployed cores (without composeAgyDeltaGuardText) from re-injecting the
   // same block on every turn.
@@ -1413,30 +1734,62 @@ function handlePreInvocation(payload, ctx) {
   };
 }
 
-function isChildSession(ctx) {
-  const { repoRoot, sid, leaseLib, personaLib, fsMod } = ctx;
+function isChildSession(ctx, payload) {
+  const { repoRoot, sid, agyPid, leaseLib, personaLib, fsMod } = ctx;
   if (personaLib && typeof personaLib.bindingFilePath === "function") {
     if ((fsMod || fs).existsSync(personaLib.bindingFilePath(repoRoot, sid))) return true;
   }
+  let rec = null;
   if (leaseLib && typeof leaseLib.readLeases === "function" && typeof leaseLib.isChildLease === "function") {
     try {
-      const rec = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid);
+      rec = leaseLib.readLeases(repoRoot).find((r) => r.sessionID === sid) || null;
       if (rec && leaseLib.isChildLease(rec)) return true;
     } catch {
       /* ignore */
+    }
+  }
+  const hasExplicitParent = Boolean(
+    payload &&
+      (payload.parentConversationId ||
+        payload.parent_conversation_id ||
+        Number(payload.nestingDepth ?? payload.nesting_depth) > 0)
+  );
+  if (rec && rec.parentChecked === true && !hasExplicitParent) return false;
+  const sub = resolveSubagentParent(payload, ctx);
+  if (sub && sub.isChild) {
+    if (leaseLib && typeof leaseLib.writeLease === "function") {
+      try {
+        leaseLib.writeLease(repoRoot, sid, {
+          pid: agyPid,
+          runtime: "agy",
+          role: "child",
+          parentSessionId: sub.parentSessionId || null,
+          parentChecked: true,
+        });
+      } catch {
+        /* best-effort */
+      }
+    }
+    return true;
+  }
+  if (sub && sub.confirmedPrimary && rec && !rec.parentChecked && leaseLib && typeof leaseLib.writeLease === "function") {
+    try {
+      leaseLib.writeLease(repoRoot, sid, { pid: agyPid, runtime: "agy", parentChecked: true });
+    } catch {
+      /* best-effort */
     }
   }
   return false;
 }
 
 function handleStop(payload, ctx) {
-  const { repoRoot, sid, fsMod, guard, fallback, featureResolver, leaseLib, personaLib, warn, env } = ctx;
+  const { repoRoot, sid, fsMod, guard, fallback, leaseLib, personaLib, warn, env } = ctx;
   const f = fsMod || fs;
   if (payload && payload.fullyIdle === false) {
     return {};
   }
 
-  if (isChildSession(ctx)) {
+  if (isChildSession(ctx, payload)) {
     if (leaseLib && typeof leaseLib.clearLease === "function") {
       leaseLib.clearLease(repoRoot, sid);
     }
@@ -1502,40 +1855,8 @@ function handleStop(payload, ctx) {
   // without a resumable checkpoint, and clear the heartbeat on observed stop.
   if (fallback && typeof fallback.writeFallbackCheckpoint === "function") {
     if (feature) {
-      let handoffPath;
-      try {
-        if (featureResolver && typeof featureResolver.resolveFeature === "function") {
-          const resolved = featureResolver.resolveFeature(repoRoot, feature);
-          if (resolved && resolved.file) handoffPath = resolved.file;
-        }
-      } catch {
-        /* fall back to default handoff path */
-      }
-      try {
-        const stopReason = String(payload?.terminationReason || "stop").toLowerCase();
-        const result = fallback.writeFallbackCheckpoint({
-          root: repoRoot,
-          feature,
-          handoffPath,
-          sessionID: sid,
-          stopReason,
-          baselineCount: state ? state.baselineCheckpointCount : null,
-          sessionStartedAt: state ? state.startedAt : null,
-          filesChanged:
-            typeof fallback.gitFilesChanged === "function" ? fallback.gitFilesChanged(repoRoot) : [],
-        });
-        logGuardEvent(ctx, {
-          kind: "auto-checkpoint",
-          sessionID: sid,
-          feature,
-          stopReason,
-          written: result.written,
-          count: result.count,
-          reason: result.reason,
-        });
-      } catch {
-        /* best-effort */
-      }
+      const stopReason = String(payload?.terminationReason || "stop").toLowerCase();
+      writeFallbackForFeature(ctx, state, feature, stopReason);
     }
     try {
       if (typeof fallback.clearHeartbeat === "function") fallback.clearHeartbeat(repoRoot, sid);
@@ -1562,6 +1883,12 @@ function handleStop(payload, ctx) {
       saveSessionState(ctx, state);
     }
   }
+
+  // 4. Release the active primary lease `.json` on idle Stop (F-170) so ended
+  // or idle conversations in the same `agy` process do not block sibling
+  // `context-resume` or branch switches; `.state.json` and `.worktree` stay
+  // intact so follow-up turns resume seamlessly via `touchLease`.
+  releasePrimaryLease(ctx);
 
   return {};
 }
@@ -1640,6 +1967,7 @@ function handleEvent(payload, deps = {}) {
     homeDir: deps.homeDir || os.homedir(),
     warn: deps.warn,
     env,
+    resolveParentConversation: deps.resolveParentConversation,
   };
 
   const eventName = String(data.hookEventName || "");
@@ -1692,4 +2020,5 @@ module.exports = {
   sanitizeSessionId,
   stateFilePath,
   readLatestTranscriptTokens,
+  resolveSubagentParent,
 };
