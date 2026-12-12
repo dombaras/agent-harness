@@ -72,7 +72,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
-| F-119 | P2 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | recurrence of heal-gate-069f20d3 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
@@ -248,6 +247,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-159 | ? | --help | accidental add from a --help probe; not real work |
 | F-158 | console-loop | Harness console one-click handoff: superadmin link lands authenticated on the agentic loop (ADR 0002 step 4) — board /console/handoff exchanges the project token for the HttpOnly board_token cookie, board-service.sh console-url/link/link-all, LibraryOS admin route | shipped — relative Location keeps the cookie on the caller's host (0.9.22, 7e62d9f) |
 | F-157 | console-loop | Agent-loop take queues a design job but nothing starts the runner: the console has no run/auto-start trigger, so an eligible journal job sits queued until an operator runs `orchestrator run` in a terminal | shipped |
+| F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-12T06:05:08.300Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
