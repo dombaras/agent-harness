@@ -57,6 +57,35 @@ const PHASES = Object.freeze({
   done: { resource: "light", writes: "board", parallel: false },
 });
 
+/* Only code-bearing phases go to the single lander. A ready design job waits
+ * for `advance`, a deploy job for the deployer, and a ready scout has finished
+ * its prep docs. The list lives here so the lander selection and `why` cannot
+ * drift apart (F-165). */
+const LANDABLE_PHASES = Object.freeze(["implement", "verify", "land"]);
+
+/* The truthful blocker for a ready job. Admission and `why` share this mapping,
+ * so `ready_to_land` is never reported for a phase the lander refuses to pick
+ * up. */
+function readyHold(job) {
+  const phase = job && job.phase;
+  if (LANDABLE_PHASES.includes(phase)) {
+    return { code: "ready_to_land", reason: "ready; the single lander picks it up" };
+  }
+  if (phase === "design") {
+    return { code: "ready_to_advance", reason: "ready; advance creates the implement job" };
+  }
+  if (phase === "deploy") {
+    return { code: "ready_to_deploy", reason: "ready; the deployer confirms UAT" };
+  }
+  if (phase === "prep") {
+    return { code: "prep_complete", reason: "ready; prep docs are complete" };
+  }
+  if (phase === "ready") {
+    return { code: "legacy_ready", reason: "ready; legacy ready-enqueue job needs requeue" };
+  }
+  return { code: "ready", reason: "ready; no phase-specific picker" };
+}
+
 /* Legal transitions. Anything not listed is refused with a named reason rather
  * than silently coerced. `paused` may be entered from every non-terminal state
  * and resumes to `queued` (the scheduler re-admits from scratch). */
@@ -470,7 +499,8 @@ function admission(jobs, ctx = {}) {
       if (pause.reason === "red_main") {
         blocked.push({ id: job.id, code: "red_main", reason: pause.detail || "main is red" });
       } else {
-        blocked.push({ id: job.id, code: "ready_to_land", reason: "ready; the single lander picks it up" });
+        const hold = readyHold(job);
+        blocked.push({ id: job.id, code: hold.code, reason: hold.reason });
       }
       continue;
     }
@@ -703,7 +733,8 @@ function blockingReason(job, ctx = {}) {
   const hit = decision.blocked.find((b) => b.id === job.id);
   if (hit) return { code: hit.code, sentence: hit.reason };
   if (job.state === "ready") {
-    return { code: "ready_to_land", sentence: "ready; the lander may pick it up" };
+    const hold = readyHold(job);
+    return { code: hold.code, sentence: hold.reason };
   }
   if (job.state === "queued" || job.state === "admitted") {
     return { code: "admitted", sentence: "admissible now" };
@@ -851,6 +882,8 @@ module.exports = {
   STATES,
   TERMINAL_STATES,
   PHASES,
+  LANDABLE_PHASES,
+  readyHold,
   TRANSITIONS,
   DEFAULT_LIMITS,
   DEFAULT_AIMD,

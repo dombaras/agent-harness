@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-165 | parallel-orchestration | [orchestrator] `why` reports ready_to_land for a ready design job, but chooseLandJob only accepts implement/verify/land — make the message phase-aware | .agents/handoffs/F-165.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -252,6 +251,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-12T06:05:08.300Z |
 | F-163 | ? | Console Run loop badge reports Stopped while the bounded one-shot runner is live: the reader only looks for a long-lived .serve/*.pid, but the runner records .serve/orchestrator/runner.json and logs to runner.log | pending ci |
 | F-164 | parallel-orchestration | [orchestrator] design→implement advance blocks on the design job's own uncommitted docs: pass ignore:job.owned to validateEnqueue | shipped |
+| F-165 | parallel-orchestration | [orchestrator] `why` reports ready_to_land for a ready design job, but chooseLandJob only accepts implement/verify/land — make the message phase-aware | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

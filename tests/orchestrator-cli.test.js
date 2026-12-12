@@ -168,6 +168,28 @@ test("admit claims an eligible queued job, then work reaches ready and land sees
   assert.equal(why.code, "ready_to_land");
 });
 
+test("why reports a ready design job as ready to advance, not to land", () => {
+  const dir = repo();
+  seed(dir);
+  store.createJob(dir, {
+    feature: "F-5",
+    phase: "design",
+    state: "ready",
+    priority: "P2",
+    owned: [".agents/features/f-5/**", ".agents/qa-plans/F-5.md", ".agents/handoffs/F-5.md"],
+  });
+
+  const why = JSON.parse(run(dir, ["why", "F-5", "--json"]).stdout);
+  assert.equal(why.state, "ready");
+  assert.equal(why.code, "ready_to_advance");
+  assert.match(why.sentence, /advance/);
+
+  /* The lander refuses it, so `why` must not promise a landing. */
+  const land = run(dir, ["land", "--dry-run", "--json"]);
+  assert.equal(land.status, 2);
+  assert.match(land.stderr, /no ready job/);
+});
+
 test("admit refuses a paused scheduler and reports the reason code", () => {
   const dir = repo();
   seed(dir);

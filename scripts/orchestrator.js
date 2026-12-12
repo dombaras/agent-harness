@@ -1030,9 +1030,8 @@ function cmdRequeue(root, args) {
 }
 
 /* Only code-bearing phases may land. A design job waits for `advance`; a deploy
- * job is observed after landing, never landed itself. */
-const LANDABLE_PHASES = Object.freeze(["implement", "verify", "land"]);
-
+ * job is observed after landing, never landed itself. The phase list lives in
+ * the scheduler lib so `why` reports the same truth (F-165). */
 function deployEnabled(cfg) {
   if (cfg && cfg.deploy === false) return false;
   if (cfg && cfg.deploy && cfg.deploy.enabled === false) return false;
@@ -1040,7 +1039,9 @@ function deployEnabled(cfg) {
 }
 
 function chooseLandJob(ctx, feature) {
-  const ready = lib.queueOrder(ctx.jobs.filter((j) => j.state === "ready" && LANDABLE_PHASES.includes(j.phase)));
+  const ready = lib.queueOrder(
+    ctx.jobs.filter((j) => j.state === "ready" && lib.LANDABLE_PHASES.includes(j.phase))
+  );
   if (feature) {
     const id = featureId(feature);
     return ready.find((j) => j.feature === id || j.id === id) || null;

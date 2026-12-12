@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.24 — 2026-12-12
+
+- F-165: `orchestrator why` now names the phase that actually picks a ready job up instead of always claiming `ready_to_land`. A ready design job reports `ready_to_advance` (`advance` creates the implement job), a ready deploy job reports `ready_to_deploy`, and a completed scout reports `prep_complete`; only implement/verify/land jobs still report `ready_to_land`. The landable-phase list now lives in `templates/scripts/qa/orchestrator-lib.js` and `chooseLandJob` reads it, so the admission blocker, the `why` sentence and the lander selection cannot drift apart. Coverage: `tests/orchestrator-lib.test.js` (admission + blockingReason for design and implement) and `tests/orchestrator-cli.test.js` (`why` on a ready design job reports `ready_to_advance`; `land` refuses it); QA plan `.agents/qa-plans/F-165.md`.
+
 ## 0.9.23 — 2026-12-12
 
 - F-164: the orchestrator no longer gets stuck between design and implementation because the design job's own unfinished documents make its worktree look dirty. In the LibraryOS F-397 reproduction, `advance` previously returned `wait` / `missing_enqueue_precondition` with `working tree is not clean (3 path(s))`; the intent, scope, plan, QA plan and handoff are deliberately uncommitted at this handoff. `advanceOnce()` in `templates/scripts/orchestrator.js` and `scripts/orchestrator.js` now passes `ignore: job.owned` to `validateEnqueue`, matching `take()`'s existing `ignore: docsOwned`, so the dry run returns `action: "run", phase: "implement"`. Coverage: `tests/orchestrator-lifecycle.test.js` test "advance ignores the design job's own uncommitted artifacts and creates the implement job" (tracked `.agents/`, real untracked docs, implement job created); 10/10 pass. QA plan: `.agents/qa-plans/F-164.md`.

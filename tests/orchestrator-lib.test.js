@@ -276,6 +276,19 @@ test("blockingReason names the exact blocker", () => {
   assert.match(paused.sentence, /operator/);
 });
 
+test("a ready design job names advance, not the lander", () => {
+  const design = job({ id: "F-3:design", feature: "F-3", phase: "design", state: "ready" });
+  const impl = job({ id: "F-4:implement", feature: "F-4", phase: "implement", state: "ready" });
+  const c = ctx({ jobs: [design, impl], limits: {}, now: NOW });
+
+  const designHit = lib.admission(c.jobs, c).blocked.find((b) => b.id === design.id);
+  assert.equal(designHit.code, "ready_to_advance");
+  assert.match(designHit.reason, /advance/);
+
+  assert.equal(lib.blockingReason(design, c).code, "ready_to_advance");
+  assert.equal(lib.blockingReason(impl, c).code, "ready_to_land");
+});
+
 test("dry-run planner is bounded and emits the phase pipeline", () => {
   const rows = Array.from({ length: 30 }, (_, i) => ({ id: `F-${i}`, status: "todo", priority: "P3" }));
   const plan = lib.dryRunPlan(rows, { limit: 5 });
