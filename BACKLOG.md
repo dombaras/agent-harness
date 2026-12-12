@@ -82,6 +82,7 @@ Sorted by priority (P1 → P4).
 | F-161 | P2 | ? | [heal:gate:473ac57b] [gate] gate process failed (product/T1) | heal-gate-473ac57b · product/T1 · repro in ledger | ? |
 | F-162 | P2 | ? | [heal:gate:9a05674a] [gate] gate process failed (product/T1) | heal-gate-9a05674a · product/T1 · repro in ledger | ? |
 | F-171 | P2 | ? | [heal:gate:db48c324] [gate] gate process failed (product/T1) | heal-gate-db48c324 · product/T1 · repro in ledger | ? |
+| F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
