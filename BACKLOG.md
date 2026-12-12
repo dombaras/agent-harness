@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-172 | console-loop | --task | .agents/handoffs/F-172.md (worktree: ../.worktrees/agent-harness/f-172; branch: f-172) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -258,6 +257,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-168 | ? | Redesign software factory UI: separate Dev loop and Heal loop tabs, pipeline rail, heal fix-item queue ready to enter dev loop | shipped |
 | F-169 | ? | Fix broken software factory console from F-168: stale board service chunks (HTTP 500), rebuild command, and Dev/Heal view-model/UI bugs | completed |
 | F-170 | ? | Enforce mechanical context capping in agy: hard token ceiling (PreToolUse wrap-up gate + PreInvocation terminate), hard-band mapping at intervene/cap, and Stop primary/subagent lease cleanup | shipped |
+| F-172 | console-loop | --task | mistyped CLI flag; recreated cleanly |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
