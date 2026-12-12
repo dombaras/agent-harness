@@ -326,6 +326,122 @@ a { color: inherit; }
 .c-spin { animation: c-spin 1s linear infinite; }
 @keyframes c-spin { to { transform: rotate(360deg); } }
 
+/* ---- software factory: loop tabs, pipeline rail, heal (F-167) ----------- */
+
+.c-segtabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 4px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: var(--c-muted-bg);
+}
+.c-segtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--c-muted);
+  padding: 6px 14px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.c-segtab:hover { color: var(--c-fg); }
+.c-segtab[aria-selected="true"] { background: var(--c-primary); color: var(--c-primary-fg); }
+.c-segtab:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+.c-segtab-count {
+  border-radius: 999px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  color: var(--c-fg);
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.c-segtab[aria-selected="true"] .c-segtab-count { background: transparent; border-color: transparent; color: inherit; }
+.c-segtab-count--danger { background: var(--c-danger); border-color: var(--c-danger); color: #fff; }
+.c-segtab[aria-selected="true"] .c-segtab-count--danger { background: var(--c-danger); color: #fff; }
+
+.c-pipeline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.c-pipeline-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: var(--c-surface);
+  color: var(--c-fg);
+  padding: 5px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.c-pipeline-step:hover { border-color: var(--c-border-strong); background: var(--c-muted-bg); }
+.c-pipeline-step:focus-visible { outline: 2px solid var(--c-primary); outline-offset: 1px; }
+.c-pipeline-step--running { border-color: var(--c-ok); color: var(--c-ok); }
+.c-pipeline-count {
+  border-radius: 999px;
+  background: var(--c-muted-bg);
+  padding: 0 8px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.c-pipeline-arrow { color: var(--c-muted); }
+
+.c-station-anchor { scroll-margin-top: 84px; min-width: 0; }
+.c-station-anchor > .c-card { height: 100%; }
+
+.c-heal-guards {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--c-radius);
+  background: var(--c-muted-bg);
+  padding: 10px 12px;
+}
+.c-heal-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.c-heal-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  border: 1px solid var(--c-border);
+  border-radius: 8px;
+  background: var(--c-surface);
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.c-heal-item p { margin: 0; }
+.c-heal-error {
+  border-radius: 6px;
+  background: var(--c-muted-bg);
+  padding: 4px 8px;
+}
+.c-heal-ready-item { display: block; padding-bottom: 8px; }
+
 /* ---- toast -------------------------------------------------------------- */
 
 .c-toasts { position: fixed; inset-inline-end: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }

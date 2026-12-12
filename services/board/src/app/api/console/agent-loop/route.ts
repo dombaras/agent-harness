@@ -20,6 +20,7 @@ function factoryRows(value: BacklogBoard): FactoryBoardRow[] {
       priority: row.priority,
       kind: "queued",
       epic: row.epic,
+      evidence: row.evidence,
     })),
     ...value.open.map((row) => ({
       id: row.id,
@@ -27,6 +28,7 @@ function factoryRows(value: BacklogBoard): FactoryBoardRow[] {
       priority: row.priority,
       kind: "open",
       epic: row.epic,
+      evidence: row.evidence,
     })),
     ...value.inprogress.map((row) => ({
       id: row.id,
@@ -34,6 +36,9 @@ function factoryRows(value: BacklogBoard): FactoryBoardRow[] {
       priority: "?",
       kind: "inprogress",
       epic: row.epic,
+      // In-progress rows carry no evidence field in the board shape; origin
+      // matching for them falls back to the task text alone.
+      evidence: "",
     })),
   ];
 }

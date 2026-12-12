@@ -7,7 +7,7 @@
  * co-located module so no single file grows into a monolith.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
 import { Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import { toast } from "@/components/console/toast";
@@ -17,6 +17,7 @@ import { actionKey, postAgentLoopAction, type AgentLoopActionKey, type AgentLoop
 import { EMPTY_PREVIEW_STATE, summarizePreview, type PreviewState } from "./preview";
 import { BudgetCard } from "./BudgetCard";
 import { FactorySection } from "./FactorySection";
+import { HealSection } from "./HealSection";
 import { FeedbackControls } from "./FeedbackControls";
 import { LanesSection } from "./LanesSection";
 import { MetricsSection } from "./MetricsSection";
@@ -71,6 +72,7 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState>(EMPTY_PREVIEW_STATE);
+  const [tab, setTab] = useState<"dev" | "heal">("dev");
 
   const load = useCallback(
     async (background = false) => {
@@ -155,6 +157,26 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
     onSelectFeature,
   };
 
+  /* One snapshot, two loop views (F-167): lanes/timeline are filtered per tab
+   * here so the shared cards keep rendering whatever slice they are handed. */
+  const devLanes = data.lanes.filter((lane) => lane.lane === "run-loop" || lane.lane === "orchestrator");
+  const healLanes = data.lanes.filter(
+    (lane) => lane.lane === "heal" || lane.lane === "feedback" || lane.lane === "nightly",
+  );
+  const devTimeline = data.timeline.filter((entry) => entry.lane === "orchestrator" || entry.lane === "run-loop");
+  const healTimeline = data.timeline.filter(
+    (entry) => entry.lane === "heal" || entry.lane === "feedback" || entry.lane === "nightly",
+  );
+  const devCount = data.orchestrator.activeCount + data.orchestrator.queuedCount;
+
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const next = tab === "dev" ? "heal" : "dev";
+    setTab(next);
+    document.getElementById(`factory-tab-${next}`)?.focus();
+  };
+
   return (
     <div className="c-stack">
       {data.limitation ? (
@@ -176,18 +198,6 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
         local={data.localArtifactsAvailable}
       />
 
-      {data.localArtifactsAvailable ? (
-        <RunActions
-          runControl={runControl}
-          control={orchestratorControl}
-          busyKey={busyKey}
-          onControl={(control) => void runAction(control.key)}
-          preview={preview}
-          onPreview={() => void runPreview()}
-          onSelectFeature={onSelectFeature}
-        />
-      ) : null}
-
       <VerdictCard data={data} refreshing={refreshing} onRefresh={refresh} />
 
       {error ? (
@@ -197,22 +207,77 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
         </div>
       ) : null}
 
-      <OrchestratorCard data={data} onSelectFeature={onSelectFeature} />
+      <div className="c-segtabs" role="tablist" aria-label={t.factoryTabs.label}>
+        <button
+          type="button"
+          role="tab"
+          id="factory-tab-dev"
+          className="c-segtab"
+          aria-selected={tab === "dev"}
+          aria-controls="factory-panel-dev"
+          tabIndex={tab === "dev" ? 0 : -1}
+          onClick={() => setTab("dev")}
+          onKeyDown={onTabKeyDown}
+        >
+          {t.factoryTabs.dev}
+          <span className="c-segtab-count">{devCount}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="factory-tab-heal"
+          className="c-segtab"
+          aria-selected={tab === "heal"}
+          aria-controls="factory-panel-heal"
+          tabIndex={tab === "heal" ? 0 : -1}
+          onClick={() => setTab("heal")}
+          onKeyDown={onTabKeyDown}
+        >
+          {t.factoryTabs.heal}
+          <span className={`c-segtab-count${data.heal.blockedCount > 0 ? " c-segtab-count--danger" : ""}`}>
+            {data.heal.openCount}
+          </span>
+        </button>
+      </div>
 
-      <BudgetCard budget={data.budget} />
+      {tab === "dev" ? (
+        <div role="tabpanel" id="factory-panel-dev" aria-labelledby="factory-tab-dev" className="c-stack">
+          {data.localArtifactsAvailable ? (
+            <RunActions
+              runControl={runControl}
+              control={orchestratorControl}
+              busyKey={busyKey}
+              onControl={(control) => void runAction(control.key)}
+              preview={preview}
+              onPreview={() => void runPreview()}
+              onSelectFeature={onSelectFeature}
+            />
+          ) : null}
 
-      {idleEmpty ? (
-        <IdleEmptyCard />
+          <OrchestratorCard data={data} onSelectFeature={onSelectFeature} />
+
+          <BudgetCard budget={data.budget} />
+
+          {idleEmpty ? (
+            <IdleEmptyCard />
+          ) : (
+            <>
+              <FactorySection factory={data.factory} actions={featureActions} />
+
+              <LanesSection lanes={devLanes} />
+
+              <div className="c-grid c-grid--2">
+                <TimelineCard timeline={devTimeline} />
+                <QueueCard queue={data.queue} onSelectFeature={onSelectFeature} />
+              </div>
+            </>
+          )}
+        </div>
       ) : (
-        <>
-          <FactorySection factory={data.factory} actions={featureActions} />
+        <div role="tabpanel" id="factory-panel-heal" aria-labelledby="factory-tab-heal" className="c-stack">
+          <HealSection heal={data.heal} actions={featureActions} />
 
-          <LanesSection lanes={data.lanes} />
-
-          <div className="c-grid c-grid--2">
-            <TimelineCard timeline={data.timeline} />
-            <QueueCard queue={data.queue} onSelectFeature={onSelectFeature} />
-          </div>
+          <LanesSection lanes={healLanes} />
 
           <MetricsSection metrics={data.metrics} />
 
@@ -221,7 +286,9 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
             busyKey={busyKey}
             onRun={(control) => void runAction(control.key)}
           />
-        </>
+
+          <TimelineCard timeline={healTimeline} />
+        </div>
       )}
     </div>
   );

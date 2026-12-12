@@ -25,7 +25,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { buildFactoryView, type FactoryBoardRow, type FactoryView } from "./agent-loop-factory";
+import {
+  buildFactoryView,
+  rowReferencesHeal,
+  type FactoryBoardRow,
+  type FactoryOrigin,
+  type FactoryView,
+} from "./agent-loop-factory";
 import { isProcessAlive } from "./agent-loop-process";
 import {
   isRunnerRecordLive,
@@ -34,7 +40,7 @@ import {
   type RunnerLockRecord,
 } from "./orchestrator-runner-lock";
 
-export { FACTORY_STATIONS, buildFactoryView } from "./agent-loop-factory";
+export { FACTORY_STATIONS, buildFactoryView, factoryOriginOf, rowReferencesHeal } from "./agent-loop-factory";
 export type {
   FactoryAttention,
   FactoryAttentionKind,
@@ -42,6 +48,7 @@ export type {
   FactoryCost,
   FactoryHealth,
   FactoryItem,
+  FactoryOrigin,
   FactoryStation,
   FactoryStationKey,
   FactoryView,
@@ -145,6 +152,60 @@ export interface AgentLoopLimitation {
   message: string;
 }
 
+/** Heal pipeline stage a fix item sits in. Closed items are shown (recently)
+ *  but are not actionable; blocked items need a human. */
+export type HealStage = "classified" | "attempting" | "blocked" | "closed";
+
+/** One heal-loop product: a detected failure (gate/doctor/nightly/ci/uat/human)
+ *  classified for repair. `boardFeature` is the board row heal promoted it to —
+ *  that row is the handoff into the dev loop. */
+export interface HealItemView {
+  id: string;
+  source: string | null;
+  kind: string | null;
+  title: string;
+  state: string | null;
+  stage: HealStage;
+  severity: string | null;
+  /** Classification: `product` fixes become board rows for the dev loop. */
+  class: string | null;
+  risk: string | null;
+  playbook: string | null;
+  test: string | null;
+  errorLine: string | null;
+  occurrences: number | null;
+  firstSeen: string | null;
+  lastSeen: string | null;
+  attempts: number;
+  /** Outcome of the most recent repair attempt, when recorded. */
+  lastAttempt: string | null;
+  /** Board row this fix item was promoted to, if any. */
+  boardFeature: string | null;
+  /** Classified product fix whose board row is waiting at dev Intake (not yet
+   *  journaled): an operator can take it into the dev loop right now. */
+  readyForDev: boolean;
+  /** Classified product fix with no board row yet (promotion pending). */
+  awaitingBoardRow: boolean;
+}
+
+/** Heal-loop view-model: guards + fix items + the dev-loop handoff queue. */
+export interface HealView {
+  available: boolean;
+  lastRunAt: string | null;
+  openCount: number;
+  blockedCount: number;
+  classifiedCount: number;
+  closedCount: number;
+  /** Fix items ready to enter the dev loop (subset of items). */
+  readyCount: number;
+  killSwitch: boolean;
+  breakerUntil: string | null;
+  redMain: boolean;
+  errorBudgetFrozen: boolean;
+  consecutiveFailures: number;
+  items: HealItemView[];
+}
+
 export interface AgentLoopResponse {
   environment: "development" | "deployed";
   localArtifactsAvailable: boolean;
@@ -165,6 +226,8 @@ export interface AgentLoopResponse {
     lastUpdated: string;
   };
   lanes: AgentLane[];
+  /** Heal loop: fix items, safety guards, and the handoff queue into dev. */
+  heal: HealView;
   factory: FactoryView;
   orchestrator: OrchestratorSummary;
   timeline: TimelineEntry[];
@@ -249,11 +312,23 @@ interface NightlyReport {
 }
 
 interface HealItem {
+  id?: string;
+  sig8?: string;
   source?: string;
+  kind?: string;
+  title?: string;
+  test?: string;
+  error_line?: string;
   state?: string;
   severity?: string;
+  class?: string;
+  risk?: string;
+  playbook?: string;
+  occurrences?: number;
+  first_seen?: string;
   signature?: string;
   last_seen?: string;
+  attempts?: Array<{ state?: string; outcome?: string; result?: string }> | number;
 }
 
 interface HealState {
@@ -727,6 +802,129 @@ function buildControls(local: boolean, enabled: boolean, runner: AgentRunner): C
 }
 
 /* ------------------------------------------------------------------ */
+/* Heal view-model                                                     */
+/* ------------------------------------------------------------------ */
+
+const HEAL_BLOCKED_STATES = ["escalated", "reverted", "quarantined"];
+const HEAL_CLOSED_STATES = ["closed", "resolved", "ignored"];
+
+function healStageOf(state: string | null): HealStage {
+  if (!state || HEAL_CLOSED_STATES.includes(state)) return "closed";
+  if (HEAL_BLOCKED_STATES.includes(state)) return "blocked";
+  if (state === "classified") return "classified";
+  // attempting / repairing / verifying and any other in-flight repair state
+  return "attempting";
+}
+
+function attemptSummary(item: HealItem): { attempts: number; lastAttempt: string | null } {
+  if (Array.isArray(item.attempts)) {
+    const last = item.attempts[item.attempts.length - 1];
+    return {
+      attempts: item.attempts.length,
+      lastAttempt: last ? (last.outcome ?? last.result ?? last.state ?? null) : null,
+    };
+  }
+  return { attempts: typeof item.attempts === "number" ? item.attempts : 0, lastAttempt: null };
+}
+
+/** Project heal state into the Heal tab's view-model. Board rows link a fix
+ *  item to its dev-loop handoff row by heal id / signature in task+evidence;
+ *  journaled features are already inside the dev loop, so they are not
+ *  "ready" again. Never invents: missing state is `available: false`. */
+export function buildHealView(input: {
+  state: HealState | null;
+  latest: HealLatest | null;
+  policy: FeedbackPolicy | null;
+  rows?: FactoryBoardRow[];
+  journaled?: Set<string>;
+  now: number;
+}): HealView {
+  const { state, latest, policy } = input;
+  const rows = Array.isArray(input.rows) ? input.rows : [];
+  const journaled = input.journaled ?? new Set<string>();
+  const breakerOpen = Boolean(state?.breaker_until && Date.parse(state.breaker_until) > input.now);
+
+  const items: HealItemView[] = (state?.items ?? [])
+    .filter((item) => item && (item.id || item.title))
+    .map((item) => {
+      const id = item.id ?? "heal-item";
+      const sig8 = item.sig8 ?? (item.signature ? item.signature.slice(0, 8) : null);
+      const match = rows.find((row) => rowReferencesHeal(row, id, sig8));
+      const boardFeature = match?.id ?? null;
+      const stage = healStageOf(item.state ?? null);
+      const { attempts, lastAttempt } = attemptSummary(item);
+      const isProduct = (item.class ?? "").toLowerCase() === "product";
+      return {
+        id,
+        source: item.source ?? null,
+        kind: item.kind ?? null,
+        title: item.title ?? item.error_line ?? id,
+        state: item.state ?? null,
+        stage,
+        severity: item.severity ?? null,
+        class: item.class ?? null,
+        risk: item.risk ?? null,
+        playbook: item.playbook ?? null,
+        test: item.test ?? null,
+        errorLine: item.error_line ?? null,
+        occurrences: typeof item.occurrences === "number" ? item.occurrences : null,
+        firstSeen: toIso(item.first_seen) ?? item.first_seen ?? null,
+        lastSeen: toIso(item.last_seen) ?? item.last_seen ?? null,
+        attempts,
+        lastAttempt,
+        boardFeature,
+        readyForDev: Boolean(
+          isProduct && stage === "classified" && boardFeature && !journaled.has(boardFeature.toUpperCase()),
+        ),
+        awaitingBoardRow: Boolean(isProduct && stage === "classified" && !boardFeature),
+      };
+    })
+    .sort((a, b) => {
+      // Actionable first: ready → blocked → attempting → classified → closed,
+      // then most recently seen. Closed items trail so the tab leads with work.
+      const rank = (v: HealItemView) =>
+        v.readyForDev ? 0 : v.stage === "blocked" ? 1 : v.stage === "attempting" ? 2 : v.stage === "classified" ? 3 : 4;
+      const byRank = rank(a) - rank(b);
+      if (byRank !== 0) return byRank;
+      return Date.parse(b.lastSeen ?? "") - Date.parse(a.lastSeen ?? "");
+    });
+
+  return {
+    available: Boolean(state || latest),
+    lastRunAt: toIso(latest?.generated_at) ?? latest?.generated_at ?? null,
+    openCount: items.filter((item) => item.stage !== "closed").length,
+    blockedCount: items.filter((item) => item.stage === "blocked").length,
+    classifiedCount: items.filter((item) => item.stage === "classified").length,
+    closedCount: items.filter((item) => item.stage === "closed").length,
+    readyCount: items.filter((item) => item.readyForDev).length,
+    killSwitch: Boolean(policy?.kill_switch),
+    breakerUntil: breakerOpen ? (state?.breaker_until ?? null) : null,
+    redMain: Boolean(state?.red_main),
+    errorBudgetFrozen: Boolean(state?.error_budget_frozen),
+    consecutiveFailures: state?.consecutive_failures ?? 0,
+    items,
+  };
+}
+
+function emptyHealView(): HealView {
+  return {
+    available: false,
+    lastRunAt: null,
+    openCount: 0,
+    blockedCount: 0,
+    classifiedCount: 0,
+    closedCount: 0,
+    readyCount: 0,
+    killSwitch: false,
+    breakerUntil: null,
+    redMain: false,
+    errorBudgetFrozen: false,
+    consecutiveFailures: 0,
+    items: [],
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /* Verdict                                                             */
 /* ------------------------------------------------------------------ */
 
@@ -829,6 +1027,7 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
       lastUpdated: generatedAt,
     },
     lanes,
+    heal: emptyHealView(),
     factory: {
       ...factory,
       intake: { available: false, note: LIMITATION_MESSAGE, rows: [] },
@@ -944,6 +1143,18 @@ export async function readAgentLoop(
     budget: buildBudget(orchestratorConfig),
     verdict: buildVerdict(lanes, now),
     lanes,
+    heal: buildHealView({
+      state: healState,
+      latest: healLatest,
+      policy: feedbackPolicy,
+      rows: options.rows,
+      journaled: new Set(
+        Object.values(orchestratorState?.jobs ?? {})
+          .map((job) => String(job?.feature ?? "").toUpperCase())
+          .filter(Boolean),
+      ),
+      now,
+    }),
     factory,
     orchestrator: orchestratorSummary,
     timeline: readTimeline(nightly, eventLog.events, checkpoint),

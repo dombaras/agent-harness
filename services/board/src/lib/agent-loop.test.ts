@@ -8,6 +8,8 @@ import {
   AGENT_LANES,
   FACTORY_STATIONS,
   buildFactoryView,
+  buildHealView,
+  factoryOriginOf,
   readAgentLoop,
   type AgentLane,
   type FactoryView,
@@ -720,4 +722,138 @@ test("F-138: autonomy enablement drives runner, controls, and the budget card", 
     assert.match(pause?.reason ?? "", /autonomy is off/i);
     assert.equal(res.budget.configured, false);
   });
+});
+
+/* F-168 — heal view-model + factory origin: heal products must be visible as
+ * fix items in the Heal loop and recognisable when their board row reaches
+ * dev Intake. Oracle = the fixture heal state / board rows below. */
+test("F-168 heal: stages, guards, board match, and ready-for-dev derivation", () => {
+  const now = Date.parse("2026-12-12T00:00:00.000Z");
+  const view = buildHealView({
+    now,
+    state: {
+      breaker_until: "2026-12-13T00:00:00.000Z",
+      red_main: true,
+      error_budget_frozen: true,
+      consecutive_failures: 2,
+      items: [
+        {
+          id: "heal-gate-3e3fc377", sig8: "3e3fc377", source: "gate", kind: "gate",
+          title: "gate process failed", state: "classified", severity: "P2",
+          class: "product", risk: "low", playbook: "patch", occurrences: 271,
+          first_seen: "2026-12-04T00:00:00.000Z", last_seen: "2026-12-12T00:00:00.000Z",
+          attempts: [{ outcome: "reverted" }], error_line: "test:governance failed",
+        },
+        {
+          id: "heal-gate-aaaa1111", sig8: "aaaa1111", source: "gate", kind: "gate",
+          title: "gate process failed", state: "classified", severity: "P2",
+          class: "product", risk: "low", playbook: "patch", occurrences: 3,
+          last_seen: "2026-12-11T00:00:00.000Z", attempts: [],
+        },
+        {
+          id: "heal-gate-bbbb2222", sig8: "bbbb2222", source: "gate", kind: "gate",
+          title: "gate process failed", state: "escalated", severity: "P1",
+          class: "product", risk: "high", playbook: "patch", occurrences: 9,
+          last_seen: "2026-12-10T00:00:00.000Z", attempts: [{ outcome: "failed" }],
+        },
+        {
+          id: "heal-doctor-cccc3333", sig8: "cccc3333", source: "doctor", kind: "doctor",
+          title: "doctor readiness failed", state: "closed", severity: "P2",
+          class: "product", risk: "low", playbook: "patch", occurrences: 1,
+          last_seen: "2026-12-01T00:00:00.000Z", attempts: 2,
+        },
+      ],
+    },
+    latest: { generated_at: "2026-12-12T01:00:00.000Z" },
+    policy: { kill_switch: true },
+    rows: [
+      { id: "F-096", task: "[heal:gate:3e3fc377] [gate] gate process failed (product/T1)", priority: "P2", kind: "open", epic: "?", evidence: "recurrence of heal-gate-3e3fc377" },
+      { id: "F-101", task: "human-written feature", priority: "P2", kind: "open", epic: "?", evidence: "" },
+    ],
+    journaled: new Set<string>(),
+  });
+
+  assert.equal(view.available, true);
+  assert.equal(view.killSwitch, true);
+  assert.equal(view.breakerUntil, "2026-12-13T00:00:00.000Z");
+  assert.equal(view.redMain, true);
+  assert.equal(view.errorBudgetFrozen, true);
+  assert.equal(view.consecutiveFailures, 2);
+  assert.equal(view.openCount, 3);
+  assert.equal(view.blockedCount, 1);
+  assert.equal(view.classifiedCount, 2);
+  assert.equal(view.closedCount, 1);
+  assert.equal(view.readyCount, 1);
+
+  const ready = view.items.find((item) => item.id === "heal-gate-3e3fc377");
+  assert.equal(ready?.stage, "classified");
+  assert.equal(ready?.boardFeature, "F-096");
+  assert.equal(ready?.readyForDev, true);
+  assert.equal(ready?.awaitingBoardRow, false);
+  assert.equal(ready?.attempts, 1);
+  assert.equal(ready?.lastAttempt, "reverted");
+
+  const awaiting = view.items.find((item) => item.id === "heal-gate-aaaa1111");
+  assert.equal(awaiting?.boardFeature, null);
+  assert.equal(awaiting?.readyForDev, false);
+  assert.equal(awaiting?.awaitingBoardRow, true);
+
+  const blocked = view.items.find((item) => item.id === "heal-gate-bbbb2222");
+  assert.equal(blocked?.stage, "blocked");
+
+  const closed = view.items.find((item) => item.id === "heal-doctor-cccc3333");
+  assert.equal(closed?.stage, "closed");
+  assert.equal(closed?.attempts, 2);
+
+  // Ready items lead the list so the Heal tab opens on the dev handoff queue.
+  assert.equal(view.items[0]?.id, "heal-gate-3e3fc377");
+});
+
+test("F-168 heal: a journaled board row is inside dev, never ready again; missing state is unavailable", () => {
+  const now = Date.parse("2026-12-12T00:00:00.000Z");
+  const journaledView = buildHealView({
+    now,
+    state: {
+      items: [
+        { id: "heal-gate-3e3fc377", sig8: "3e3fc377", source: "gate", title: "gate failed", state: "classified", class: "product", last_seen: "2026-12-12T00:00:00.000Z", attempts: [] },
+      ],
+    },
+    latest: null,
+    policy: null,
+    rows: [{ id: "F-096", task: "[heal:gate:3e3fc377] gate failed", priority: "P2", kind: "queued", epic: "?", evidence: "" }],
+    journaled: new Set(["F-096"]),
+  });
+  assert.equal(journaledView.items[0]?.readyForDev, false);
+  assert.equal(journaledView.readyCount, 0);
+
+  const empty = buildHealView({ now, state: null, latest: null, policy: null });
+  assert.equal(empty.available, false);
+  assert.deepEqual(empty.items, []);
+});
+
+test("F-168 origin: heal/feedback markers in task or evidence tag the row; plain rows stay board", () => {
+  assert.deepEqual(factoryOriginOf({ task: "[heal:gate:3e3fc377] [gate] gate failed", evidence: "" }), { origin: "heal", healId: "heal-gate-3e3fc377" });
+  assert.equal(factoryOriginOf({ task: "CI failed", evidence: "evidence: fb-ci-1234 · [feedback:ci:32587171]" }).origin, "feedback");
+  assert.equal(factoryOriginOf({ task: "ordinary feature work", evidence: "recurrence of heal-gate-9a05674a" }).origin, "heal");
+  assert.deepEqual(factoryOriginOf({ task: "ordinary feature work", evidence: "" }), { origin: "board", healId: null });
+});
+
+test("F-168 factory: intake items carry heal origin from their board row", () => {
+  const factory = buildFactoryView({
+    now: Date.parse("2026-12-12T00:00:00.000Z"),
+    jobs: [],
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    rows: [
+      { id: "F-096", task: "[heal:gate:3e3fc377] [gate] gate process failed", priority: "P2", kind: "open", epic: "?", evidence: "recurrence of heal-gate-3e3fc377" },
+      { id: "F-101", task: "human-written feature", priority: "P1", kind: "queued", epic: "?", evidence: "" },
+    ],
+  });
+  const intake = factory.stations.find((station) => station.key === "intake")?.items ?? [];
+  const healItem = intake.find((item) => item.feature === "F-096");
+  assert.equal(healItem?.origin, "heal");
+  assert.equal(healItem?.healId, "heal-gate-3e3fc377");
+  assert.equal(intake.find((item) => item.feature === "F-101")?.origin, "board");
 });

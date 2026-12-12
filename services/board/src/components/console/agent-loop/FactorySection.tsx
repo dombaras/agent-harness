@@ -14,6 +14,7 @@ import { AttentionList } from "./AttentionList";
 import { FactoryHealthCard } from "./FactoryHealthCard";
 import { FactoryStationCard } from "./FactoryStationCard";
 import { IntakeStationCard } from "./IntakeStationCard";
+import { PipelineRail } from "./PipelineRail";
 import type { FeatureActions } from "./types";
 
 export function FactorySection({ factory, actions }: { factory: FactoryView; actions: FeatureActions }) {
@@ -38,6 +39,8 @@ export function FactorySection({ factory, actions }: { factory: FactoryView; act
       </div>
 
       {factory.attention.length > 0 ? <AttentionList attention={factory.attention} actions={actions} /> : null}
+
+      <PipelineRail stations={factory.stations} />
 
       {factory.empty ? (
         <p className="c-small c-muted" style={{ margin: 0 }}>

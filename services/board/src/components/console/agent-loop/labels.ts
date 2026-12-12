@@ -14,7 +14,8 @@ import type {
   LaneStatus,
   OrchestratorSummary,
 } from "@/lib/agent-loop";
-import type { FactoryAttentionKind, FactoryStationKey } from "@/lib/agent-loop-factory";
+import type { FactoryAttentionKind, FactoryBoardRow, FactoryOrigin, FactoryStationKey } from "@/lib/agent-loop-factory";
+import type { HealStage } from "@/lib/agent-loop";
 
 export type ControlKey = ControlState["key"];
 
@@ -113,6 +114,38 @@ export function runnerLabel(status: AgentRunner["status"]): string {
 
 export function intakeKindLabel(kind: string): string {
   return INTAKE_KIND_LABELS[kind] ?? kind;
+}
+
+const ORIGIN_LABELS: Record<FactoryOrigin, string> = {
+  board: S.agentLoop.origin.board,
+  heal: S.agentLoop.origin.heal,
+  feedback: S.agentLoop.origin.feedback,
+};
+
+export function originLabel(origin: FactoryOrigin): string {
+  return ORIGIN_LABELS[origin] ?? S.agentLoop.origin.board;
+}
+
+/** Mirror of the server's row-origin markers (`[heal…]`/`[feedback:…]` plus a
+ *  heal id in task/evidence). Intake rows arrive as board rows, so the badge
+ *  derives origin here instead of importing the server-only factory module. */
+export function rowOrigin(row: Pick<FactoryBoardRow, "task" | "evidence">): { origin: FactoryOrigin; healId: string | null } {
+  const text = `${row.task ?? ""} ${row.evidence ?? ""}`;
+  const healId = /heal-[a-z]+-[0-9a-f]{6,}/i.exec(text)?.[0] ?? null;
+  if (/\[heal[\s:\]/]/i.test(text) || healId) return { origin: "heal", healId };
+  if (/\[feedback:/i.test(text)) return { origin: "feedback", healId: null };
+  return { origin: "board", healId: null };
+}
+
+const HEAL_STAGE_LABELS: Record<HealStage, string> = {
+  classified: S.agentLoop.heal.stageLabels.classified,
+  attempting: S.agentLoop.heal.stageLabels.attempting,
+  blocked: S.agentLoop.heal.stageLabels.blocked,
+  closed: S.agentLoop.heal.stageLabels.closed,
+};
+
+export function healStageLabel(stage: HealStage): string {
+  return HEAL_STAGE_LABELS[stage] ?? stage;
 }
 
 export function controlLabel(key: ControlKey): string {
