@@ -72,7 +72,6 @@ Sorted by priority (P1 → P4).
 |---|---|---|---|---|---|
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
-| F-119 | P2 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | recurrence of heal-gate-069f20d3 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
 | F-132 | P2 | ? | [feedback:ci:32587171] [ci] CI failed @ f4b56b0 (product/low) | fb-ci-32587171 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48403685181 | ? |
 | F-137 | P2 | ? | [feedback:ci:afc78a97] [ci] CI failed @ a989667 (product/low) | fb-ci-afc78a97 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/48765694622 | ? |
@@ -243,6 +242,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-153 | ? | [feedback:ci:6a66780e] [ci] CI failed @ 5d40534 (product/low) | resolved fb-ci-6a66780e — fixture fix f7c9bac (CI green 3b2b370); 0.9.19 published 2026-12-11 |
 | F-154 | console-loop | Agent loop intake: show Development-tab queued rows first; queued rows lead the available-for-factory list | queued-first agent-loop intake; services/board tests + tsc green |
 | F-155 | parallel-orchestration | orchestrator take rejects its own intake docs: the clean-worktree check counts the feature docs + handoff take just wrote, so every take fails; the board is claimed before validation (row left In progress with no job) and the console shows only a generic refusal | shipped |
+| F-119 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | resolved: gate:quick passed at 2026-12-12T05:13:35.080Z |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
