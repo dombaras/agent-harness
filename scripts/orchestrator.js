@@ -787,7 +787,14 @@ function advanceOnce(root, args, opts = {}) {
       actions.push({ id: job.id, ...d });
       continue;
     }
-    const v = validateEnqueue(wt, job.feature, { owns: owned.join(",") }, { worktree: wt, phase: "implement" });
+    /* Design artifacts are legitimately uncommitted at the design->implement
+     * handoff; ignore the design job's own docs so they don't read as dirt. */
+    const v = validateEnqueue(
+      wt,
+      job.feature,
+      { owns: owned.join(",") },
+      { worktree: wt, phase: "implement", ignore: job.owned }
+    );
     if (v.failures.length) {
       actions.push({ id: job.id, action: "wait", code: "missing_enqueue_precondition", reasons: v.failures });
       continue;

@@ -228,3 +228,33 @@ test("verified design artifacts make check implement-ready and advance idempoten
   const second = store.readState(dir).jobs["F-1:implement"];
   assert.equal(JSON.stringify(second.history), JSON.stringify(first.history), "no duplicate implement job");
 });
+
+test("advance ignores the design job's own uncommitted artifacts and creates the implement job", () => {
+  const dir = repo();
+  /* Track .agents so the design docs are real untracked dirt (the default
+   * fixture hides them, which would let a broken advance pass). */
+  fs.writeFileSync(path.join(dir, ".gitignore"), ".serve/\nscripts/backlog.js\n");
+  spawnSync("git", ["add", ".gitignore"], { cwd: dir });
+  spawnSync("git", ["commit", "-qm", "track .agents"], { cwd: dir });
+  enable(dir, { deploy: false });
+  spawnSync("git", ["add", ".agents/orchestrator.json"], { cwd: dir });
+  spawnSync("git", ["commit", "-qm", "enable orchestrator"], { cwd: dir });
+  docs(dir, "F-1");
+  store.createJob(dir, {
+    feature: "F-1",
+    phase: "design",
+    state: "ready",
+    risk: "low",
+    steps: ["product", "plan", "qa"],
+    owned: [".agents/features/f-1/**", ".agents/qa-plans/F-1.md", ".agents/handoffs/F-1.md"],
+    worktree: dir,
+  });
+  const dirty = spawnSync("git", ["status", "--porcelain", "--untracked-files=all"], { cwd: dir, encoding: "utf8" }).stdout;
+  assert.match(dirty, /\.agents\/features\/f-1\/intent\.md/, "design docs are untracked dirt before advance");
+
+  const r = run(dir, ["advance", "--feature", "F-1", "--json"]);
+  assert.equal(r.status, 0, r.stderr);
+  const state = store.readState(dir);
+  assert.ok(state.jobs["F-1:implement"], "implement job created despite uncommitted design docs");
+  assert.equal(state.jobs["F-1:design"].state, "done");
+});

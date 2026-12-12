@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.23 — 2026-12-12
+
+- F-164: the orchestrator no longer gets stuck between design and implementation because the design job's own unfinished documents make its worktree look dirty. In the LibraryOS F-397 reproduction, `advance` previously returned `wait` / `missing_enqueue_precondition` with `working tree is not clean (3 path(s))`; the intent, scope, plan, QA plan and handoff are deliberately uncommitted at this handoff. `advanceOnce()` in `templates/scripts/orchestrator.js` and `scripts/orchestrator.js` now passes `ignore: job.owned` to `validateEnqueue`, matching `take()`'s existing `ignore: docsOwned`, so the dry run returns `action: "run", phase: "implement"`. Coverage: `tests/orchestrator-lifecycle.test.js` test "advance ignores the design job's own uncommitted artifacts and creates the implement job" (tracked `.agents/`, real untracked docs, implement job created); 10/10 pass. QA plan: `.agents/qa-plans/F-164.md`.
+
 ## 0.9.22 — 2026-12-12
 
 - F-163: the console's Run loop status now follows the bounded one-shot runner instead of only looking for a long-lived `.serve/*.pid`. `services/board/src/lib/agent-loop.ts` reads `.serve/orchestrator/runner.json` through the shared boot/start liveness probe in `services/board/src/lib/orchestrator-runner-lock.ts` (extracted from the starter), so a live runner reports Running/Advancing and names `runner.log`; an exited runner reports Idle with the same log path and the run control is re-offered. The banner maps the lane status (Running/Idle/Unknown) rather than a hard-coded Running/Stopped pair. Coverage: `services/board/src/lib/agent-loop.test.ts` (live pid → running/advancing; dead pid → idle/exited) plus the existing runner-start suite; QA plan `.agents/qa-plans/F-157.md`.
