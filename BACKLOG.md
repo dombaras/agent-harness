@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-157 | console-loop | Agent-loop take queues a design job but nothing starts the runner: the console has no run/auto-start trigger, so an eligible journal job sits queued until an operator runs `orchestrator run` in a terminal | .agents/handoffs/F-157.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -247,6 +246,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-155 | parallel-orchestration | orchestrator take rejects its own intake docs: the clean-worktree check counts the feature docs + handoff take just wrote, so every take fails; the board is claimed before validation (row left In progress with no job) and the console shows only a generic refusal | shipped |
 | F-159 | ? | --help | accidental add from a --help probe; not real work |
 | F-158 | console-loop | Harness console one-click handoff: superadmin link lands authenticated on the agentic loop (ADR 0002 step 4) — board /console/handoff exchanges the project token for the HttpOnly board_token cookie, board-service.sh console-url/link/link-all, LibraryOS admin route | shipped — relative Location keeps the cookie on the caller's host (0.9.22, 7e62d9f) |
+| F-157 | console-loop | Agent-loop take queues a design job but nothing starts the runner: the console has no run/auto-start trigger, so an eligible journal job sits queued until an operator runs `orchestrator run` in a terminal | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

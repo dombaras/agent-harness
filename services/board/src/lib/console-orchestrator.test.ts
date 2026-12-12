@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   ORCHESTRATOR_ACTIONS,
+  ORCHESTRATOR_RUN_STEPS,
   buildOrchestratorArgv,
   isOrchestratorAction,
   normalizeFeatureId,
@@ -11,7 +12,7 @@ import {
 
 /** F-138 — the console may only ask the orchestrator for a fixed allowlist. */
 
-test("F-138 actions: only the four allocation actions are recognized", () => {
+test("F-138 actions: only the allocation/run actions are recognized", () => {
   for (const action of ORCHESTRATOR_ACTIONS) assert.equal(isOrchestratorAction(action), true);
   assert.equal(isOrchestratorAction("orchestrator-pause"), false);
   assert.equal(isOrchestratorAction("take"), false);
@@ -39,6 +40,12 @@ test("F-138 actions: argv is fixed per action and preview needs no feature", () 
   ]);
   assert.deepEqual(buildOrchestratorArgv("orchestrator-requeue", "F-138"), ["requeue", "--feature", "F-138", "--json"]);
   assert.deepEqual(buildOrchestratorArgv("orchestrator-preview", null), ["plan", "--json"]);
+  assert.deepEqual(buildOrchestratorArgv("orchestrator-run", null), [
+    "run",
+    "--max-steps",
+    String(ORCHESTRATOR_RUN_STEPS),
+    "--json",
+  ]);
   assert.throws(() => buildOrchestratorArgv("orchestrator-take", null), /requires a feature id/);
 });
 

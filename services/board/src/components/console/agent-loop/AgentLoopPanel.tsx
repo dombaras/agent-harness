@@ -13,7 +13,7 @@ import { S } from "@/components/console/strings";
 import { toast } from "@/components/console/toast";
 import { consoleFetch, readJson, startVisibilityPoll } from "@/components/console/api";
 import type { AgentLoopResponse } from "@/lib/agent-loop";
-import { actionKey, postAgentLoopAction, type AgentLoopActionKey } from "./actions";
+import { actionKey, postAgentLoopAction, type AgentLoopActionKey, type AgentLoopActionResult } from "./actions";
 import { EMPTY_PREVIEW_STATE, summarizePreview, type PreviewState } from "./preview";
 import { BudgetCard } from "./BudgetCard";
 import { FactorySection } from "./FactorySection";
@@ -31,8 +31,17 @@ import type { ActionGate, FeatureActions } from "./types";
 const POLL_INTERVAL_MS = 30_000;
 
 /** Success copy per action; controls fall back to the generic confirmation. */
-function actionToast(action: AgentLoopActionKey, feature: string | null): string {
+function actionToast(
+  action: AgentLoopActionKey,
+  feature: string | null,
+  runner?: AgentLoopActionResult["runner"],
+): string {
   const t = S.agentLoop;
+  if (action === "orchestrator-run" && runner) {
+    if (runner.reason === "started") return t.actions.runStarted;
+    if (runner.reason === "already_running") return t.actions.runAlready;
+    if (runner.reason === "no_jobs") return t.actions.runNone;
+  }
   if (!feature) return t.actionOk;
   switch (action) {
     case "orchestrator-take":
@@ -100,8 +109,8 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
     if (busyKey) return;
     setBusyKey(actionKey(action, feature));
     try {
-      await postAgentLoopAction(action, feature);
-      toast.success(actionToast(action, feature ?? null));
+      const response = await postAgentLoopAction(action, feature);
+      toast.success(actionToast(action, feature ?? null, response.runner));
       await load(true);
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : t.actionFailed);
@@ -137,6 +146,7 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
   const orchestratorControl = data.controls.find(
     (control) => control.key === (data.orchestrator.paused ? "orchestrator-resume" : "orchestrator-pause"),
   );
+  const runControl = data.controls.find((control) => control.key === "orchestrator-run");
   const feedbackControls = data.controls.filter((control) => control.key.startsWith("feedback-"));
   const featureActions: FeatureActions = {
     gate: actionGate(data),
@@ -168,6 +178,7 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
 
       {data.localArtifactsAvailable ? (
         <RunActions
+          runControl={runControl}
           control={orchestratorControl}
           busyKey={busyKey}
           onControl={(control) => void runAction(control.key)}

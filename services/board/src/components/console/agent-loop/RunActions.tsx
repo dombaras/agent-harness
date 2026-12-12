@@ -1,9 +1,10 @@
 "use client";
 
-/* Orchestrator actions strip (F-138).
+/* Orchestrator actions strip (F-138, extended by F-157).
  *
- * Pause/resume (with the inline confirmation from `ControlButton`) plus the
- * read-only "Preview run" trigger. The preview result renders inline below the
+ * Start/pause/resume (with the inline confirmation from `ControlButton`) plus
+ * the read-only "Preview run" trigger. The run control is the console's only
+ * way to start the detached loop; the preview result renders inline below the
  * buttons — never in a native popup.
  */
 
@@ -15,6 +16,7 @@ import { PreviewResult } from "./PreviewResult";
 import type { PreviewState } from "./preview";
 
 export function RunActions({
+  runControl,
   control,
   busyKey,
   onControl,
@@ -22,6 +24,7 @@ export function RunActions({
   onPreview,
   onSelectFeature,
 }: {
+  runControl: ControlState | undefined;
   control: ControlState | undefined;
   busyKey: string | null;
   onControl: (control: ControlState) => void;
@@ -33,6 +36,9 @@ export function RunActions({
   return (
     <div className="c-stack c-stack--sm">
       <div className="c-row" style={{ gap: 12 }}>
+        {runControl ? (
+          <ControlButton control={runControl} busy={busyKey === runControl.key} onRun={onControl} />
+        ) : null}
         {control ? (
           <ControlButton control={control} busy={busyKey === control.key} onRun={onControl} />
         ) : null}

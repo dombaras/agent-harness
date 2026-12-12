@@ -117,6 +117,8 @@ export function intakeKindLabel(kind: string): string {
 
 export function controlLabel(key: ControlKey): string {
   switch (key) {
+    case "orchestrator-run":
+      return S.agentLoop.controls.run;
     case "orchestrator-pause":
       return S.agentLoop.controls.pause;
     case "orchestrator-resume":
@@ -129,6 +131,7 @@ export function controlLabel(key: ControlKey): string {
 }
 
 export function controlIcon(key: ControlKey): string {
+  if (key === "orchestrator-run") return "play";
   return key === "orchestrator-pause" ? "pause" : key === "orchestrator-resume" ? "play" : "shield";
 }
 

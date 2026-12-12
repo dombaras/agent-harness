@@ -11,7 +11,11 @@ export const ORCHESTRATOR_ACTIONS = [
   "orchestrator-approve",
   "orchestrator-requeue",
   "orchestrator-preview",
+  "orchestrator-run",
 ] as const;
+
+/** Bounded steps for one console-triggered runner invocation. */
+export const ORCHESTRATOR_RUN_STEPS = 10;
 
 export type OrchestratorAction = (typeof ORCHESTRATOR_ACTIONS)[number];
 
@@ -35,6 +39,7 @@ export function normalizeFeatureId(value: unknown): string | null {
  */
 export function buildOrchestratorArgv(action: OrchestratorAction, feature: string | null): string[] {
   if (action === "orchestrator-preview") return ["plan", "--json"];
+  if (action === "orchestrator-run") return ["run", "--max-steps", String(ORCHESTRATOR_RUN_STEPS), "--json"];
   if (!feature) throw new Error(`${action} requires a feature id`);
   switch (action) {
     case "orchestrator-take":

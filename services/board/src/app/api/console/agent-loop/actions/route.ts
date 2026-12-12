@@ -12,6 +12,7 @@ import {
   normalizeFeatureId,
   parseOrchestratorOutput,
 } from "@/lib/console-orchestrator";
+import { startRunner } from "@/lib/console-runner";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -33,6 +34,7 @@ const ACTIONS = [
   "orchestrator-approve",
   "orchestrator-requeue",
   "orchestrator-preview",
+  "orchestrator-run",
   "feedback-kill",
   "feedback-unkill",
 ] as const;
@@ -122,6 +124,22 @@ export async function POST(request: Request) {
   }
 
   if (isOrchestratorAction(action)) {
+    /* Starting the loop is detached: the request returns as soon as the child
+     * is spawned, never after the design authors finish (F-157). */
+    if (action === "orchestrator-run") {
+      const runner = startRunner(root);
+      if (runner.reason === "spawn_failed") {
+        return NextResponse.json({ error: runner.detail || "Could not start the runner.", action, runner }, { status: 500 });
+      }
+      if (runner.reason === "disabled" || runner.reason === "paused") {
+        return NextResponse.json(
+          { error: runner.reason === "paused" ? "The orchestrator is paused." : "Autonomy is off.", action, runner },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ ok: true, action, feature: null, runner, result: {} });
+    }
+
     const feature =
       action === "orchestrator-preview"
         ? null
@@ -150,7 +168,10 @@ export async function POST(request: Request) {
         "The orchestrator refused the action.";
       return NextResponse.json({ error: detail.slice(0, 500), action, feature, result: parsed }, { status: 422 });
     }
-    return NextResponse.json({ ok: true, action, feature, result: parsed });
+    /* A take only journals a queued job. Start the detached loop so the row
+     * actually advances instead of waiting for a terminal command (F-157). */
+    const runner = action === "orchestrator-take" ? startRunner(root) : null;
+    return NextResponse.json({ ok: true, action, feature, result: parsed, ...(runner ? { runner } : {}) });
   }
 
   try {

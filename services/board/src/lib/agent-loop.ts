@@ -95,6 +95,7 @@ export interface ControlState {
     | "orchestrator-approve"
     | "orchestrator-requeue"
     | "orchestrator-preview"
+    | "orchestrator-run"
     | "feedback-kill"
     | "feedback-unkill";
   available: boolean;
@@ -679,10 +680,15 @@ function buildNextReason(queue: QueueItem[]): string | null {
   return null;
 }
 
-function buildControls(local: boolean, enabled: boolean): ControlState[] {
+function buildControls(local: boolean, enabled: boolean, runner: AgentRunner): ControlState[] {
   const reason = local ? null : "Local controls are unavailable in a deployed environment.";
   const autonomyReason = local && !enabled ? "Autonomy is off (enable it in .agents/orchestrator.json)." : null;
+  const runReason =
+    reason ??
+    autonomyReason ??
+    (runner.status === "advancing" ? "The runner is already active." : null);
   return [
+    { key: "orchestrator-run", available: local && enabled && runner.status !== "advancing", reason: runReason, requiresConfirm: false },
     { key: "orchestrator-pause", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: true },
     { key: "orchestrator-resume", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: false },
     { key: "feedback-kill", available: local, reason, requiresConfirm: true },
@@ -810,7 +816,7 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
     timeline: [],
     queue: [],
     metrics: [],
-    controls: buildControls(false, false),
+    controls: buildControls(false, false, { status: "unknown", detail: LIMITATION_MESSAGE }),
     sources: [],
   };
 }
@@ -894,13 +900,14 @@ export async function readAgentLoop(
     rows: options.rows,
   });
 
+  const runner = buildRunner(enabled, true, serves);
   return {
     environment: "development",
     localArtifactsAvailable: true,
     limitation: null,
     generatedAt,
     enabled,
-    runner: buildRunner(enabled, true, serves),
+    runner,
     nextReason: buildNextReason(queue),
     budget: buildBudget(orchestratorConfig),
     verdict: buildVerdict(lanes, now),
@@ -910,7 +917,7 @@ export async function readAgentLoop(
     timeline: readTimeline(nightly, eventLog.events, checkpoint),
     queue,
     metrics: readMetrics(healState, nightly),
-    controls: buildControls(true, enabled),
+    controls: buildControls(true, enabled, runner),
     sources: [
       sourceStatus(nightlyPath, { raw: nightly, error: null }),
       sourceStatus(healStatePath, { raw: healState, error: null }),

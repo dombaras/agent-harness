@@ -346,6 +346,9 @@ test("F-399: populated snapshot separates running vs last state per lane", async
       const pause = res.controls.find((control) => control.key === "orchestrator-pause");
       assert.equal(pause?.available, false);
       assert.match(pause?.reason ?? "", /autonomy is off/i);
+      const run = res.controls.find((control) => control.key === "orchestrator-run");
+      assert.equal(run?.available, false);
+      assert.match(run?.reason ?? "", /autonomy is off/i);
       assert.equal(res.enabled, false);
       assert.equal(res.runner.status, "stopped");
       assert.equal(res.budget.configured, false);
@@ -621,11 +624,27 @@ test("F-138: autonomy enablement drives runner, controls, and the budget card", 
       assert.equal(res.enabled, true);
       assert.equal(res.runner.status, "advancing");
       assert.equal(res.controls.find((control) => control.key === "orchestrator-pause")?.available, true);
+      const run = res.controls.find((control) => control.key === "orchestrator-run");
+      assert.equal(run?.available, false);
+      assert.match(run?.reason ?? "", /already active/i);
       assert.equal(res.budget.configured, true);
       assert.equal(res.budget.perRunUsd, 2.5);
       assert.equal(res.budget.monthlyUsd, 40);
     },
   );
+
+  // Enabled but no runner process: the queue is idle, so "Start runner" is the
+  // only way forward and must be offered.
+  await withTempRoot({ ".agents/orchestrator.json": { enabled: true } }, async () => {
+    env.NODE_ENV = "development";
+    delete env.VERCEL;
+
+    const res = await readAgentLoop();
+    assert.equal(res.runner.status, "idle");
+    const run = res.controls.find((control) => control.key === "orchestrator-run");
+    assert.equal(run?.available, true);
+    assert.equal(run?.reason, null);
+  });
 
   await withTempRoot({ ".agents/orchestrator.json": { enabled: false } }, async () => {
     env.NODE_ENV = "development";

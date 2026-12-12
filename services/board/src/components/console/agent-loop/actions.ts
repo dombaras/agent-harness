@@ -21,6 +21,8 @@ export interface AgentLoopActionResult {
   action: string;
   feature: string | null;
   result: Record<string, unknown>;
+  /** Present on `orchestrator-run` and on a take that auto-started the loop. */
+  runner?: { started: boolean; reason: string; detail?: string };
 }
 
 /** Stable key for per-row/per-control busy rendering. */
