@@ -70,6 +70,7 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
+| F-164 | P1 | parallel-orchestration | [orchestrator] design→implement advance blocks on the design job's own uncommitted docs: pass ignore:job.owned to validateEnqueue | LibraryOS F-397: advanceOnce requirement 'working tree is not clean' (missing_enqueue_precondition) because design artifacts are untracked; take already passes ignore:docsOwned. Fix in templates/scripts/orchestrator.js + deployed copies; regression tests/orchestrator-lifecycle.test.js | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
