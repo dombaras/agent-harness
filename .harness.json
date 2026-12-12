@@ -1,11 +1,11 @@
 {
-  "version": "0.9.24",
+  "version": "0.9.25",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-12T08:45:40.286Z",
+  "updatedAt": "2026-12-12T20:28:36.938Z",
   "files": {
-    "package.json": "fbd6307ec619a65110b074f8287fcfc13b86ed934de14c830f5fb41ede691f5c",
+    "package.json": "67512d4589c1127160cbbb2b88f0f3b7feda03ee40de914feb818ba6e6d9f84b",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -93,7 +93,7 @@
     "scripts/agent-report.js": "abfecf8d5de8dfce6717d4aab9c7f6ccec1d7057a133b6cb34d5af86a1cf03d4",
     "scripts/agent-search.sh": "c7c127d53221161fcf6009ed687977733507e2e5214b1fb77ed1b9ced7bffe82",
     "scripts/backlog.js": "44bf12276ed29bab4c38b231dd95b718d366db81a09c621f66ef42a64956f79c",
-    "scripts/board-service.sh": "e66592b12ee8605207a109b30d6f19ab8aca0bd73f05dce8a43e83d09647b0ee",
+    "scripts/board-service.sh": "0b5be07b4b284a337cfb38e54e90bb53dba9dc1268d52b2dfc5e26a66424f240",
     "scripts/checkpoint.js": "c278d925d898bd1b783b0e07b5bfa454bb3c033243aef3245e26acfb3a93e139",
     "scripts/feedback.js": "e3cfe492030f559aaf46b3401e92dbcc7ece5c00610b573894bf9268ed982deb",
     "scripts/finalize.js": "9662fb8e6e345c84bd2e220557a9a8bca837669ea582789285769ec84244dc92",
