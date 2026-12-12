@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.22 — 2026-12-12
+
+- Fix: the console handoff now 303s with a relative `Location` instead of one rebuilt from `request.url`. Next reports `localhost` for a `127.0.0.1` request, so the absolute redirect left the host-only `board_token` cookie behind and dropped the operator at the "enter board token" gate. The relative target resolves against the host the browser actually used, so the cookie always travels. Coverage: `services/board/src/lib/console-handoff.test.ts` asserts every redirect starts with `/`, plus a live cookie-jar probe (`curl -L`) that lands on the console instead of the token gate.
+
 ## 0.9.21 — 2026-12-12
 
 - Console handoff (ADR 0002 step 4): a harness-managed app's superadmin now lands in the operator console already signed in. The board service's `GET /console/handoff` validates the project token against `BOARD_TOKENS`, sets the HttpOnly `board_token` cookie (12 h, SameSite=Lax, `Secure` under HTTPS) and 303s to `/console?view=loop|board|testing` with `no-store`/`no-referrer`; the token never appears in the final URL, and an unknown token returns to `/console?error=unknown-token`. `board-service.sh console-url [view]` prints the one-click link and `link <project>` / `link-all` writes an idempotent 0600 managed block (`BACKLOG_*`, `HARNESS_CONSOLE_URL/TOKEN`) into a project's `.env.local`, so its admin route can redirect to the handoff without a token search. On the LibraryOS side, the sidebar link now points at a SUPER_ADMIN-gated route that builds that handoff URL (503 when unset). Coverage: `services/board/src/lib/console-handoff.test.ts` (5 tests), the LibraryOS `harness-console-handoff` test (4 tests, wired into `test:quick`), and a live probe of the built route (303 + `Set-Cookie`, anonymous LibraryOS request -> 401); QA plan `.agents/qa-plans/console-handoff.md`.

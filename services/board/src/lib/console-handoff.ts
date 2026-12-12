@@ -18,6 +18,21 @@ function isSecure(request: Request): boolean {
   return proto === "https";
 }
 
+/**
+ * 303 with a RELATIVE `Location`, which the browser resolves against the host
+ * it actually used. An absolute URL built from `request.url` can name another
+ * host (Next reports `localhost` for a `127.0.0.1` request), and the host-only
+ * `board_token` cookie set on the request host would then never reach the
+ * redirected page — the operator lands on the token gate instead of the console.
+ */
+function redirectTo(location: string): NextResponse {
+  const response = new NextResponse(null, { status: 303 });
+  response.headers.set("Location", location);
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  return response;
+}
+
 export function consoleHandoff(request: Request): NextResponse {
   const url = new URL(request.url);
   const token = (url.searchParams.get("token") ?? "").trim();
@@ -25,10 +40,10 @@ export function consoleHandoff(request: Request): NextResponse {
   const view = VIEWS.has(requested) ? requested : "loop";
 
   if (!projectForToken(token)) {
-    return NextResponse.redirect(new URL("/console?error=unknown-token", url.origin), { status: 303 });
+    return redirectTo("/console?error=unknown-token");
   }
 
-  const response = NextResponse.redirect(new URL(`/console?view=${view}`, url.origin), { status: 303 });
+  const response = redirectTo(`/console?view=${view}`);
   response.cookies.set("board_token", token, {
     httpOnly: true,
     sameSite: "lax",
@@ -36,7 +51,5 @@ export function consoleHandoff(request: Request): NextResponse {
     secure: isSecure(request),
     maxAge: 60 * 60 * 12,
   });
-  response.headers.set("Cache-Control", "no-store");
-  response.headers.set("Referrer-Policy", "no-referrer");
   return response;
 }

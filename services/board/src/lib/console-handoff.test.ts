@@ -20,12 +20,23 @@ function request(query: string, headers: Record<string, string> = {}): Request {
   return new Request(`http://127.0.0.1:3021/console/handoff${query}`, { headers });
 }
 
+/**
+ * The redirect must stay on the caller's host, so `board_token` (host-only)
+ * travels with it. A relative Location is the contract; assert it on every
+ * redirect rather than only parsing it.
+ */
+function locationOf(response: Response): URL {
+  const raw = response.headers.get("location") ?? "";
+  assert.ok(raw.startsWith("/"), `expected a relative Location, got "${raw}"`);
+  return new URL(raw, "http://127.0.0.1:3021");
+}
+
 test("CONSOLE-HANDOFF: a valid token lands on the agentic loop with an HttpOnly cookie", async () => {
   await withTokens(async () => {
     const response = consoleHandoff(request("?token=tok-alpha"));
     assert.equal(response.status, 303);
-    assert.equal(new URL(response.headers.get("location")!).pathname, "/console");
-    assert.equal(new URL(response.headers.get("location")!).searchParams.get("view"), "loop");
+    assert.equal(locationOf(response).pathname, "/console");
+    assert.equal(locationOf(response).searchParams.get("view"), "loop");
     const cookie = response.headers.get("set-cookie") ?? "";
     assert.match(cookie, /board_token=tok-alpha/);
     assert.match(cookie, /HttpOnly/i);
@@ -37,7 +48,7 @@ test("CONSOLE-HANDOFF: a valid token lands on the agentic loop with an HttpOnly 
 test("CONSOLE-HANDOFF: a whitelisted view is honored and the token leaves the URL", async () => {
   await withTokens(async () => {
     const response = consoleHandoff(request("?token=tok-beta&view=board"));
-    const location = new URL(response.headers.get("location")!);
+    const location = locationOf(response);
     assert.equal(location.searchParams.get("view"), "board");
     assert.equal(location.searchParams.get("token"), null);
   });
@@ -46,14 +57,14 @@ test("CONSOLE-HANDOFF: a whitelisted view is honored and the token leaves the UR
 test("CONSOLE-HANDOFF: an unknown view falls back to the loop", async () => {
   await withTokens(async () => {
     const response = consoleHandoff(request("?token=tok-alpha&view=/etc/passwd"));
-    assert.equal(new URL(response.headers.get("location")!).searchParams.get("view"), "loop");
+    assert.equal(locationOf(response).searchParams.get("view"), "loop");
   });
 });
 
 test("CONSOLE-HANDOFF: an unknown token returns to the gate with an error, no cookie", async () => {
   await withTokens(async () => {
     const response = consoleHandoff(request("?token=nope"));
-    const location = new URL(response.headers.get("location")!);
+    const location = locationOf(response);
     assert.equal(location.pathname, "/console");
     assert.equal(location.searchParams.get("error"), "unknown-token");
     assert.equal(response.headers.get("set-cookie"), null);

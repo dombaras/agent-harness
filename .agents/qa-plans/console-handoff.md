@@ -2,7 +2,7 @@
 
 ## Coverage map
 
-- services/board/src/lib/console-handoff.ts -> `services/board/src/lib/console-handoff.test.ts` "CONSOLE-HANDOFF: a valid token lands on the agentic loop with an HttpOnly cookie": 303, `Location` path `/console` with `view=loop`, `Set-Cookie` carries `board_token`, `HttpOnly`, `SameSite=lax`, `Cache-Control: no-store`.
+- services/board/src/lib/console-handoff.ts -> `services/board/src/lib/console-handoff.test.ts` "CONSOLE-HANDOFF: a valid token lands on the agentic loop with an HttpOnly cookie": 303, a relative `Location` (`/console?view=loop`) so the redirect stays on the caller's host, `Set-Cookie` carries `board_token`, `HttpOnly`, `SameSite=lax`, `Cache-Control: no-store`.
 - services/board/src/app/console/handoff/route.ts -> thin `GET` wrapper over `consoleHandoff`; the live probe below hits the built route (303 `/console?view=loop` + `Set-Cookie`, unknown token -> `/console?error=unknown-token`).
 - services/board/src/lib/console-handoff.test.ts -> self: the five handoff assertions (valid token, whitelisted view, unknown view fallback, unknown token, HTTPS `Secure`).
 - `services/board/src/app/console/page.tsx` waived: services/board/src/app/console/page.tsx reason: server-component request plumbing (`?token=` -> handoff redirect, `?view` whitelist pass-through); the redirect target and cookie behavior are asserted in the handoff tests, and the live probe exercises the 303 exchange.
@@ -16,6 +16,7 @@
 - Valid / unknown token: valid 303s with a cookie; unknown returns to the gate with `error=unknown-token` and no cookie — asserted separately.
 - Valid / unknown / missing `view`: whitelisted values are passed through, anything else falls back to `loop` — asserted.
 - Token in the final URL: asserted absent (`view` only); the raw token travels once in the handoff request and becomes the HttpOnly cookie.
+- Host normalization: the handoff emits a relative `Location`, so a `127.0.0.1` request can never redirect through `localhost` and lose the host-only cookie — every redirect in the tests must start with `/`, and the live cookie-jar probe follows it onto the console.
 - LibraryOS side: its admin route (LibraryOS `app/api/admin/harness-console/route.ts`) builds the handoff URL; its own test file (LibraryOS `scripts/qa/tests/harness-console-handoff.test.ts`, 4/4 green, now wired into LibraryOS `test:quick`) pins the URL contract, and an anonymous request to the running dev server returns 401.
 
 ## Test budget
