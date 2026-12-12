@@ -1,11 +1,11 @@
 {
-  "version": "0.9.21",
+  "version": "0.9.22",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-12T05:41:37.860Z",
+  "updatedAt": "2026-12-12T05:52:45.441Z",
   "files": {
-    "package.json": "0b89458e044a8f65c2a99818f0f1216114572a569768e6a81331e1eb6cca31f9",
+    "package.json": "f72afc7209a72df41410385f6066af1e5437f6a44434303ed2a0bbf4c1d1c28e",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
