@@ -80,7 +80,6 @@ Sorted by priority (P1 → P4).
 | F-156 | P2 | parallel-orchestration | orchestrator take: a transient board read is reported as 'not an eligible board row' — retry the read once and name the board failure instead of claiming the row is missing | harness console take F-398 failed 2026-12-11 23:29 while agent-board.service logged 'Connection terminated due to connection timeout' (Neon); take created no worktree/job and left the row Queued. Repro: BACKLOG_API_URL=http://127.0.0.1:9 node scripts/orchestrator.js take --feature F-371 --dry-run -> 'not an eligible board row'. templates/scripts/orchestrator.js:109 boardRows collapses any read failure to []; cmdTake uses it for the eligibility check. | ? |
 | F-157 | P2 | console-loop | Agent-loop take queues a design job but nothing starts the runner: the console has no run/auto-start trigger, so an eligible journal job sits queued until an operator runs `orchestrator run` in a terminal | F-398 taken 2026-12-11: F-398:design queued step 0/3, 0 attempts; console snapshot runner.status=idle ('Autonomy is on but no runner process is active'); services/board/src/lib/agent-loop.ts:670 matches live serve names /run-loop/auto-resume/orchestrator/ and finds none; no run-loop/orchestrator systemd timer; plan in .agents/handoffs/agent-loop-queue-live.md ('No orchestrator daemon/timer; the UI has no trigger'). | ? |
 | F-119 | P2 | ? | [heal:gate:069f20d3] [gate] gate quick failed (product/T1) | recurrence of heal-gate-069f20d3 | ? |
-| F-159 | P3 | ? | --help | ? | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -245,6 +244,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-154 | console-loop | Agent loop intake: show Development-tab queued rows first; queued rows lead the available-for-factory list | queued-first agent-loop intake; services/board tests + tsc green |
 | F-155 | parallel-orchestration | orchestrator take rejects its own intake docs: the clean-worktree check counts the feature docs + handoff take just wrote, so every take fails; the board is claimed before validation (row left In progress with no job) and the console shows only a generic refusal | shipped |
 | F-158 | console-loop | Harness console one-click handoff: superadmin link lands authenticated on the agentic loop (ADR 0002 step 4) — board /console/handoff exchanges the project token for the HttpOnly board_token cookie, board-service.sh console-url/link/link-all, LibraryOS admin route | shipped — live 303 + HttpOnly cookie verified; LibraryOS anonymous 401 |
+| F-159 | ? | --help | accidental add from a --help probe; not real work |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
