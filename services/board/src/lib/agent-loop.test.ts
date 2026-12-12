@@ -857,3 +857,116 @@ test("F-168 factory: intake items carry heal origin from their board row", () =>
   assert.equal(healItem?.healId, "heal-gate-3e3fc377");
   assert.equal(intake.find((item) => item.feature === "F-101")?.origin, "board");
 });
+
+/* F-169 — post-F-168 review fixes: preserve origin on journaled factory items,
+ * keep human `[heal]` topic rows as board, stage detected/reopened as classified,
+ * extract real heal-act ok/verification outcomes, and honor explicit board_row. */
+test("F-169 origin: human `[heal]` topic prefix stays board; journaled factory items keep heal origin", () => {
+  assert.deepEqual(factoryOriginOf({ task: "[heal] dispatch defects found live", evidence: "" }), {
+    origin: "board",
+    healId: null,
+  });
+  assert.deepEqual(factoryOriginOf({ task: "[heal:gate:3e3fc377] gate failed", evidence: "" }), {
+    origin: "heal",
+    healId: "heal-gate-3e3fc377",
+  });
+
+  const factory = buildFactoryView({
+    now: Date.parse("2026-12-12T00:00:00.000Z"),
+    jobs: [
+      { feature: "F-096", phase: "implement", state: "running", worker: "builder", enqueuedAt: Date.parse("2026-12-11T23:55:00.000Z") },
+      { feature: "F-132", phase: "design", state: "queued" },
+      { feature: "F-130", phase: "verify", state: "queued" },
+    ],
+    events: [],
+    pause: null,
+    approvals: {},
+    landLock: null,
+    rows: [
+      { id: "F-096", task: "[heal:gate:3e3fc377] gate failed", priority: "P2", kind: "inprogress", epic: "?", evidence: "" },
+      { id: "F-132", task: "[feedback:ci:32587171] CI failed", priority: "P2", kind: "inprogress", epic: "?", evidence: "" },
+      { id: "F-130", task: "[heal] dispatch defects found live", priority: "P2", kind: "inprogress", epic: "?", evidence: "" },
+    ],
+  });
+
+  const impl = factory.stations.find((station) => station.key === "implement")?.items[0];
+  assert.equal(impl?.feature, "F-096");
+  assert.equal(impl?.origin, "heal");
+  assert.equal(impl?.healId, "heal-gate-3e3fc377");
+
+  const design = factory.stations.find((station) => station.key === "design")?.items[0];
+  assert.equal(design?.feature, "F-132");
+  assert.equal(design?.origin, "feedback");
+
+  const verify = factory.stations.find((station) => station.key === "verify")?.items[0];
+  assert.equal(verify?.feature, "F-130");
+  assert.equal(verify?.origin, "board");
+  assert.equal(verify?.healId, null);
+});
+
+test("F-169 heal: detected/reopened stay classified; real attempt ok/verification and explicit board_row surface", () => {
+  const now = Date.parse("2026-12-12T00:00:00.000Z");
+  const view = buildHealView({
+    now,
+    state: {
+      items: [
+        {
+          id: "heal-ci-3e7e8877",
+          sig8: "3e7e8877",
+          source: "ci",
+          title: "CI failed: Static + unit gates",
+          state: "verified",
+          class: "product",
+          last_seen: "2026-12-09T20:13:10.141Z",
+          attempts: [
+            { ok: true, reason: "isolated worktree prepared" },
+            { ok: true, reason: "exit 0", verification: { ok: true } },
+          ],
+        },
+        {
+          id: "heal-gate-11223344",
+          sig8: "11223344",
+          source: "gate",
+          title: "gate reopened",
+          state: "reopened",
+          class: "product",
+          board_row: "F-200",
+          last_seen: "2026-12-12T00:00:00.000Z",
+          attempts: [{ ok: false, reason: "gate still red", verification: { ok: false } }],
+        },
+        {
+          id: "heal-gate-55667788",
+          sig8: "55667788",
+          source: "gate",
+          title: "newly detected",
+          state: "detected",
+          class: "product",
+          last_seen: "2026-12-11T00:00:00.000Z",
+          attempts: [],
+        },
+      ],
+    },
+    latest: null,
+    policy: null,
+    rows: [
+      { id: "F-200", task: "explicitly linked row without heal text", priority: "P2", kind: "open", epic: "?", evidence: "" },
+    ],
+    journaled: new Set<string>(),
+  });
+
+  const verified = view.items.find((item) => item.id === "heal-ci-3e7e8877");
+  assert.equal(verified?.stage, "attempting");
+  assert.equal(verified?.state, "verified");
+  assert.equal(verified?.attempts, 2);
+  assert.equal(verified?.lastAttempt, "verified");
+
+  const reopened = view.items.find((item) => item.id === "heal-gate-11223344");
+  assert.equal(reopened?.stage, "classified");
+  assert.equal(reopened?.boardFeature, "F-200");
+  assert.equal(reopened?.readyForDev, true);
+  assert.equal(reopened?.lastAttempt, "verify failed");
+
+  const detected = view.items.find((item) => item.id === "heal-gate-55667788");
+  assert.equal(detected?.stage, "classified");
+  assert.equal(detected?.awaitingBoardRow, true);
+});

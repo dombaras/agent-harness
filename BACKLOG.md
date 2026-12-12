@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-169 | ? | Fix broken software factory console from F-168: stale board service chunks (HTTP 500), rebuild command, and Dev/Heal view-model/UI bugs | .agents/handoffs/F-169.md (worktree: ../.worktrees/agent-harness/f-169; branch: f-169) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -255,6 +254,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-166 | ? | [heal:gate:505e6f88] [gate] gate pre-push failed (product/T1) | resolved: gate:pre-push passed at 2026-12-12T08:27:36.861Z |
 | F-167 | ? | --task | superseded: title recorded as '--task' due to add-syntax error; re-added correctly |
 | F-168 | ? | Redesign software factory UI: separate Dev loop and Heal loop tabs, pipeline rail, heal fix-item queue ready to enter dev loop | shipped |
+| F-169 | ? | Fix broken software factory console from F-168: stale board service chunks (HTTP 500), rebuild command, and Dev/Heal view-model/UI bugs | completed |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

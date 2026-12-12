@@ -15,7 +15,7 @@ import { FeatureLink } from "./FeatureLink";
 import { factoryPhaseLabel, factoryStationLabel, originLabel } from "./labels";
 import { stationAnchorId } from "./PipelineRail";
 
-/** Lineage badge for heal/feedback products entering at Intake (F-167).
+/** Lineage badge for heal/feedback products entering at Intake (F-168).
  *  Board-native work carries no badge; the heal id rides along when known. */
 export function OriginBadge({ origin, healId }: { origin?: FactoryOrigin | null; healId?: string | null }) {
   if (!origin || origin === "board") return null;
@@ -87,7 +87,7 @@ export function FactoryStationCard({
               {t.factory.stationEmpty}
             </p>
           ) : (
-            <ul className="c-list">
+            <ul className="c-list c-station-scroll">
               {station.items.map((item, index) => (
                 <FactoryItemRow
                   key={`${item.feature}-${item.phase}-${index}`}

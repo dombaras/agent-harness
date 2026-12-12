@@ -26,7 +26,7 @@ export function FeedbackControls({
             key={control.key}
             control={control}
             busy={busyKey === control.key}
-            variant={control.key.endsWith("kill") ? "destructive" : "outline"}
+            variant={control.key === "feedback-kill" ? "destructive" : "outline"}
             onRun={onRun}
           />
         ))}

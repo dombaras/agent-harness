@@ -12,7 +12,7 @@ import { Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import { toast } from "@/components/console/toast";
 import { consoleFetch, readJson, startVisibilityPoll } from "@/components/console/api";
-import type { AgentLoopResponse } from "@/lib/agent-loop";
+import type { AgentLoopResponse, HealView } from "@/lib/agent-loop";
 import { actionKey, postAgentLoopAction, type AgentLoopActionKey, type AgentLoopActionResult } from "./actions";
 import { EMPTY_PREVIEW_STATE, summarizePreview, type PreviewState } from "./preview";
 import { BudgetCard } from "./BudgetCard";
@@ -30,6 +30,23 @@ import { VerdictCard } from "./VerdictCard";
 import type { ActionGate, FeatureActions } from "./types";
 
 const POLL_INTERVAL_MS = 30_000;
+
+/** Defensive fallback when an older API snapshot lacks `heal` (rolling reload). */
+const EMPTY_HEAL: HealView = {
+  available: false,
+  lastRunAt: null,
+  openCount: 0,
+  blockedCount: 0,
+  classifiedCount: 0,
+  closedCount: 0,
+  readyCount: 0,
+  killSwitch: false,
+  breakerUntil: null,
+  redMain: false,
+  errorBudgetFrozen: false,
+  consecutiveFailures: 0,
+  items: [],
+};
 
 /** Success copy per action; controls fall back to the generic confirmation. */
 function actionToast(
@@ -157,8 +174,9 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
     onSelectFeature,
   };
 
-  /* One snapshot, two loop views (F-167): lanes/timeline are filtered per tab
+  /* One snapshot, two loop views (F-168): lanes/timeline are filtered per tab
    * here so the shared cards keep rendering whatever slice they are handed. */
+  const heal = data.heal ?? EMPTY_HEAL;
   const devLanes = data.lanes.filter((lane) => lane.lane === "run-loop" || lane.lane === "orchestrator");
   const healLanes = data.lanes.filter(
     (lane) => lane.lane === "heal" || lane.lane === "feedback" || lane.lane === "nightly",
@@ -167,7 +185,11 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
   const healTimeline = data.timeline.filter(
     (entry) => entry.lane === "heal" || entry.lane === "feedback" || entry.lane === "nightly",
   );
-  const devCount = data.orchestrator.activeCount + data.orchestrator.queuedCount;
+  /* Count in-flight non-intake factory station items once each (orchestrator's
+   * activeCount already includes queued jobs, so adding queuedCount double-counted). */
+  const devCount = data.factory.stations
+    .filter((station) => station.key !== "intake")
+    .reduce((sum, station) => sum + station.items.length, 0);
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -234,8 +256,8 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
           onKeyDown={onTabKeyDown}
         >
           {t.factoryTabs.heal}
-          <span className={`c-segtab-count${data.heal.blockedCount > 0 ? " c-segtab-count--danger" : ""}`}>
-            {data.heal.openCount}
+          <span className={`c-segtab-count${heal.blockedCount > 0 ? " c-segtab-count--danger" : ""}`}>
+            {heal.openCount}
           </span>
         </button>
       </div>
@@ -275,7 +297,7 @@ export function AgentLoopPanel({ onSelectFeature }: { onSelectFeature?: (feature
         </div>
       ) : (
         <div role="tabpanel" id="factory-panel-heal" aria-labelledby="factory-tab-heal" className="c-stack">
-          <HealSection heal={data.heal} actions={featureActions} />
+          <HealSection heal={heal} actions={featureActions} />
 
           <LanesSection lanes={healLanes} />
 

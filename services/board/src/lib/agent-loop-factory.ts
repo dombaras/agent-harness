@@ -8,17 +8,16 @@
  */
 
 import { isProcessAlive, readBootId, readProcessStart } from "./agent-loop-process";
+import { factoryOriginOf, rowReferencesHeal, type FactoryOrigin } from "./agent-loop-origin";
+
+export { factoryOriginOf, rowReferencesHeal, type FactoryOrigin };
 
 export const FACTORY_STATIONS = ["intake", "design", "implement", "verify", "land", "deploy"] as const;
 export type FactoryStationKey = (typeof FACTORY_STATIONS)[number];
 
 export type FactoryAttentionKind = "approval_required" | "paused" | "failed" | "quarantined" | "lander_stale";
 
-/** Where a piece of work came from: written by a human on the board, produced
- *  by the heal loop as a fix item, or produced by the feedback loop. Heal and
- *  feedback products become board rows (tagged in their task/evidence) and then
- *  enter the dev loop at Intake — the origin tag keeps that lineage visible. */
-export type FactoryOrigin = "board" | "heal" | "feedback";
+/** Where a piece of work came from: see `./agent-loop-origin`. */
 
 /** One in-flight feature at its current factory station. */
 export interface FactoryItem {
@@ -54,29 +53,6 @@ export interface FactoryBoardRow {
   epic: string;
   /** Board evidence text; heal/feedback provenance often lives here. */
   evidence?: string;
-}
-
-/** Derive a board row's origin from the markers heal/feedback stamp into the
- *  task or evidence (`[heal:gate:3e3fc377]`, `[feedback:ci:…]`,
- *  `evidence: recurrence of heal-gate-3e3fc377`). */
-export function factoryOriginOf(row: Pick<FactoryBoardRow, "task" | "evidence">): { origin: FactoryOrigin; healId: string | null } {
-  const text = `${row.task ?? ""} ${row.evidence ?? ""}`;
-  // Heal ids appear literally (`heal-gate-3e3fc377`) or in the bracket form
-  // (`[heal:gate:3e3fc377]`) — reconstruct the id from the bracket form.
-  const bracket = /\[heal:([a-z]+):([0-9a-f]{6,})/i.exec(text);
-  const healId =
-    /heal-[a-z]+-[0-9a-f]{6,}/i.exec(text)?.[0] ?? (bracket ? `heal-${bracket[1].toLowerCase()}-${bracket[2].toLowerCase()}` : null);
-  if (/\[heal[\s:\]/]/i.test(text) || healId) return { origin: "heal", healId };
-  if (/\[feedback:/i.test(text)) return { origin: "feedback", healId: null };
-  return { origin: "board", healId: null };
-}
-
-/** True when the row's text references a heal item by id or signature prefix. */
-export function rowReferencesHeal(row: Pick<FactoryBoardRow, "task" | "evidence">, healId: string, sig8?: string | null): boolean {
-  const text = `${row.task ?? ""} ${row.evidence ?? ""}`;
-  if (healId && text.includes(healId)) return true;
-  if (sig8 && text.toLowerCase().includes(sig8.toLowerCase())) return true;
-  return false;
 }
 
 export interface FactoryStation {
@@ -233,10 +209,11 @@ function factoryReasonFor(job: FactoryJob): string | null {
   return recorded;
 }
 
-function factoryItem(job: FactoryJob, now: number): FactoryItem {
+function factoryItem(job: FactoryJob, now: number, row?: FactoryBoardRow): FactoryItem {
   const state = job.state ?? "queued";
   const running = FACTORY_RUNNING_STATES.includes(state);
   const enqueuedAt = Number(job.enqueuedAt);
+  const provenance = row ? factoryOriginOf(row) : { origin: "board" as FactoryOrigin, healId: null };
   return {
     feature: job.feature ?? "unknown",
     phase: job.phase ?? "unknown",
@@ -246,8 +223,8 @@ function factoryItem(job: FactoryJob, now: number): FactoryItem {
     queued: !running,
     elapsedMs: Number.isFinite(enqueuedAt) && enqueuedAt > 0 ? Math.max(0, now - enqueuedAt) : null,
     reason: running ? null : factoryReasonFor(job),
-    origin: "board",
-    healId: null,
+    origin: provenance.origin,
+    healId: provenance.healId,
   };
 }
 
@@ -427,16 +404,24 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
   const lanes = new Map<FactoryStationKey, FactoryItem[]>(FACTORY_STATIONS.map((key) => [key, []]));
   const journaled = new Set(jobs.map((job) => String(job?.feature ?? "").toUpperCase()).filter(Boolean));
 
+  const rows = Array.isArray(input.rows) ? input.rows : [];
+  const rowByFeature = new Map<string, FactoryBoardRow>();
+  for (const row of rows) {
+    if (row?.id) rowByFeature.set(String(row.id).toUpperCase(), row);
+  }
+
   for (const job of jobs) {
     if (!job || FACTORY_TERMINAL_STATES.includes(job.state ?? "")) continue;
     const station = factoryStationOf(job);
-    if (station) lanes.get(station)?.push(factoryItem(job, now));
+    if (station) {
+      const matchedRow = job.feature ? rowByFeature.get(String(job.feature).toUpperCase()) : undefined;
+      lanes.get(station)?.push(factoryItem(job, now, matchedRow));
+    }
   }
 
   /* Board rows are the factory's front door. Rows already carrying an
    * orchestrator job are excluded so the same feature never appears twice.
    * Queued rows (already allocated in the Development tab) are listed first. */
-  const rows = Array.isArray(input.rows) ? input.rows : [];
   const intakeRows = rows
     .filter((row) => row && row.id && intakeEligible(row) && !journaled.has(String(row.id).toUpperCase()))
     .sort((a, b) => intakeRank(a) - intakeRank(b));

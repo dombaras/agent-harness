@@ -7,6 +7,8 @@
 #
 #   board-service.sh up          start it (idempotent); prints the URL
 #   board-service.sh down        stop it
+#   board-service.sh restart     stop and start it
+#   board-service.sh rebuild     build services/board and restart the live service
 #   board-service.sh status      running? + health probe
 #   board-service.sh env         print the client env exports
 #   board-service.sh console-url print a one-click, already-authenticated console URL
@@ -182,6 +184,26 @@ cmd_down() {
   say "stopped"
 }
 
+# Build the Next.js app in place and immediately restart the running service.
+# Running `next build` while `next start` stays alive deletes the old static
+# chunk hashes from `.next/static/chunks/`, causing HTTP 500s on CSS/JS until
+# the server reloads the new build manifest (F-169).
+cmd_rebuild() {
+  local dir
+  dir="$(service_dir)" || { say "service code not found (set BOARD_SERVICE_DIR or AGENT_HARNESS_HOME)"; return 1; }
+  say "building $dir..."
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '  [dry-run] npm --prefix %s run build\n' "$dir"
+  else
+    (
+      if [ -f "$SERVICE_ENV_FILE" ]; then set -a; . "$SERVICE_ENV_FILE"; set +a; fi
+      npm --prefix "$dir" run build
+    )
+  fi
+  cmd_down
+  cmd_up
+}
+
 cmd_status() {
   if is_up; then say "running — $(curl -s --max-time 2 "$(url)/api/health")"
   else say "not running ($(url))"; return 1; fi
@@ -300,6 +322,7 @@ case "$ACTION" in
   up) cmd_up ;;
   down) cmd_down ;;
   restart) cmd_down; cmd_up ;;
+  rebuild) cmd_rebuild ;;
   status) cmd_status ;;
   env) cmd_env ;;
   console-url) cmd_console_url "${1:-loop}" ;;

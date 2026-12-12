@@ -14,7 +14,8 @@ import type {
   LaneStatus,
   OrchestratorSummary,
 } from "@/lib/agent-loop";
-import type { FactoryAttentionKind, FactoryBoardRow, FactoryOrigin, FactoryStationKey } from "@/lib/agent-loop-factory";
+import type { FactoryAttentionKind, FactoryBoardRow, FactoryStationKey } from "@/lib/agent-loop-factory";
+import { factoryOriginOf, type FactoryOrigin } from "@/lib/agent-loop-origin";
 import type { HealStage } from "@/lib/agent-loop";
 
 export type ControlKey = ControlState["key"];
@@ -126,15 +127,10 @@ export function originLabel(origin: FactoryOrigin): string {
   return ORIGIN_LABELS[origin] ?? S.agentLoop.origin.board;
 }
 
-/** Mirror of the server's row-origin markers (`[heal…]`/`[feedback:…]` plus a
- *  heal id in task/evidence). Intake rows arrive as board rows, so the badge
- *  derives origin here instead of importing the server-only factory module. */
+/** Delegates to the shared pure helper (`agent-loop-origin.ts`) so Intake
+ *  badges match server-side station origin/healId parsing verbatim. */
 export function rowOrigin(row: Pick<FactoryBoardRow, "task" | "evidence">): { origin: FactoryOrigin; healId: string | null } {
-  const text = `${row.task ?? ""} ${row.evidence ?? ""}`;
-  const healId = /heal-[a-z]+-[0-9a-f]{6,}/i.exec(text)?.[0] ?? null;
-  if (/\[heal[\s:\]/]/i.test(text) || healId) return { origin: "heal", healId };
-  if (/\[feedback:/i.test(text)) return { origin: "feedback", healId: null };
-  return { origin: "board", healId: null };
+  return factoryOriginOf(row);
 }
 
 const HEAL_STAGE_LABELS: Record<HealStage, string> = {
@@ -146,6 +142,15 @@ const HEAL_STAGE_LABELS: Record<HealStage, string> = {
 
 export function healStageLabel(stage: HealStage): string {
   return HEAL_STAGE_LABELS[stage] ?? stage;
+}
+
+const HEAL_STATE_LABELS: Record<string, string> = S.agentLoop.heal.stateLabels;
+
+/** Distinct raw heal state label when it carries nuance beyond the stage
+ *  column (e.g. `verified` inside In repair, or `quarantined` inside Blocked). */
+export function healStateLabel(state: string | null): string | null {
+  if (!state) return null;
+  return HEAL_STATE_LABELS[state] ?? null;
 }
 
 export function controlLabel(key: ControlKey): string {

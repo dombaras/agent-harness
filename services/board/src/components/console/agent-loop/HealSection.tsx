@@ -1,6 +1,6 @@
 "use client";
 
-/* Heal loop section (F-167).
+/* Heal loop section (F-168).
  *
  * The self-heal pipeline as the operator sees it: safety guards first, the
  * headline counts, then the fix items ready to enter the dev loop (their
@@ -15,7 +15,7 @@ import { formatDateTime } from "@/lib/console-format";
 import type { HealItemView, HealStage, HealView } from "@/lib/agent-loop";
 import { actionKey } from "./actions";
 import { FeatureLink } from "./FeatureLink";
-import { healStageLabel } from "./labels";
+import { healStageLabel, healStateLabel } from "./labels";
 import type { FeatureActions } from "./types";
 
 const CLOSED_CAP = 10;
@@ -140,6 +140,13 @@ function ReadyCard({ heal, actions }: { heal: HealView; actions: FeatureActions 
 function HealItemCard({ item, actions }: { item: HealItemView; actions: FeatureActions }) {
   const t = S.agentLoop;
   const lastSeen = item.lastSeen ? (formatDateTime(item.lastSeen) ?? item.lastSeen) : null;
+  const stateBadge = healStateLabel(item.state);
+  const stateVariant =
+    item.state === "verified" || item.state === "landed"
+      ? "default"
+      : item.state === "escalated" || item.state === "reverted"
+        ? "destructive"
+        : "outline";
 
   return (
     <article className="c-heal-item">
@@ -149,6 +156,7 @@ function HealItemCard({ item, actions }: { item: HealItemView; actions: FeatureA
       <div className="c-row">
         {item.source ? <Badge variant="outline">{item.source}</Badge> : null}
         {item.severity ? <Badge variant={severityVariant(item.severity)}>{item.severity}</Badge> : null}
+        {stateBadge ? <Badge variant={stateVariant}>{stateBadge}</Badge> : null}
         {item.readyForDev ? <Badge variant="default">{t.heal.readyForDev}</Badge> : null}
         {item.awaitingBoardRow ? <Badge variant="outline">{t.heal.awaitingBoardRow}</Badge> : null}
       </div>
@@ -201,7 +209,11 @@ function StageColumn({
           {t.stageEmpty}
         </p>
       ) : (
-        shown.map((item) => <HealItemCard key={item.id} item={item} actions={actions} />)
+        <div className="c-heal-stage-list">
+          {shown.map((item) => (
+            <HealItemCard key={item.id} item={item} actions={actions} />
+          ))}
+        </div>
       )}
       {more > 0 ? (
         <p className="c-small c-muted" style={{ margin: 0 }}>

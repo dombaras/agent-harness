@@ -53,7 +53,7 @@ export function IntakeStationCard({
           ) : null}
 
           {intake.rows.length > 0 ? (
-            <ul className="c-list">
+            <ul className="c-list c-station-scroll">
               {intake.rows.map((row) => {
                 const busy = actions.busyKey === actionKey("orchestrator-take", row.id);
                 const rowProvenance = rowOrigin(row);

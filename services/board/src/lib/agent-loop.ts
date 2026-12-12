@@ -311,6 +311,15 @@ interface NightlyReport {
   failures?: NightlyFailure[];
 }
 
+interface HealAttemptRecord {
+  state?: string;
+  outcome?: string;
+  result?: string;
+  ok?: boolean;
+  reason?: string;
+  verification?: { ok?: boolean };
+}
+
 interface HealItem {
   id?: string;
   sig8?: string;
@@ -324,11 +333,12 @@ interface HealItem {
   class?: string;
   risk?: string;
   playbook?: string;
+  board_row?: string | null;
   occurrences?: number;
   first_seen?: string;
   signature?: string;
   last_seen?: string;
-  attempts?: Array<{ state?: string; outcome?: string; result?: string }> | number;
+  attempts?: HealAttemptRecord[] | number;
 }
 
 interface HealState {
@@ -805,24 +815,31 @@ function buildControls(local: boolean, enabled: boolean, runner: AgentRunner): C
 /* Heal view-model                                                     */
 /* ------------------------------------------------------------------ */
 
+const HEAL_CLASSIFIED_STATES = ["detected", "classified", "reopened"];
 const HEAL_BLOCKED_STATES = ["escalated", "reverted", "quarantined"];
 const HEAL_CLOSED_STATES = ["closed", "resolved", "ignored"];
 
 function healStageOf(state: string | null): HealStage {
   if (!state || HEAL_CLOSED_STATES.includes(state)) return "closed";
   if (HEAL_BLOCKED_STATES.includes(state)) return "blocked";
-  if (state === "classified") return "classified";
-  // attempting / repairing / verifying and any other in-flight repair state
+  if (HEAL_CLASSIFIED_STATES.includes(state)) return "classified";
+  // planned / attempting / repairing / verifying / verified / landed / observing
   return "attempting";
 }
 
 function attemptSummary(item: HealItem): { attempts: number; lastAttempt: string | null } {
   if (Array.isArray(item.attempts)) {
     const last = item.attempts[item.attempts.length - 1];
-    return {
-      attempts: item.attempts.length,
-      lastAttempt: last ? (last.outcome ?? last.result ?? last.state ?? null) : null,
-    };
+    if (!last) return { attempts: 0, lastAttempt: null };
+    const explicit = last.outcome ?? last.result ?? last.state ?? null;
+    if (explicit) return { attempts: item.attempts.length, lastAttempt: explicit };
+    if (typeof last.verification?.ok === "boolean") {
+      return { attempts: item.attempts.length, lastAttempt: last.verification.ok ? "verified" : "verify failed" };
+    }
+    if (typeof last.ok === "boolean") {
+      return { attempts: item.attempts.length, lastAttempt: last.ok ? "ok" : (last.reason || "failed") };
+    }
+    return { attempts: item.attempts.length, lastAttempt: null };
   }
   return { attempts: typeof item.attempts === "number" ? item.attempts : 0, lastAttempt: null };
 }
@@ -849,7 +866,10 @@ export function buildHealView(input: {
     .map((item) => {
       const id = item.id ?? "heal-item";
       const sig8 = item.sig8 ?? (item.signature ? item.signature.slice(0, 8) : null);
-      const match = rows.find((row) => rowReferencesHeal(row, id, sig8));
+      const explicitRowId = typeof item.board_row === "string" && item.board_row.trim() ? item.board_row.trim().toUpperCase() : null;
+      const match =
+        (explicitRowId ? rows.find((row) => row.id.toUpperCase() === explicitRowId) : undefined) ??
+        rows.find((row) => rowReferencesHeal(row, id, sig8));
       const boardFeature = match?.id ?? null;
       const stage = healStageOf(item.state ?? null);
       const { attempts, lastAttempt } = attemptSummary(item);

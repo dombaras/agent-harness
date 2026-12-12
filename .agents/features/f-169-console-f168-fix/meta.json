@@ -1,0 +1,8 @@
+{
+  "id": "F-169",
+  "kind": "fix",
+  "risk": "low",
+  "requiresDiagnosis": true,
+  "createdAt": "2026-12-12T20:13:51.108Z",
+  "symptom": "console-f168-broken-500-and-ui-bugs"
+}
