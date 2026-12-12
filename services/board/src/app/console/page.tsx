@@ -11,10 +11,13 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const TOKEN_COOKIE = "board_token";
-const VIEWS = new Set<ConsoleView>(["board", "testing", "loop"]);
+const VIEWS = new Set<ConsoleView>(["board", "dev", "heal", "testing"]);
 
 function consoleView(value: string | undefined): ConsoleView | undefined {
-  return value && VIEWS.has(value as ConsoleView) ? (value as ConsoleView) : undefined;
+  if (!value) return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (normalized === "loop") return "dev";
+  return VIEWS.has(normalized as ConsoleView) ? (normalized as ConsoleView) : undefined;
 }
 
 /** Token entry: the form posts to a server action that exchanges the raw token

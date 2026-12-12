@@ -11,7 +11,7 @@ import { projectForToken } from "./console-auth";
  * can land straight on the agentic loop.
  */
 
-const VIEWS = new Set(["board", "testing", "loop"]);
+const VIEWS = new Set(["board", "dev", "heal", "testing", "loop"]);
 
 function isSecure(request: Request): boolean {
   const proto = (request.headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim().toLowerCase();

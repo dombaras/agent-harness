@@ -1,7 +1,7 @@
-/* Console labels for the agent-loop panel (F-138).
+/* Console labels & semantic helpers for the agent-loop workspaces (F-138, F-173).
  *
- * Every user-facing string comes from `strings.ts`; this module only maps the
- * typed snapshot unions onto those strings so the JSX stays declarative.
+ * Every user-facing string comes from `strings.ts`; this module maps typed
+ * snapshot unions onto those strings and semantic CSS tones so JSX stays clean.
  */
 
 import type { BadgeVariant } from "@/components/console/primitives";
@@ -10,15 +10,18 @@ import type {
   AgentLaneKey,
   AgentRunner,
   ControlState,
+  HealPolicyMode,
+  HealSourceKey,
+  HealSourceStatus,
+  HealStage,
   LaneResult,
   LaneStatus,
-  OrchestratorSummary,
 } from "@/lib/agent-loop";
 import type { FactoryAttentionKind, FactoryBoardRow, FactoryStationKey } from "@/lib/agent-loop-factory";
 import { factoryOriginOf, type FactoryOrigin } from "@/lib/agent-loop-origin";
-import type { HealStage } from "@/lib/agent-loop";
 
 export type ControlKey = ControlState["key"];
+export type SemanticTone = "ok" | "amber" | "danger" | "info" | "neutral";
 
 export const LANE_ICONS: Record<AgentLaneKey, string> = {
   "run-loop": "activity",
@@ -78,8 +81,22 @@ const FACTORY_ATTENTION_LABELS: Record<FactoryAttentionKind, string> = {
 };
 
 const RUNNER_LABELS: Record<AgentRunner["status"], string> = S.agentLoop.autonomy.runnerLabels;
-
 const INTAKE_KIND_LABELS: Record<string, string> = S.agentLoop.intake.kindLabels;
+const ORIGIN_LABELS: Record<FactoryOrigin, string> = {
+  board: S.agentLoop.origin.board,
+  heal: S.agentLoop.origin.heal,
+  feedback: S.agentLoop.origin.feedback,
+};
+const HEAL_STAGE_LABELS: Record<HealStage, string> = {
+  classified: S.agentLoop.heal.stageLabels.classified,
+  attempting: S.agentLoop.heal.stageLabels.attempting,
+  blocked: S.agentLoop.heal.stageLabels.blocked,
+  closed: S.agentLoop.heal.stageLabels.closed,
+};
+const HEAL_STATE_LABELS: Record<string, string> = S.agentLoop.heal.stateLabels;
+const HEAL_MODE_LABELS: Record<HealPolicyMode, string> = S.agentLoop.heal.modes;
+const HEAL_SOURCE_LABELS: Record<HealSourceKey, string> = S.agentLoop.heal.sourceLabels;
+const HEAL_SOURCE_STATUS_LABELS: Record<HealSourceStatus, string> = S.agentLoop.heal.sourceStatuses;
 
 export function laneLabel(lane: AgentLaneKey): string {
   return LANE_LABELS[lane] ?? S.agentLoop.laneLabels.orchestrator;
@@ -117,40 +134,89 @@ export function intakeKindLabel(kind: string): string {
   return INTAKE_KIND_LABELS[kind] ?? kind;
 }
 
-const ORIGIN_LABELS: Record<FactoryOrigin, string> = {
-  board: S.agentLoop.origin.board,
-  heal: S.agentLoop.origin.heal,
-  feedback: S.agentLoop.origin.feedback,
-};
-
 export function originLabel(origin: FactoryOrigin): string {
   return ORIGIN_LABELS[origin] ?? S.agentLoop.origin.board;
 }
 
 /** Delegates to the shared pure helper (`agent-loop-origin.ts`) so Intake
  *  badges match server-side station origin/healId parsing verbatim. */
-export function rowOrigin(row: Pick<FactoryBoardRow, "task" | "evidence">): { origin: FactoryOrigin; healId: string | null } {
+export function rowOrigin(row: Pick<FactoryBoardRow, "task" | "evidence">): {
+  origin: FactoryOrigin;
+  healId: string | null;
+} {
   return factoryOriginOf(row);
 }
-
-const HEAL_STAGE_LABELS: Record<HealStage, string> = {
-  classified: S.agentLoop.heal.stageLabels.classified,
-  attempting: S.agentLoop.heal.stageLabels.attempting,
-  blocked: S.agentLoop.heal.stageLabels.blocked,
-  closed: S.agentLoop.heal.stageLabels.closed,
-};
 
 export function healStageLabel(stage: HealStage): string {
   return HEAL_STAGE_LABELS[stage] ?? stage;
 }
 
-const HEAL_STATE_LABELS: Record<string, string> = S.agentLoop.heal.stateLabels;
-
-/** Distinct raw heal state label when it carries nuance beyond the stage
- *  column (e.g. `verified` inside In repair, or `quarantined` inside Blocked). */
+/** Distinct raw heal state label when it carries nuance beyond the stage column. */
 export function healStateLabel(state: string | null): string | null {
   if (!state) return null;
   return HEAL_STATE_LABELS[state] ?? null;
+}
+
+export function healModeLabel(mode: HealPolicyMode | undefined): string {
+  if (!mode) return HEAL_MODE_LABELS.unknown;
+  return HEAL_MODE_LABELS[mode] ?? HEAL_MODE_LABELS.unknown;
+}
+
+export function healModeTone(mode: HealPolicyMode | undefined): SemanticTone {
+  if (mode === "auto") return "ok";
+  if (mode === "assist") return "info";
+  if (mode === "observe") return "amber";
+  if (mode === "off") return "danger";
+  return "neutral";
+}
+
+export function healSourceLabel(source: HealSourceKey): string {
+  return HEAL_SOURCE_LABELS[source] ?? source;
+}
+
+export function healSourceStatusLabel(status: HealSourceStatus): string {
+  return HEAL_SOURCE_STATUS_LABELS[status] ?? status;
+}
+
+export function healSourceTone(status: HealSourceStatus): SemanticTone {
+  if (status === "fresh") return "ok";
+  if (status === "stale") return "amber";
+  if (status === "invalid") return "danger";
+  return "neutral";
+}
+
+export function severityTone(severity: string | null): SemanticTone {
+  if (!severity) return "neutral";
+  if (/critical|high|sev1|p1/i.test(severity)) return "danger";
+  if (/medium|med|warn|p2/i.test(severity)) return "amber";
+  return "neutral";
+}
+
+export function riskTone(risk: string | null): SemanticTone {
+  if (!risk) return "neutral";
+  if (/high|critical/i.test(risk)) return "danger";
+  if (/med/i.test(risk)) return "amber";
+  return "ok";
+}
+
+export function priorityClass(priority: string | null | undefined): string {
+  if (!priority) return "";
+  const upper = priority.trim().toUpperCase();
+  if (upper === "P1" || upper === "P2" || upper === "P3" || upper === "P4") {
+    return `c-badge--toned-${upper}`;
+  }
+  return "";
+}
+
+export function formatRelativeAge(ageMs: number | null): string {
+  if (ageMs === null || !Number.isFinite(ageMs) || ageMs < 0) return S.agentLoop.never;
+  const sec = Math.floor(ageMs / 1000);
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 48) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
 }
 
 export function controlLabel(key: ControlKey): string {
@@ -171,10 +237,4 @@ export function controlLabel(key: ControlKey): string {
 export function controlIcon(key: ControlKey): string {
   if (key === "orchestrator-run") return "play";
   return key === "orchestrator-pause" ? "pause" : key === "orchestrator-resume" ? "play" : "shield";
-}
-
-export function orchestratorStatusVariant(status: OrchestratorSummary["status"]): BadgeVariant {
-  if (status === "paused") return "destructive";
-  if (status === "running") return "default";
-  return "secondary";
 }

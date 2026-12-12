@@ -79,3 +79,23 @@ test("CONSOLE-HANDOFF: HTTPS sets a Secure cookie and HTTP does not", async () =
     assert.doesNotMatch(http.headers.get("set-cookie") ?? "", /Secure/i);
   });
 });
+
+test("F-173 CONSOLE-HANDOFF: dev, heal, and loop views are whitelisted case-insensitively", async () => {
+  await withTokens(async () => {
+    for (const [requested, expected] of [
+      ["dev", "dev"],
+      ["DEV", "dev"],
+      ["heal", "heal"],
+      ["HEAL", "heal"],
+      ["loop", "loop"],
+      ["testing", "testing"],
+    ] as const) {
+      const response = consoleHandoff(request(`?token=tok-alpha&view=${requested}`));
+      assert.equal(response.status, 303);
+      const location = locationOf(response);
+      assert.equal(location.pathname, "/console");
+      assert.equal(location.searchParams.get("view"), expected);
+      assert.equal(location.searchParams.get("token"), null);
+    }
+  });
+});

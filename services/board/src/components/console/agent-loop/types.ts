@@ -1,4 +1,4 @@
-/* Shared prop types for the agent-loop factory views (F-138). */
+/* Shared prop types for the agent-loop factory views (F-138, F-173). */
 
 import type { FeatureActionKey } from "./actions";
 
@@ -8,6 +8,13 @@ export interface ActionGate {
   reason: string | null;
 }
 
+/** Live summary counts reported up to ConsoleShell for topbar badges. */
+export interface LoopCounts {
+  devActive: number;
+  healOpen: number;
+  healBlocked: number;
+}
+
 /** Everything a feature-scoped action control needs, passed as one prop. */
 export interface FeatureActions {
   gate: ActionGate;
@@ -15,4 +22,6 @@ export interface FeatureActions {
   busyKey: string | null;
   onAction: (action: FeatureActionKey, feature: string) => void;
   onSelectFeature?: (feature: string) => void;
+  onInspectFeature?: (feature: string) => void;
+  onInspectHeal?: (healId: string) => void;
 }

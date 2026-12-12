@@ -22,7 +22,7 @@ export function ControlButton({
 }: {
   control: ControlState;
   busy: boolean;
-  variant?: "outline" | "destructive";
+  variant?: "default" | "outline" | "destructive";
   onRun: (control: ControlState) => void;
 }) {
   const t = S.agentLoop;

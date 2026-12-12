@@ -970,3 +970,26 @@ test("F-169 heal: detected/reopened stay classified; real attempt ok/verificatio
   assert.equal(detected?.stage, "classified");
   assert.equal(detected?.awaitingBoardRow, true);
 });
+
+test("F-173 snapshot: wires heal policy mode/sources, artifact checklist, operations, and devStatus", async () => {
+  const nowIso = new Date().toISOString();
+  await withTempRoot({
+    ".agents/heal.json": { mode: "observe", sources: ["nightly", "gate", "doctor", "drift", "ci", "uat"], kill_switch: true },
+    ".agents/features/f-173-ui/plan.md": "# Plan",
+    ".agents/qa-runs/heal/state.json": { items: [{ id: "heal-gate-1234abcd", sig8: "1234abcd", source: "gate", title: "broken gate", state: "classified", class: "product", last_seen: nowIso }] },
+    ".serve/orchestrator/state.json": { jobs: { "F-173-design": { id: "F-173-design", feature: "F-173", phase: "design", state: "running", worker: "design", steps: ["intent", "plan"], step: 1 } } },
+  }, async () => {
+    env.NODE_ENV = "development";
+    delete env.VERCEL;
+    const res = await readAgentLoop(process.cwd(), { rows: [{ id: "F-173", task: "[heal:gate:1234abcd] broken gate", priority: "P1", kind: "inprogress", epic: "console-loop" }] });
+    assert.equal(res.heal.mode, "observe");
+    assert.equal(res.heal.guards?.killSwitch, true);
+    assert.equal(res.heal.sources?.length, 6);
+    assert.equal(res.heal.items[0]?.devStatus?.station, "design");
+    assert.equal(res.heal.handoffQueue?.[0]?.id, "heal-gate-1234abcd");
+    const designItem = res.factory.stations.find((s) => s.key === "design")?.items[0];
+    assert.equal(designItem?.artifacts?.plan, true);
+    assert.deepEqual(designItem?.steps, ["intent", "plan"]);
+    assert.equal(res.operations.landLock.present, false);
+  });
+});

@@ -26,34 +26,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  buildFactoryView,
-  rowReferencesHeal,
-  type FactoryBoardRow,
-  type FactoryOrigin,
-  type FactoryView,
+  buildAimdSummary, buildFactoryView, buildLandLockSummary, buildLiveServesInfo,
+  type AimdRecordInput, type AimdSummary, type FactoryBoardRow, type FactoryJob,
+  type FactoryLandLock, type FactoryView, type LandLockSummary, type LiveServeInfo, type ServePidInput,
 } from "./agent-loop-factory";
-import { isProcessAlive } from "./agent-loop-process";
 import {
-  isRunnerRecordLive,
-  readRunnerLock,
-  runnerLogPath,
-  type RunnerLockRecord,
-} from "./orchestrator-runner-lock";
+  buildHealView, emptyHealView, readHealScorecard, readHealSourcesFreshness,
+  type FeedbackPolicy, type HealLatest, type HealPolicyConfig, type HealState, type HealView,
+} from "./agent-loop-heal";
+import { readFeatureArtifactChecklists } from "./agent-loop-artifacts";
+import { RUNNER_LOG_REL_PATH, readRunnerLogTail, type RunnerLogResponse } from "./agent-loop-log";
+import { isProcessAlive } from "./agent-loop-process";
+import { isRunnerRecordLive, readRunnerLock, runnerLogPath, type RunnerLockRecord } from "./orchestrator-runner-lock";
 
-export { FACTORY_STATIONS, buildFactoryView, factoryOriginOf, rowReferencesHeal } from "./agent-loop-factory";
+export { FACTORY_STATIONS, buildFactoryView, factoryOriginOf, isLandLockLive, rowReferencesHeal } from "./agent-loop-factory";
 export type {
-  FactoryAttention,
-  FactoryAttentionKind,
-  FactoryBoardRow,
-  FactoryCost,
-  FactoryHealth,
-  FactoryItem,
-  FactoryOrigin,
-  FactoryStation,
-  FactoryStationKey,
-  FactoryView,
-  FactoryViewInput,
+  AimdSummary, FactoryArtifactChecklist, FactoryAttention, FactoryAttentionKind, FactoryBoardRow,
+  FactoryCost, FactoryHealth, FactoryHistoryEntry, FactoryItem, FactoryJob, FactoryLandLock,
+  FactoryOrigin, FactoryStation, FactoryStationKey, FactoryView, FactoryViewInput, LandLockSummary, LiveServeInfo,
 } from "./agent-loop-factory";
+export { HEAL_SOURCES, buildHealView, emptyHealView, readHealScorecard, readHealSourcesFreshness } from "./agent-loop-heal";
+export type {
+  FeedbackPolicy, HealAttemptDetail, HealDevStatus, HealGuards, HealItemView, HealLatest,
+  HealPolicyConfig, HealPolicyMode, HealScorecard, HealScorecardRow, HealSourceFreshness,
+  HealSourceKey, HealSourceStatus, HealStage, HealState, HealTopDriver, HealView, HealViewInput,
+} from "./agent-loop-heal";
 
 export const AGENT_LANES = ["run-loop", "heal", "feedback", "nightly", "orchestrator"] as const;
 export type AgentLaneKey = (typeof AGENT_LANES)[number];
@@ -152,58 +149,13 @@ export interface AgentLoopLimitation {
   message: string;
 }
 
-/** Heal pipeline stage a fix item sits in. Closed items are shown (recently)
- *  but are not actionable; blocked items need a human. */
-export type HealStage = "classified" | "attempting" | "blocked" | "closed";
+export type RunnerLogPreview = RunnerLogResponse;
 
-/** One heal-loop product: a detected failure (gate/doctor/nightly/ci/uat/human)
- *  classified for repair. `boardFeature` is the board row heal promoted it to —
- *  that row is the handoff into the dev loop. */
-export interface HealItemView {
-  id: string;
-  source: string | null;
-  kind: string | null;
-  title: string;
-  state: string | null;
-  stage: HealStage;
-  severity: string | null;
-  /** Classification: `product` fixes become board rows for the dev loop. */
-  class: string | null;
-  risk: string | null;
-  playbook: string | null;
-  test: string | null;
-  errorLine: string | null;
-  occurrences: number | null;
-  firstSeen: string | null;
-  lastSeen: string | null;
-  attempts: number;
-  /** Outcome of the most recent repair attempt, when recorded. */
-  lastAttempt: string | null;
-  /** Board row this fix item was promoted to, if any. */
-  boardFeature: string | null;
-  /** Classified product fix whose board row is waiting at dev Intake (not yet
-   *  journaled): an operator can take it into the dev loop right now. */
-  readyForDev: boolean;
-  /** Classified product fix with no board row yet (promotion pending). */
-  awaitingBoardRow: boolean;
-}
-
-/** Heal-loop view-model: guards + fix items + the dev-loop handoff queue. */
-export interface HealView {
-  available: boolean;
-  lastRunAt: string | null;
-  openCount: number;
-  blockedCount: number;
-  classifiedCount: number;
-  closedCount: number;
-  /** Fix items ready to enter the dev loop (subset of items). */
-  readyCount: number;
-  killSwitch: boolean;
-  breakerUntil: string | null;
-  redMain: boolean;
-  errorBudgetFrozen: boolean;
-  consecutiveFailures: number;
-  items: HealItemView[];
+export interface AgentOperations {
+  landLock: LandLockSummary;
+  serves: LiveServeInfo[];
+  aimd: AimdSummary;
+  runnerLog: RunnerLogPreview;
 }
 
 export interface AgentLoopResponse {
@@ -226,9 +178,10 @@ export interface AgentLoopResponse {
     lastUpdated: string;
   };
   lanes: AgentLane[];
-  /** Heal loop: fix items, safety guards, and the handoff queue into dev. */
+  /** Heal loop: fix items, safety guards, sources, scorecard, and handoff queue. */
   heal: HealView;
   factory: FactoryView;
+  operations: AgentOperations;
   orchestrator: OrchestratorSummary;
   timeline: TimelineEntry[];
   queue: QueueItem[];
@@ -241,52 +194,17 @@ export interface AgentLoopResponse {
 /* Internal artifact shapes (loose on purpose — artifacts may drift).  */
 /* ------------------------------------------------------------------ */
 
-interface ServeRecord {
-  pid?: number | string;
-  name?: string;
-  group?: string;
-  cmd?: string;
-  heavy?: boolean;
-  startedAt?: string;
-}
-
-interface OrchestratorJob {
-  id?: string;
-  feature?: string;
-  phase?: string;
-  state?: string;
-  priority?: string;
-  worker?: string | null;
-  risk?: string | null;
-  enqueuedAt?: number;
-  readyAt?: number;
-  updatedAt?: number;
-  reason?: string | null;
-}
-
 interface OrchestratorState {
   paused?: { reason?: string; detail?: string | null; at?: number } | null;
+  aimd?: AimdRecordInput | null;
   approvals?: Record<string, unknown>;
-  jobs?: Record<string, OrchestratorJob>;
+  jobs?: Record<string, FactoryJob>;
 }
 
 /** `.agents/orchestrator.json` — the operator-owned autonomy switch + budget. */
 interface OrchestratorConfig {
   enabled?: boolean;
   budget?: { perRunUsd?: number; monthlyUsd?: number };
-}
-
-interface LandLockRecord {
-  holder?: string;
-  feature?: string | null;
-  pid?: number;
-  bootId?: string | null;
-  procStart?: string | null;
-  startedAt?: number;
-  heartbeatAt?: number;
-  ttlMs?: number;
-  live?: boolean;
-  status?: { live?: boolean };
 }
 
 interface NightlyPhase {
@@ -309,56 +227,6 @@ interface NightlyReport {
   durationMs?: number;
   phases?: NightlyPhase[];
   failures?: NightlyFailure[];
-}
-
-interface HealAttemptRecord {
-  state?: string;
-  outcome?: string;
-  result?: string;
-  ok?: boolean;
-  reason?: string;
-  verification?: { ok?: boolean };
-}
-
-interface HealItem {
-  id?: string;
-  sig8?: string;
-  source?: string;
-  kind?: string;
-  title?: string;
-  test?: string;
-  error_line?: string;
-  state?: string;
-  severity?: string;
-  class?: string;
-  risk?: string;
-  playbook?: string;
-  board_row?: string | null;
-  occurrences?: number;
-  first_seen?: string;
-  signature?: string;
-  last_seen?: string;
-  attempts?: HealAttemptRecord[] | number;
-}
-
-interface HealState {
-  items?: HealItem[];
-  samples?: Array<{ at?: string; source?: string; name?: string; value?: number; unit?: string; ok?: boolean | null }>;
-  red_main?: boolean;
-  error_budget_frozen?: boolean;
-  consecutive_failures?: number;
-  breaker_until?: string | null;
-}
-
-interface HealLatest {
-  stamp?: string;
-  generated_at?: string;
-  hhi?: number | null;
-}
-
-interface FeedbackPolicy {
-  kill_switch?: boolean;
-  mode?: string;
 }
 
 interface AutoCheckpoint {
@@ -409,7 +277,7 @@ function readEventLog(filePath: string): { events: Array<Record<string, unknown>
   return { events, available: true };
 }
 
-function readLiveServes(root: string): ServeRecord[] {
+function readLiveServes(root: string): ServePidInput[] {
   const dir = devRoot(root, ".serve");
   let entries: string[];
   try {
@@ -417,19 +285,19 @@ function readLiveServes(root: string): ServeRecord[] {
   } catch {
     return [];
   }
-  const live: ServeRecord[] = [];
+  const live: ServePidInput[] = [];
   for (const entry of entries) {
     if (!entry.endsWith(".pid")) continue;
     const raw = readJsonFile(path.join(dir, entry));
     if (!raw || typeof raw !== "object") continue;
-    const record = raw as ServeRecord;
+    const record = raw as ServePidInput;
     if (!isProcessAlive(Number(record.pid))) continue;
-    live.push(record);
+    live.push({ ...record, fileName: entry.replace(/\.pid$/, "") });
   }
   return live;
 }
 
-function serveMatches(serves: ServeRecord[], re: RegExp): ServeRecord | null {
+function serveMatches(serves: ServePidInput[], re: RegExp): ServePidInput | null {
   const match = serves.find((record) => re.test(`${record.name ?? ""} ${record.cmd ?? ""} ${record.group ?? ""}`.toLowerCase()));
   return match ?? null;
 }
@@ -468,7 +336,7 @@ const FRESHNESS_MS = {
 } as const;
 
 function readRunLoop(
-  serves: ServeRecord[],
+  serves: ServePidInput[],
   checkpoint: AutoCheckpoint | null,
   runner: RunnerLockRecord | null,
   runnerLive: boolean,
@@ -498,10 +366,18 @@ function readRunLoop(
   };
 }
 
-function readHeal(serves: ServeRecord[], state: HealState | null, latest: HealLatest | null, policy: FeedbackPolicy | null, now: number): AgentLane {
+function readHeal(
+  serves: ServePidInput[],
+  state: HealState | null,
+  latest: HealLatest | null,
+  policy: FeedbackPolicy | null,
+  healPolicy: HealPolicyConfig | null,
+  now: number,
+): AgentLane {
   const live = serveMatches(serves, /heal/);
   const breakerOpen = Boolean(state?.breaker_until && Date.parse(state.breaker_until) > now);
-  const paused = Boolean(policy?.kill_switch) || breakerOpen;
+  const killSwitch = Boolean(policy?.kill_switch || healPolicy?.kill_switch);
+  const paused = killSwitch || breakerOpen;
   const failing = (state?.items ?? []).filter((item) => ["escalated", "reverted"].includes(item.state ?? ""));
   const lastAt = newestIso([latest?.generated_at ?? null, ...failing.map((item) => item.last_seen ?? null), live?.startedAt ?? null]);
   const status: LaneStatus = live ? "running" : paused ? "paused" : state || latest ? "idle" : "unknown";
@@ -512,7 +388,7 @@ function readHeal(serves: ServeRecord[], state: HealState | null, latest: HealLa
     lastResult,
     lastAt,
     detail: paused
-      ? policy?.kill_switch
+      ? killSwitch
         ? "Heal kill switch is on"
         : `Breaker open until ${state?.breaker_until}`
       : failing.length > 0
@@ -551,7 +427,7 @@ function readFeedback(state: HealState | null, policy: FeedbackPolicy | null, no
   };
 }
 
-function readNightly(serves: ServeRecord[], nightly: NightlyReport | null, now: number): AgentLane {
+function readNightly(serves: ServePidInput[], nightly: NightlyReport | null, now: number): AgentLane {
   const live = serveMatches(serves, /nightly/);
   const lastAt = toIso(nightly?.finishedAt ?? nightly?.startedAt);
   const result = nightly?.verdict === "pass" ? "pass" : nightly?.verdict === "fail" ? "fail" : "unknown";
@@ -770,7 +646,7 @@ function buildBudget(config: OrchestratorConfig | null): AgentBudget {
 function buildRunner(
   enabled: boolean,
   local: boolean,
-  serves: ServeRecord[],
+  serves: ServePidInput[],
   runner: RunnerLockRecord | null,
   runnerLive: boolean,
 ): AgentRunner {
@@ -811,136 +687,15 @@ function buildControls(local: boolean, enabled: boolean, runner: AgentRunner): C
   ];
 }
 
-/* ------------------------------------------------------------------ */
-/* Heal view-model                                                     */
-/* ------------------------------------------------------------------ */
-
-const HEAL_CLASSIFIED_STATES = ["detected", "classified", "reopened"];
-const HEAL_BLOCKED_STATES = ["escalated", "reverted", "quarantined"];
-const HEAL_CLOSED_STATES = ["closed", "resolved", "ignored"];
-
-function healStageOf(state: string | null): HealStage {
-  if (!state || HEAL_CLOSED_STATES.includes(state)) return "closed";
-  if (HEAL_BLOCKED_STATES.includes(state)) return "blocked";
-  if (HEAL_CLASSIFIED_STATES.includes(state)) return "classified";
-  // planned / attempting / repairing / verifying / verified / landed / observing
-  return "attempting";
-}
-
-function attemptSummary(item: HealItem): { attempts: number; lastAttempt: string | null } {
-  if (Array.isArray(item.attempts)) {
-    const last = item.attempts[item.attempts.length - 1];
-    if (!last) return { attempts: 0, lastAttempt: null };
-    const explicit = last.outcome ?? last.result ?? last.state ?? null;
-    if (explicit) return { attempts: item.attempts.length, lastAttempt: explicit };
-    if (typeof last.verification?.ok === "boolean") {
-      return { attempts: item.attempts.length, lastAttempt: last.verification.ok ? "verified" : "verify failed" };
-    }
-    if (typeof last.ok === "boolean") {
-      return { attempts: item.attempts.length, lastAttempt: last.ok ? "ok" : (last.reason || "failed") };
-    }
-    return { attempts: item.attempts.length, lastAttempt: null };
-  }
-  return { attempts: typeof item.attempts === "number" ? item.attempts : 0, lastAttempt: null };
-}
-
-/** Project heal state into the Heal tab's view-model. Board rows link a fix
- *  item to its dev-loop handoff row by heal id / signature in task+evidence;
- *  journaled features are already inside the dev loop, so they are not
- *  "ready" again. Never invents: missing state is `available: false`. */
-export function buildHealView(input: {
-  state: HealState | null;
-  latest: HealLatest | null;
-  policy: FeedbackPolicy | null;
-  rows?: FactoryBoardRow[];
-  journaled?: Set<string>;
-  now: number;
-}): HealView {
-  const { state, latest, policy } = input;
-  const rows = Array.isArray(input.rows) ? input.rows : [];
-  const journaled = input.journaled ?? new Set<string>();
-  const breakerOpen = Boolean(state?.breaker_until && Date.parse(state.breaker_until) > input.now);
-
-  const items: HealItemView[] = (state?.items ?? [])
-    .filter((item) => item && (item.id || item.title))
-    .map((item) => {
-      const id = item.id ?? "heal-item";
-      const sig8 = item.sig8 ?? (item.signature ? item.signature.slice(0, 8) : null);
-      const explicitRowId = typeof item.board_row === "string" && item.board_row.trim() ? item.board_row.trim().toUpperCase() : null;
-      const match =
-        (explicitRowId ? rows.find((row) => row.id.toUpperCase() === explicitRowId) : undefined) ??
-        rows.find((row) => rowReferencesHeal(row, id, sig8));
-      const boardFeature = match?.id ?? null;
-      const stage = healStageOf(item.state ?? null);
-      const { attempts, lastAttempt } = attemptSummary(item);
-      const isProduct = (item.class ?? "").toLowerCase() === "product";
-      return {
-        id,
-        source: item.source ?? null,
-        kind: item.kind ?? null,
-        title: item.title ?? item.error_line ?? id,
-        state: item.state ?? null,
-        stage,
-        severity: item.severity ?? null,
-        class: item.class ?? null,
-        risk: item.risk ?? null,
-        playbook: item.playbook ?? null,
-        test: item.test ?? null,
-        errorLine: item.error_line ?? null,
-        occurrences: typeof item.occurrences === "number" ? item.occurrences : null,
-        firstSeen: toIso(item.first_seen) ?? item.first_seen ?? null,
-        lastSeen: toIso(item.last_seen) ?? item.last_seen ?? null,
-        attempts,
-        lastAttempt,
-        boardFeature,
-        readyForDev: Boolean(
-          isProduct && stage === "classified" && boardFeature && !journaled.has(boardFeature.toUpperCase()),
-        ),
-        awaitingBoardRow: Boolean(isProduct && stage === "classified" && !boardFeature),
-      };
-    })
-    .sort((a, b) => {
-      // Actionable first: ready → blocked → attempting → classified → closed,
-      // then most recently seen. Closed items trail so the tab leads with work.
-      const rank = (v: HealItemView) =>
-        v.readyForDev ? 0 : v.stage === "blocked" ? 1 : v.stage === "attempting" ? 2 : v.stage === "classified" ? 3 : 4;
-      const byRank = rank(a) - rank(b);
-      if (byRank !== 0) return byRank;
-      return Date.parse(b.lastSeen ?? "") - Date.parse(a.lastSeen ?? "");
-    });
-
+function emptyOperations(): AgentOperations {
   return {
-    available: Boolean(state || latest),
-    lastRunAt: toIso(latest?.generated_at) ?? latest?.generated_at ?? null,
-    openCount: items.filter((item) => item.stage !== "closed").length,
-    blockedCount: items.filter((item) => item.stage === "blocked").length,
-    classifiedCount: items.filter((item) => item.stage === "classified").length,
-    closedCount: items.filter((item) => item.stage === "closed").length,
-    readyCount: items.filter((item) => item.readyForDev).length,
-    killSwitch: Boolean(policy?.kill_switch),
-    breakerUntil: breakerOpen ? (state?.breaker_until ?? null) : null,
-    redMain: Boolean(state?.red_main),
-    errorBudgetFrozen: Boolean(state?.error_budget_frozen),
-    consecutiveFailures: state?.consecutive_failures ?? 0,
-    items,
-  };
-}
-
-function emptyHealView(): HealView {
-  return {
-    available: false,
-    lastRunAt: null,
-    openCount: 0,
-    blockedCount: 0,
-    classifiedCount: 0,
-    closedCount: 0,
-    readyCount: 0,
-    killSwitch: false,
-    breakerUntil: null,
-    redMain: false,
-    errorBudgetFrozen: false,
-    consecutiveFailures: 0,
-    items: [],
+    landLock: buildLandLockSummary(null, 0),
+    serves: [],
+    aimd: buildAimdSummary(null),
+    runnerLog: {
+      available: false, path: RUNNER_LOG_REL_PATH, lines: [], totalLines: 0,
+      truncated: false, sizeBytes: 0, updatedAt: null,
+    },
   };
 }
 
@@ -1052,6 +807,7 @@ function deployedResponse(generatedAt: string): AgentLoopResponse {
       ...factory,
       intake: { available: false, note: LIMITATION_MESSAGE, rows: [] },
     },
+    operations: emptyOperations(),
     orchestrator: {
       status: "unknown",
       paused: false,
@@ -1111,6 +867,7 @@ export async function readAgentLoop(
   const nightlyPath = devRoot(root, ".agents", "qa-runs", "nightly", "latest.json");
   const healStatePath = devRoot(root, ".agents", "qa-runs", "heal", "state.json");
   const healLatestPath = devRoot(root, ".agents", "qa-runs", "heal", "latest.json");
+  const healPolicyPath = devRoot(root, ".agents", "heal.json");
   const feedbackPath = devRoot(root, ".agents", "feedback.json");
   const checkpointPath = devRoot(root, ".agents", "auto-checkpoint.json");
   const orchestratorStatePath = devRoot(root, ".serve", "orchestrator", "state.json");
@@ -1121,11 +878,12 @@ export async function readAgentLoop(
   const nightly = readJsonFile(nightlyPath) as NightlyReport | null;
   const healState = readJsonFile(healStatePath) as HealState | null;
   const healLatest = readJsonFile(healLatestPath) as HealLatest | null;
+  const healPolicy = readJsonFile(healPolicyPath) as HealPolicyConfig | null;
   const feedbackPolicy = readJsonFile(feedbackPath) as FeedbackPolicy | null;
   const checkpoint = readJsonFile(checkpointPath) as AutoCheckpoint | null;
   const orchestratorState = readJsonFile(orchestratorStatePath) as OrchestratorState | null;
   const orchestratorConfig = readJsonFile(orchestratorConfigPath) as OrchestratorConfig | null;
-  const landLock = readJsonFile(landLockPath) as LandLockRecord | null;
+  const landLock = readJsonFile(landLockPath) as FactoryLandLock | null;
   const eventLog = readEventLog(orchestratorEventsPath);
   const enabled = isAutonomyEnabled(root, orchestratorConfig);
 
@@ -1135,21 +893,41 @@ export async function readAgentLoop(
   const { lane: orchestratorLane, queue, summary: orchestratorSummary } = readOrchestrator(orchestratorState, now);
   const lanes: AgentLane[] = [
     readRunLoop(serves, checkpoint, runnerRecord, runnerLive, now),
-    readHeal(serves, healState, healLatest, feedbackPolicy, now),
+    readHeal(serves, healState, healLatest, feedbackPolicy, healPolicy, now),
     readFeedback(healState, feedbackPolicy, now),
     readNightly(serves, nightly, now),
     orchestratorLane,
   ];
 
+  const jobs = Object.values(orchestratorState?.jobs ?? {});
+  const featureHints: Array<{ feature: string; worktreeHint?: string | null }> = [];
+  for (const job of jobs) {
+    if (job?.feature) featureHints.push({ feature: job.feature, worktreeHint: job.worktree });
+  }
+  for (const row of options.rows ?? []) {
+    if (row?.id) featureHints.push({ feature: row.id });
+  }
+  const artifactsByFeature = readFeatureArtifactChecklists(root, featureHints);
+
   const factory = buildFactoryView({
     now,
-    jobs: Object.values(orchestratorState?.jobs ?? {}),
+    jobs,
     events: eventLog.available ? eventLog.events : null,
     pause: orchestratorState?.paused ?? null,
     approvals: orchestratorState?.approvals ?? {},
     landLock,
     rows: options.rows,
+    artifactsByFeature,
   });
+
+  const healSources = readHealSourcesFreshness(root, healPolicy, healState, now);
+  const healScorecard = readHealScorecard(root, healLatest);
+  const operations: AgentOperations = {
+    landLock: buildLandLockSummary(landLock, now),
+    serves: buildLiveServesInfo(serves),
+    aimd: buildAimdSummary(orchestratorState?.aimd),
+    runnerLog: readRunnerLogTail(root, 20),
+  };
 
   const runner = buildRunner(enabled, true, serves, runnerRecord, runnerLive);
   return {
@@ -1167,15 +945,20 @@ export async function readAgentLoop(
       state: healState,
       latest: healLatest,
       policy: feedbackPolicy,
+      healPolicy,
       rows: options.rows,
       journaled: new Set(
-        Object.values(orchestratorState?.jobs ?? {})
+        jobs
           .map((job) => String(job?.feature ?? "").toUpperCase())
           .filter(Boolean),
       ),
+      factory,
+      sources: healSources,
+      scorecard: healScorecard,
       now,
     }),
     factory,
+    operations,
     orchestrator: orchestratorSummary,
     timeline: readTimeline(nightly, eventLog.events, checkpoint),
     queue,
@@ -1185,6 +968,7 @@ export async function readAgentLoop(
       sourceStatus(nightlyPath, { raw: nightly, error: null }),
       sourceStatus(healStatePath, { raw: healState, error: null }),
       sourceStatus(healLatestPath, { raw: healLatest, error: null }),
+      sourceStatus(healPolicyPath, { raw: healPolicy, error: null }),
       sourceStatus(feedbackPath, { raw: feedbackPolicy, error: null }),
       sourceStatus(checkpointPath, { raw: checkpoint, error: null }),
       sourceStatus(orchestratorStatePath, { raw: orchestratorState, error: null }),
