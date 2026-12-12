@@ -70,6 +70,7 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
+| F-173 | P1 | console-loop | Redesign Software Factory console UI with separated Dev Loop & Heal Loop workspaces, deep job/artifact inspector, runner log viewer, capacity/locks panel, and Heal-to-Dev handoff tracking | User-approved full console redesign (top-level Dev loop / Heal loop separation, Mission Control pipeline, feature artifact/log drill-downs, heal source freshness & HHI scorecard) | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
