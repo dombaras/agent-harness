@@ -6,6 +6,7 @@
  */
 
 :root {
+  color-scheme: light dark;
   --c-bg: #f4f5f7;
   --c-surface: #ffffff;
   --c-surface-subtle: #fafafb;
