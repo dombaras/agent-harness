@@ -99,3 +99,19 @@ test("F-173 CONSOLE-HANDOFF: dev, heal, and loop views are whitelisted case-inse
     }
   });
 });
+
+test("F-175 CONSOLE-HANDOFF: a loop item survives the exchange; board/testing items are dropped", async () => {
+  await withTokens(async () => {
+    const dev = locationOf(consoleHandoff(request("?token=tok-alpha&view=dev&item=F-175")));
+    assert.equal(dev.searchParams.get("view"), "dev");
+    assert.equal(dev.searchParams.get("item"), "F-175");
+
+    const heal = locationOf(
+      consoleHandoff(request("?token=tok-alpha&view=heal&item=heal-gate-3e3fc377")),
+    );
+    assert.equal(heal.searchParams.get("item"), "heal-gate-3e3fc377");
+
+    const board = locationOf(consoleHandoff(request("?token=tok-alpha&view=board&item=F-175")));
+    assert.equal(board.searchParams.get("item"), null);
+  });
+});

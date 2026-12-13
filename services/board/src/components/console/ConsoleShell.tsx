@@ -10,10 +10,11 @@ import { consoleFetch, readJson, startVisibilityPoll } from "@/components/consol
 import { S } from "@/components/console/strings";
 import { Toaster } from "@/components/console/toast";
 import type { BacklogBoard, BoardAction } from "@/components/console/backlog/types";
+import { buildConsoleQuery, type ConsoleView } from "@/lib/console-url";
 
 const BOARD_POLL_MS = 60_000;
 
-export type ConsoleView = "board" | "dev" | "heal" | "testing";
+export type { ConsoleView };
 
 const TABS: { id: ConsoleView; label: string }[] = [
   { id: "board", label: S.shell.tabs.board },
@@ -22,14 +23,13 @@ const TABS: { id: ConsoleView; label: string }[] = [
   { id: "testing", label: S.shell.tabs.testing },
 ];
 
-/** Update `?view=` in the address bar without full navigation or losing token safety. */
-function syncUrlView(nextView: ConsoleView): void {
+/** Mirror `?view=` + `?item=` into the address bar without navigation, and
+ *  without ever leaving the exchanged token in the URL. */
+function syncConsoleUrl(nextView: ConsoleView, item: string | null): void {
   if (typeof window === "undefined") return;
   try {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("token");
-    url.searchParams.set("view", nextView);
-    window.history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}${url.hash}`);
+    const query = buildConsoleQuery(nextView, item);
+    window.history.replaceState(null, "", `${window.location.pathname}?${query}${window.location.hash}`);
   } catch {
     /* ignore history errors in restricted browser contexts */
   }
@@ -43,23 +43,29 @@ export function ConsoleShell({
   project,
   root,
   initialView = "board",
+  initialItem = null,
 }: {
   project: string;
   root: string;
   initialView?: ConsoleView;
+  /** Work item from `?item=`, restored into the matching loop drawer. */
+  initialItem?: string | null;
 }) {
   const [view, setView] = useState<ConsoleView>(initialView);
   const [board, setBoard] = useState<BacklogBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [boardFocus, setBoardFocus] = useState<string | null>(null);
-  const [devFocusFeature, setDevFocusFeature] = useState<string | null>(null);
-  const [healFocusId, setHealFocusId] = useState<string | null>(null);
+  const [devFocusFeature, setDevFocusFeature] = useState<string | null>(
+    initialView === "dev" ? initialItem : null,
+  );
+  const [healFocusId, setHealFocusId] = useState<string | null>(initialView === "heal" ? initialItem : null);
   const [loopCounts, setLoopCounts] = useState<LoopCounts | null>(null);
 
-  const switchView = useCallback((nextView: ConsoleView) => {
+  /** Tab switch clears the open item; a loop jump can carry one. */
+  const switchView = useCallback((nextView: ConsoleView, item: string | null = null) => {
     setView(nextView);
-    syncUrlView(nextView);
+    syncConsoleUrl(nextView, item);
   }, []);
 
   /** Jump to a feature row on the Board tab. Cleared once Board consumes it. */
@@ -72,25 +78,33 @@ export function ConsoleShell({
   );
   const clearBoardFocus = useCallback(() => setBoardFocus(null), []);
 
-  /** Jump from Heal loop into Dev loop and open FeatureInspectorDrawer. */
+  /** Jump from Heal loop into Dev loop and open the work item drawer. */
   const inspectInDev = useCallback(
     (feature: string) => {
       setDevFocusFeature(feature);
-      switchView("dev");
+      switchView("dev", feature);
     },
     [switchView],
   );
   const clearDevFocus = useCallback(() => setDevFocusFeature(null), []);
 
-  /** Jump from Dev loop into Heal loop and open HealDetailDrawer. */
+  /** Jump from Dev loop into Heal loop and open the work item drawer. */
   const inspectInHeal = useCallback(
     (healId: string) => {
       setHealFocusId(healId);
-      switchView("heal");
+      switchView("heal", healId);
     },
     [switchView],
   );
   const clearHealFocus = useCallback(() => setHealFocusId(null), []);
+
+  /** Drawer open/close inside a loop rewrites `?item=` for the current view. */
+  const onDevItemChange = useCallback((id: string | null) => {
+    syncConsoleUrl("dev", id);
+  }, []);
+  const onHealItemChange = useCallback((id: string | null) => {
+    syncConsoleUrl("heal", id);
+  }, []);
 
   const loadBoard = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -160,7 +174,11 @@ export function ConsoleShell({
                 key={tab.id}
                 type="button"
                 aria-current={view === tab.id ? "page" : undefined}
-                onClick={() => switchView(tab.id)}
+                onClick={() => {
+                  // Re-clicking the active tab must not clear a drawer that is
+                  // still open (its selection lives in the workspace).
+                  if (view !== tab.id) switchView(tab.id);
+                }}
               >
                 <span>{tab.label}</span>
                 {devBadge !== null ? <span className="c-nav-count">{devBadge}</span> : null}
@@ -205,6 +223,8 @@ export function ConsoleShell({
             onFocusFeatureHandled={clearDevFocus}
             focusHealId={healFocusId}
             onFocusHealHandled={clearHealFocus}
+            onDevItemChange={onDevItemChange}
+            onHealItemChange={onHealItemChange}
             onCountsChange={setLoopCounts}
           />
         ) : null}

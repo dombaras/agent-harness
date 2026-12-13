@@ -28,6 +28,8 @@ export function AgentLoopPanel({
   focusHealId,
   onFocusHealHandled,
   onCountsChange,
+  onDevItemChange,
+  onHealItemChange,
 }: {
   mode: "dev" | "heal";
   onSelectFeature?: (feature: string) => void;
@@ -40,6 +42,10 @@ export function AgentLoopPanel({
   focusHealId?: string | null;
   onFocusHealHandled?: () => void;
   onCountsChange?: (counts: LoopCounts) => void;
+  /** Dev drawer open item, mirrored into `?item=` by the shell. */
+  onDevItemChange?: (id: string | null) => void;
+  /** Heal drawer open item, mirrored into `?item=` by the shell. */
+  onHealItemChange?: (id: string | null) => void;
 }) {
   const t = S.agentLoop;
   const {
@@ -123,6 +129,7 @@ export function AgentLoopPanel({
           onOpenBoard={onOpenBoard}
           focusFeature={focusFeature}
           onFocusFeatureHandled={onFocusFeatureHandled}
+          onItemChange={onDevItemChange}
         />
       ) : (
         <HealLoopWorkspace
@@ -137,6 +144,7 @@ export function AgentLoopPanel({
           onOpenTesting={onOpenTesting}
           focusHealId={focusHealId}
           onFocusHealHandled={onFocusHealHandled}
+          onItemChange={onHealItemChange}
         />
       )}
     </div>

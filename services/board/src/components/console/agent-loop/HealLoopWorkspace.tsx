@@ -1,26 +1,26 @@
 "use client";
 
-/* Dedicated Heal Loop Workspace (F-173).
+/* Dedicated Heal Loop Workspace (F-173, F-175 Slice 2).
  *
  * Owns its own 1-row Command Bar + Safety Guards, 6-pill Source Freshness
  * Strip, Dev-Loop Handoff Queue with live Dev-station jump badges, 4-column
- * Fix Items Board, Slide-Over Heal Detail Drawer, HHI/SLO Scorecard, and
- * Heal/Nightly/Feedback lanes & timeline.
+ * Fix Items Board, the shared WorkItem drawer (Heal mode), HHI/SLO Scorecard,
+ * and Heal/Nightly/Feedback lanes & timeline.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Card, CardContent, Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import type { AgentLoopResponse, ControlState, HealItemView, HealView } from "@/lib/agent-loop";
 import { HealBoard } from "./HealBoard";
 import { HealCommandBar } from "./HealCommandBar";
-import { HealDetailDrawer } from "./HealDetailDrawer";
 import { HealHandoffQueue } from "./HealHandoffQueue";
 import { HealScorecardCard } from "./HealScorecard";
 import { LanesSection } from "./LanesSection";
 import { SourceFreshnessStrip } from "./SourceFreshnessStrip";
 import { TimelineCard } from "./TimelineQueueCards";
 import type { FeatureActions } from "./types";
+import { WorkItemDrawer } from "./WorkItemDrawer";
 
 export function HealLoopWorkspace({
   data,
@@ -34,6 +34,7 @@ export function HealLoopWorkspace({
   onOpenTesting,
   focusHealId,
   onFocusHealHandled,
+  onItemChange,
 }: {
   data: AgentLoopResponse;
   heal: HealView;
@@ -46,15 +47,32 @@ export function HealLoopWorkspace({
   onOpenTesting?: () => void;
   focusHealId?: string | null;
   onFocusHealHandled?: () => void;
+  /** Reports the open work item so the shell can mirror it into `?item=`. */
+  onItemChange?: (id: string | null) => void;
 }) {
   const t = S.agentLoop.heal;
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  /** Single open/close path so every drawer transition updates the URL state. */
+  const selectItem = useCallback(
+    (next: string | null) => {
+      setSelectedId(next);
+      onItemChange?.(next);
+    },
+    [onItemChange],
+  );
+
   useEffect(() => {
     if (!focusHealId) return;
-    setSelectedId(focusHealId);
+    const needle = focusHealId.toLowerCase();
+    const known =
+      heal.items.some((entry) => entry.id.toLowerCase() === needle) ||
+      (heal.handoffQueue ?? []).some((entry) => entry.id.toLowerCase() === needle);
+    // A stale or cross-loop `?item=` id must not open an empty drawer.
+    if (known) selectItem(focusHealId);
+    else onItemChange?.(null);
     onFocusHealHandled?.();
-  }, [focusHealId, onFocusHealHandled]);
+  }, [focusHealId, heal.handoffQueue, heal.items, onFocusHealHandled, onItemChange, selectItem]);
 
   const healLanes = useMemo(
     () => data.lanes.filter((lane) => lane.lane === "heal" || lane.lane === "feedback" || lane.lane === "nightly"),
@@ -122,7 +140,7 @@ export function HealLoopWorkspace({
           <HealHandoffQueue
             items={handoffQueue}
             actions={actions}
-            onInspectHeal={(item) => setSelectedId(item.id)}
+            onInspectHeal={(item) => selectItem(item.id)}
             onInspectInDev={onInspectInDev}
           />
 
@@ -145,7 +163,7 @@ export function HealLoopWorkspace({
           ) : (
             <HealBoard
               items={heal.items}
-              onInspect={(item) => setSelectedId(item.id)}
+              onInspect={(item) => selectItem(item.id)}
               onSelectFeature={actions.onSelectFeature}
               onInspectInDev={onInspectInDev}
             />
@@ -159,10 +177,10 @@ export function HealLoopWorkspace({
 
       <TimelineCard timeline={healTimeline} />
 
-      <HealDetailDrawer
-        item={selectedItem}
+      <WorkItemDrawer
+        selection={selectedItem ? { mode: "heal", item: selectedItem } : null}
         actions={actions}
-        onClose={() => setSelectedId(null)}
+        onClose={() => selectItem(null)}
         onInspectInDev={onInspectInDev}
       />
     </div>

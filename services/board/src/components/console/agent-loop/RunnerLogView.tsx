@@ -1,6 +1,10 @@
 "use client";
 
-/* Live-tailed `.serve/orchestrator/runner.log` viewer inside OperationsDock (F-173). */
+/* Live-tailed `.serve/orchestrator/runner.log` viewer (F-173, F-175 Slice 2).
+ *
+ * Used both inside OperationsDock (seeded from the snapshot) and inside the
+ * WorkItem drawer's Logs tab (no seed, so it fetches only while mounted).
+ */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { consoleFetch, readJson, startVisibilityPoll } from "@/components/console/api";
@@ -16,13 +20,14 @@ export function RunnerLogView({
   localArtifactsAvailable,
   onStartPreview,
 }: {
-  initialPreview: RunnerLogResponse;
+  /** Snapshot seed from the operations payload; omit to fetch on mount. */
+  initialPreview?: RunnerLogResponse | null;
   localArtifactsAvailable: boolean;
   onStartPreview?: () => void;
 }) {
   const t = S.agentLoop.operationsDock;
-  const [log, setLog] = useState<RunnerLogResponse>(initialPreview);
-  const [loading, setLoading] = useState(false);
+  const [log, setLog] = useState<RunnerLogResponse | null>(initialPreview ?? null);
+  const [loading, setLoading] = useState(!initialPreview);
   const [error, setError] = useState<string | null>(null);
   const [autoTail, setAutoTail] = useState(true);
   const preRef = useRef<HTMLPreElement>(null);
@@ -58,7 +63,7 @@ export function RunnerLogView({
     if (autoTail && preRef.current) {
       preRef.current.scrollTop = preRef.current.scrollHeight;
     }
-  }, [autoTail, log.lines]);
+  }, [autoTail, log?.lines]);
 
   if (!localArtifactsAvailable) {
     return (
@@ -72,14 +77,14 @@ export function RunnerLogView({
     <div className="c-stack c-stack--sm">
       <div className="c-spread">
         <div className="c-row" style={{ gap: 8 }}>
-          <span className="c-small c-mono c-muted">{log.path}</span>
-          {log.available ? (
+          <span className="c-small c-mono c-muted">{log?.path ?? ""}</span>
+          {log?.available ? (
             <Badge variant="secondary">{t.runnerLogLines.replace("{shown}", String(log.lines.length))}</Badge>
           ) : null}
-          {log.truncated ? (
+          {log?.truncated ? (
             <Badge variant="outline">{t.runnerLogTruncated.replace("{total}", String(log.totalLines))}</Badge>
           ) : null}
-          {log.updatedAt ? (
+          {log?.updatedAt ? (
             <span className="c-small c-muted c-tabular">
               {formatDateTime(log.updatedAt, "en-US", { timeStyle: "medium" })}
             </span>
@@ -113,8 +118,12 @@ export function RunnerLogView({
         </div>
       ) : null}
 
-      {loading && !log.available ? (
-        <Skeleton />
+      {!log ? (
+        <div aria-busy="true" className="c-stack c-stack--sm">
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+        </div>
       ) : !log.available ? (
         <div className="c-empty">
           <p style={{ margin: 0 }}>{t.runnerLogUnavailable}</p>

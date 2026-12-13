@@ -1183,9 +1183,199 @@ a { color: inherit; }
 .c-notice { max-width: 720px; margin: 56px auto; padding-inline: 16px; }
 .c-notice h1 { font-size: 22px; margin: 0 0 6px; }
 
+/* ---- Dev control room (F-175 Slice 1) ----------------------------------- */
+
+.c-loop-status {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.c-menu-summary { cursor: pointer; list-style: none; }
+.c-menu-summary::-webkit-details-marker { display: none; }
+.c-menu-item:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.c-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.c-section-head h2 { margin: 0; font-size: 14px; font-weight: 600; }
+
+.c-needs {
+  border: 1px solid var(--c-border);
+  border-radius: var(--c-radius);
+  background: var(--c-surface);
+  overflow: hidden;
+}
+.c-needs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 8px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-subtle);
+}
+.c-needs-head h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.c-needs-clear {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-block: 8px;
+  padding-inline: 12px;
+  color: var(--c-ok-fg);
+  font-size: 13px;
+}
+.c-needs-list { margin: 0; padding: 0; list-style: none; }
+.c-need-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--c-border);
+  font-size: 13px;
+}
+.c-need-row:last-child { border-bottom: 0; }
+.c-need-feature { font-weight: 700; font-size: 12px; }
+.c-need-sentence { margin: 0; flex: 1; min-width: 200px; }
+.c-need-action { margin-inline-start: auto; }
+.c-needs-more { margin: 0; padding-block: 6px; padding-inline: 12px; border-top: 1px solid var(--c-border); }
+
+.c-run-section { display: flex; flex-direction: column; gap: 8px; }
+.c-run-list {
+  border: 1px solid var(--c-border);
+  border-radius: var(--c-radius);
+  background: var(--c-surface);
+  overflow: hidden;
+}
+.c-run-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-block: 10px;
+  padding-inline: 12px;
+  border-bottom: 1px solid var(--c-border);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.c-run-row:last-child { border-bottom: 0; }
+.c-run-row:hover { background: var(--c-surface-subtle); }
+.c-run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.c-run-id { font-weight: 700; font-size: 12px; }
+.c-run-task { margin: 0; flex: 1; min-width: 140px; font-size: 13px; }
+.c-run-stage { font-size: 12px; font-weight: 600; }
+.c-run-elapsed { margin-inline-start: auto; font-size: 12px; color: var(--c-muted); }
+.c-run-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.c-run-empty { margin: 0; }
+.c-run-more { display: flex; justify-content: flex-end; }
+
+.c-stage-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.c-stage-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: var(--c-muted-bg);
+  color: var(--c-muted);
+  padding-block: 1px;
+  padding-inline: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.c-stage-seg--done {
+  background: var(--c-ok-bg);
+  border-color: var(--c-ok-border);
+  color: var(--c-ok-fg);
+}
+.c-stage-seg--current {
+  background: var(--c-info-bg);
+  border-color: var(--c-info-border);
+  color: var(--c-info-fg);
+}
+.c-stage-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex-shrink: 0; }
+.c-stage-seg--current .c-stage-dot {
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55);
+  animation: c-stage-pulse 1.8s ease-out infinite;
+}
+@keyframes c-stage-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+}
+
+.c-queue-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--c-border);
+  border-radius: var(--c-radius);
+  background: var(--c-surface);
+  padding-block: 10px;
+  padding-inline: 12px;
+}
+.c-nextup { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.c-nextup-label {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--c-muted);
+}
+.c-nextup-id { font-size: 12px; font-weight: 700; }
+.c-nextup-actions { margin-inline-start: auto; }
+.c-queue-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.c-queue-note { margin: 0; }
+.c-queue-list { display: flex; flex-direction: column; }
+.c-queue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-block: 8px;
+  border-top: 1px solid var(--c-border);
+  cursor: pointer;
+  font-size: 13px;
+}
+.c-queue-row:hover { background: var(--c-surface-subtle); }
+.c-queue-task { flex: 1; min-width: 140px; }
+.c-queue-row-actions { margin-inline-start: auto; }
+
+.c-activity { display: flex; flex-direction: column; gap: 4px; }
+.c-activity .c-list { border-top: 1px solid var(--c-border); }
+.c-activity-time { width: 64px; flex-shrink: 0; }
+.c-activity-fail { color: var(--c-danger); }
+
+@media (max-width: 720px) {
+  .c-run-elapsed { margin-inline-start: 0; }
+  .c-need-action,
+  .c-nextup-actions,
+  .c-queue-row-actions { margin-inline-start: 0; }
+}
+
 /* ---- reduced motion ----------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .c-skeleton, .c-spin, .c-dot--pulse, .c-drawer { animation: none; }
-  .c-btn, .c-nav button, .c-pipeline-card, .c-intake-card, .c-heal-item { transition: none; }
+  .c-skeleton, .c-spin, .c-dot--pulse, .c-drawer, .c-stage-seg--current .c-stage-dot { animation: none; }
+  .c-btn, .c-nav button, .c-pipeline-card, .c-intake-card, .c-heal-item, .c-run-row { transition: none; }
 }

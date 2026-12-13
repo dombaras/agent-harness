@@ -1,24 +1,29 @@
 "use client";
 
-/* Dedicated Dev Loop Mission Control Workspace (F-173).
+/* Dedicated Dev Loop control room (F-173, F-175 Slice 1, Slice 2).
  *
- * Zero Heal bleed: owns its own 1-row Command Bar, conditional Attention Strip,
- * collapsible Intake Rail beside the 5-Station horizontal Pipeline, slide-over
- * Feature Inspector Drawer, and 3-tab Bottom Operations Dock.
+ * Four questions in reading order: Is it running? -> What needs me? -> What is
+ * it doing? -> What happens next? A calm header, a bounded needs-you inbox, and
+ * a run list with stage tracks carry the surface; the queue, recent activity and
+ * the full operator dock stay collapsed below the fold. The shared
+ * WorkItemDrawer holds every per-feature detail.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { S } from "@/components/console/strings";
 import type { AgentLoopResponse, AgentOperations, ControlState } from "@/lib/agent-loop";
 import type { FactoryBoardRow, FactoryItem, FactoryStationKey } from "@/lib/agent-loop-factory";
-import { AttentionList } from "./AttentionList";
-import { DevCommandBar } from "./DevCommandBar";
-import { DevPipelineBoard } from "./DevPipelineBoard";
-import { FeatureInspectorDrawer } from "./FeatureInspectorDrawer";
-import { IntakeRail } from "./IntakeRail";
+import { LoopHeader } from "./LoopHeader";
+import { LoopWorkspace } from "./LoopWorkspace";
+import { NeedsYou } from "./NeedsYou";
 import { OperationsDock, type OperationsDockTab } from "./OperationsDock";
 import { IdleEmptyCard } from "./PanelStates";
+import { QueuePanel } from "./QueuePanel";
+import { RecentActivity } from "./RecentActivity";
+import { RunList } from "./RunList";
 import type { PreviewState } from "./preview";
 import type { FeatureActions } from "./types";
+import { WorkItemDrawer } from "./WorkItemDrawer";
 
 export function DevLoopWorkspace({
   data,
@@ -34,6 +39,7 @@ export function DevLoopWorkspace({
   onOpenBoard,
   focusFeature,
   onFocusFeatureHandled,
+  onItemChange,
 }: {
   data: AgentLoopResponse;
   operations: AgentOperations;
@@ -48,17 +54,35 @@ export function DevLoopWorkspace({
   onOpenBoard?: () => void;
   focusFeature?: string | null;
   onFocusFeatureHandled?: () => void;
+  /** Reports the open work item so the shell can mirror it into `?item=`. */
+  onItemChange?: (id: string | null) => void;
 }) {
   const [selectedFeature, setSelectedFeature] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<OperationsDockTab>("timeline");
-  const [intakeCollapsed, setIntakeCollapsed] = useState(false);
+  const dockDetailsRef = useRef<HTMLDetailsElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
+
+  /** Single open/close path so every drawer transition updates the URL state. */
+  const selectItem = useCallback(
+    (next: string | null) => {
+      setSelectedFeature(next);
+      onItemChange?.(next);
+    },
+    [onItemChange],
+  );
 
   useEffect(() => {
     if (!focusFeature) return;
-    setSelectedFeature(focusFeature);
+    const needle = focusFeature.toUpperCase();
+    const known =
+      data.factory.stations.some((station) =>
+        station.items.some((entry) => entry.feature.toUpperCase() === needle),
+      ) || data.factory.intake.rows.some((row) => row.id.toUpperCase() === needle);
+    // A stale or cross-loop `?item=` id must not open an empty drawer.
+    if (known) selectItem(focusFeature);
+    else onItemChange?.(null);
     onFocusFeatureHandled?.();
-  }, [focusFeature, onFocusFeatureHandled]);
+  }, [data.factory.intake.rows, data.factory.stations, focusFeature, onFocusFeatureHandled, onItemChange, selectItem]);
 
   const devTimeline = useMemo(
     () => data.timeline.filter((entry) => entry.lane === "orchestrator" || entry.lane === "run-loop"),
@@ -71,6 +95,9 @@ export function DevLoopWorkspace({
     .reduce((sum, station) => sum + station.items.length, 0);
   const intakeCount = data.factory.intake.rows.length + (intakeStation?.items.length ?? 0);
   const completelyIdle = data.localArtifactsAvailable && activeCount === 0 && intakeCount === 0;
+
+  const resumeControl = data.controls.find((entry) => entry.key === "orchestrator-resume");
+  const runControl = data.controls.find((entry) => entry.key === "orchestrator-run");
 
   const inspected = useMemo<{
     item: FactoryItem | null;
@@ -91,86 +118,114 @@ export function DevLoopWorkspace({
     return { item: null, intakeRow, stationKey: "intake" };
   }, [data.factory.intake.rows, data.factory.stations, selectedFeature]);
 
-  const scrollDockTo = (tab: OperationsDockTab) => {
+  /** Reveal the collapsed operator dock at a specific tab. */
+  const openDock = (tab: OperationsDockTab) => {
     setDockTab(tab);
-    dockRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const details = dockDetailsRef.current;
+    if (details && !details.open) details.open = true;
+    window.requestAnimationFrame(() =>
+      dockRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+    );
   };
 
   const enrichedActions: FeatureActions = {
     ...actions,
-    onInspectFeature: setSelectedFeature,
+    onInspectFeature: selectItem,
   };
 
   return (
-    <div className="c-stack">
-      <DevCommandBar
-        data={data}
-        busyKey={busyKey}
-        refreshing={refreshing}
-        preview={preview}
-        runnerLogActive={dockTab === "runnerLog"}
-        onControl={onControl}
-        onPreview={onPreview}
-        onClearPreview={onClearPreview}
-        onToggleRunnerLog={() => scrollDockTo(dockTab === "runnerLog" ? "timeline" : "runnerLog")}
-        onRefresh={onRefresh}
-        onSelectFeature={actions.onSelectFeature}
-      />
-
-      <AttentionList
-        attention={data.factory.attention}
-        actions={enrichedActions}
-        onOpenCapacity={() => scrollDockTo("capacity")}
-      />
-
-      {completelyIdle ? (
-        <IdleEmptyCard
-          onPreview={data.localArtifactsAvailable ? onPreview : undefined}
-          previewLoading={preview.loading}
-          onOpenBoard={onOpenBoard}
-        />
-      ) : (
-        <div className={`c-workspace-split${intakeCollapsed ? " c-workspace-split--collapsed" : ""}`}>
-          <IntakeRail
-            intake={data.factory.intake}
-            station={intakeStation}
-            actions={enrichedActions}
-            collapsed={intakeCollapsed}
-            onToggleCollapse={() => setIntakeCollapsed((prev) => !prev)}
-            onInspectFeature={setSelectedFeature}
+    <>
+      <LoopWorkspace
+        ariaLabel={S.agentLoop.devCommand.title}
+        header={
+          <LoopHeader
+            data={data}
+            busyKey={busyKey}
+            refreshing={refreshing}
+            preview={preview}
+            onControl={onControl}
+            onPreview={onPreview}
+            onClearPreview={onClearPreview}
+            onRefresh={onRefresh}
+            onOpenLiveLog={() => openDock("runnerLog")}
+            onOpenCapacity={() => openDock("capacity")}
+            onSelectFeature={actions.onSelectFeature}
           />
-          <DevPipelineBoard
-            stations={data.factory.stations}
+        }
+        needsYou={
+          <NeedsYou
             attention={data.factory.attention}
             actions={enrichedActions}
-            onInspectFeature={setSelectedFeature}
+            resumeControl={resumeControl}
+            onControl={onControl}
+            onOpenCapacity={() => openDock("capacity")}
           />
-        </div>
-      )}
+        }
+      >
+        {completelyIdle ? (
+          <IdleEmptyCard
+            onPreview={data.localArtifactsAvailable ? onPreview : undefined}
+            previewLoading={preview.loading}
+            onOpenBoard={onOpenBoard}
+          />
+        ) : (
+          <>
+            <RunList
+              stations={data.factory.stations}
+              actions={enrichedActions}
+              onOpen={selectItem}
+            />
+            <QueuePanel
+              intake={data.factory.intake}
+              station={intakeStation}
+              actions={enrichedActions}
+              preview={preview}
+              runControl={runControl}
+              onControl={onControl}
+              onPreview={onPreview}
+              onInspectFeature={selectItem}
+            />
+          </>
+        )}
 
-      <div ref={dockRef}>
-        <OperationsDock
-          activeTab={dockTab}
-          onSelectTab={setDockTab}
-          timeline={devTimeline}
-          operations={operations}
-          health={data.factory.health}
-          budget={data.budget}
-          localArtifactsAvailable={data.localArtifactsAvailable}
-          onStartPreview={data.localArtifactsAvailable ? onPreview : undefined}
-        />
-      </div>
+        <RecentActivity timeline={devTimeline} />
 
-      <FeatureInspectorDrawer
-        feature={selectedFeature}
-        item={inspected.item}
-        intakeRow={inspected.intakeRow}
-        stationKey={inspected.stationKey}
-        attention={data.factory.attention}
-        localArtifactsAvailable={data.localArtifactsAvailable}
+        <details className="c-details" ref={dockDetailsRef}>
+          <summary>{S.agentLoop.controlRoom.details}</summary>
+          <div className="c-details-body">
+            <div ref={dockRef}>
+              <OperationsDock
+                activeTab={dockTab}
+                onSelectTab={setDockTab}
+                timeline={devTimeline}
+                operations={operations}
+                health={data.factory.health}
+                budget={data.budget}
+                localArtifactsAvailable={data.localArtifactsAvailable}
+                onStartPreview={data.localArtifactsAvailable ? onPreview : undefined}
+              />
+            </div>
+          </div>
+        </details>
+      </LoopWorkspace>
+
+      <WorkItemDrawer
+        selection={
+          selectedFeature
+            ? {
+                mode: "dev",
+                feature: selectedFeature,
+                item: inspected.item,
+                intakeRow: inspected.intakeRow,
+                stationKey: inspected.stationKey,
+                attention: data.factory.attention,
+                localArtifactsAvailable: data.localArtifactsAvailable,
+              }
+            : null
+        }
         actions={enrichedActions}
-        onClose={() => setSelectedFeature(null)}
+        onClose={() => selectItem(null)}
       />
-    </div>
+    </>
   );
 }

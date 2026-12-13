@@ -1,6 +1,6 @@
 "use client";
 
-/* On-demand Feature Artifacts viewer tab inside FeatureInspectorDrawer (F-173).
+/* On-demand Feature Artifacts viewer tab inside WorkItemDrawer (F-173, F-175).
  *
  * Fetches `GET /api/console/agent-loop/artifacts?feature=<ID>` only when opened,
  * renders the 7 fixed doc tabs (`intent`, `scope`, `diagnosis`, `plan`, `tests`,
