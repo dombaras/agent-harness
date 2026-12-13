@@ -51,7 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-175 | ? | Console UX v2 — one queue, one Dev factory: control-room layout for Dev loop and Self-heal producer view with stage-track run list, status header, needs-you inbox, and on-demand detail | .agents/handoffs/console-ux-v2.md |
+| F-175 | ? | Console UX v2 — one queue, one Dev factory: control-room layout for Dev loop and Self-heal producer view with stage-track run list, status header, needs-you inbox, and on-demand detail | .agents/handoffs/console-ux-v2.md (worktree: ../.worktrees/agent-harness/f-175; branch: f-175) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
