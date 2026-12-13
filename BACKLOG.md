@@ -51,7 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | .agents/handoffs/F-180.md |
+| F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | .agents/handoffs/F-180.md (worktree: ../.worktrees/agent-harness/f-180; branch: f-180) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
