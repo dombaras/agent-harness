@@ -95,6 +95,8 @@ function actionToast(
       return t.actions.approveOk.replace("{feature}", feature);
     case "orchestrator-requeue":
       return t.actions.requeueOk.replace("{feature}", feature);
+    case "orchestrator-retry":
+      return t.actions.retryOk.replace("{feature}", feature);
     default:
       return t.actionOk;
   }

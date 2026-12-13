@@ -36,7 +36,7 @@ import {
 } from "./agent-loop-heal";
 import { readFeatureArtifactChecklists } from "./agent-loop-artifacts";
 import { RUNNER_LOG_REL_PATH, readRunnerLogTail, type RunnerLogResponse } from "./agent-loop-log";
-import { isProcessAlive } from "./agent-loop-process";
+import { findLiveOrchestrator, isProcessAlive } from "./agent-loop-process";
 import { isRunnerRecordLive, readRunnerLock, runnerLogPath, type RunnerLockRecord } from "./orchestrator-runner-lock";
 
 export { FACTORY_STATIONS, buildFactoryView, factoryOriginOf, isLandLockLive, rowReferencesHeal } from "./agent-loop-factory";
@@ -643,12 +643,13 @@ function buildBudget(config: OrchestratorConfig | null): AgentBudget {
   };
 }
 
-function buildRunner(
+export function buildRunner(
   enabled: boolean,
   local: boolean,
   serves: ServePidInput[],
   runner: RunnerLockRecord | null,
   runnerLive: boolean,
+  unrecordedPid: number | null = null,
 ): AgentRunner {
   if (!local) return { status: "unknown", detail: "Local runner state is unavailable in this deployed environment." };
   if (!enabled) return { status: "stopped", detail: "Autonomy is off; the queue is not being advanced." };
@@ -660,6 +661,14 @@ function buildRunner(
   }
   const live = serveMatches(serves, /run-loop|auto-resume|orchestrator/);
   if (live) return { status: "advancing", detail: `Autonomous runner active${live.name ? ` (${live.name})` : ""}.` };
+  /* A live `orchestrator.js run` process with no runner record still advances the
+   * queue; report it so the console does not invite a duplicate loop (F-178). */
+  if (unrecordedPid !== null) {
+    return {
+      status: "advancing",
+      detail: `Orchestrator process pid ${unrecordedPid} is advancing the queue (no runner record). Log ${runnerLogPath("")}.`,
+    };
+  }
   if (runner) return { status: "idle", detail: `The last one-shot runner exited. Log ${runnerLogPath("")}.` };
   return { status: "idle", detail: "Autonomy is on but no runner process is active." };
 }
@@ -929,7 +938,7 @@ export async function readAgentLoop(
     runnerLog: readRunnerLogTail(root, 20),
   };
 
-  const runner = buildRunner(enabled, true, serves, runnerRecord, runnerLive);
+  const runner = buildRunner(enabled, true, serves, runnerRecord, runnerLive, findLiveOrchestrator(root));
   return {
     environment: "development",
     localArtifactsAvailable: true,

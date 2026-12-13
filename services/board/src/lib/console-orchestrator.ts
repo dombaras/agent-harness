@@ -12,6 +12,7 @@ export const ORCHESTRATOR_ACTIONS = [
   "orchestrator-requeue",
   "orchestrator-preview",
   "orchestrator-run",
+  "orchestrator-retry",
 ] as const;
 
 /** Bounded steps for one console-triggered runner invocation. */
@@ -43,6 +44,9 @@ export function buildOrchestratorArgv(action: OrchestratorAction, feature: strin
   if (!feature) throw new Error(`${action} requires a feature id`);
   switch (action) {
     case "orchestrator-take":
+    case "orchestrator-retry":
+      /* `take` replaces a failed design job via `createJob`, so it is the
+       * supported reset for a failed design run (F-178). */
       return ["take", "--feature", feature, "--json"];
     case "orchestrator-approve":
       return ["approve", "--feature", feature, "--kind", "plan", "--json"];

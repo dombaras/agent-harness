@@ -49,6 +49,12 @@ test("F-138 actions: argv is fixed per action and preview needs no feature", () 
   assert.throws(() => buildOrchestratorArgv("orchestrator-take", null), /requires a feature id/);
 });
 
+test("F-178 retry: a retry re-creates a failed design job via take", () => {
+  assert.equal(isOrchestratorAction("orchestrator-retry"), true);
+  assert.deepEqual(buildOrchestratorArgv("orchestrator-retry", "F-398"), ["take", "--feature", "F-398", "--json"]);
+  assert.throws(() => buildOrchestratorArgv("orchestrator-retry", null), /requires a feature id/);
+});
+
 test("F-138 actions: CLI JSON is parsed defensively", () => {
   assert.deepEqual(parseOrchestratorOutput('{"taken":true}'), { taken: true });
   assert.deepEqual(parseOrchestratorOutput("[1,2]"), { result: [1, 2] });

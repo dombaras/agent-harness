@@ -4,6 +4,7 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 
 export function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
@@ -43,4 +44,58 @@ export function readProcessStart(pid: number): string | null {
   } catch {
     return null;
   }
+}
+
+/** Upper bound on `/proc` entries inspected in one status read. */
+const MAX_PROC_PIDS = 4096;
+
+/**
+ * Find a live `scripts/orchestrator.js run` process for this checkout (F-178).
+ *
+ * A runner can advance the queue without writing a runner record (e.g. started
+ * by hand), which left the console reporting "idle" and inviting a duplicate
+ * loop. Scan `/proc` for a numeric pid whose cmdline runs the orchestrator's
+ * `run` command and whose cwd is this project root; return the lowest pid so the
+ * answer is stable. Linux-only: return null elsewhere. Every read is guarded so
+ * a racing exit or an unreadable entry is skipped, never thrown.
+ */
+export function findLiveOrchestrator(root: string): number | null {
+  if (process.platform !== "linux" || !root) return null;
+  let wantedCwd: string;
+  try {
+    wantedCwd = fs.realpathSync(path.resolve(root));
+  } catch {
+    return null;
+  }
+  let entries: string[];
+  try {
+    entries = fs.readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  const pids = entries
+    .filter((entry) => /^\d+$/.test(entry))
+    .map(Number)
+    .filter((pid) => Number.isInteger(pid) && pid > 1 && pid !== process.pid)
+    .sort((a, b) => a - b)
+    .slice(0, MAX_PROC_PIDS);
+
+  const matches: number[] = [];
+  for (const pid of pids) {
+    try {
+      const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+      const args = cmdline.split("\0").filter(Boolean);
+      const runsOrchestrator = args.some((arg) => arg.endsWith("scripts/orchestrator.js"));
+      if (!runsOrchestrator) continue;
+      /* Only the `run` command advances the queue; `take`/`plan` exit at once. */
+      if (!args.includes("run")) continue;
+      const cwd = fs.realpathSync(`/proc/${pid}/cwd`);
+      if (cwd !== wantedCwd) continue;
+      if (!isProcessAlive(pid)) continue;
+      matches.push(pid);
+    } catch {
+      /* Process exited mid-scan or /proc entry unreadable — skip it. */
+    }
+  }
+  return matches.length > 0 ? Math.min(...matches) : null;
 }

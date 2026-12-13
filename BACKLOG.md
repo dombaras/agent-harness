@@ -52,7 +52,6 @@ back to `Open` if it stalls.
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
 | F-176 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | .agents/handoffs/F-176.md (worktree: ../.worktrees/agent-harness/f-176; branch: f-176) |
-| F-178 | parallel-orchestration | Dev loop console: a live-but-stalled run, a terminal failed run, and an eligible queued row all read as 'active' — surface the blocking detail, the failure reason, and the in-place recovery action (start / retry / stop) | .agents/handoffs/F-178.md (worktree: ../.worktrees/agent-harness/f-178; branch: f-178) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -264,6 +263,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-173 | console-loop | Redesign Software Factory console UI with separated Dev Loop & Heal Loop workspaces, deep job/artifact inspector, runner log viewer, capacity/locks panel, and Heal-to-Dev handoff tracking | shipped |
 | F-175 | ? | Console UX v2 — one queue, one Dev factory: control-room layout for Dev loop and Self-heal producer view with stage-track run list, status header, needs-you inbox, and on-demand detail | shipped |
 | F-177 | ? | Console dark mode: body inline color #111 / background #fafafa outranks console.css theme tokens, so inherited text renders black on dark navy surfaces (software factory console unreadable in dark mode) | shipped |
+| F-178 | parallel-orchestration | Dev loop console: a live-but-stalled run, a terminal failed run, and an eligible queued row all read as 'active' — surface the blocking detail, the failure reason, and the in-place recovery action (start / retry / stop) | design captured; implementation pending |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

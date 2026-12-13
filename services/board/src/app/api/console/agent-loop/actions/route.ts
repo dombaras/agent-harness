@@ -35,6 +35,7 @@ const ACTIONS = [
   "orchestrator-requeue",
   "orchestrator-preview",
   "orchestrator-run",
+  "orchestrator-retry",
   "feedback-kill",
   "feedback-unkill",
 ] as const;
@@ -96,6 +97,23 @@ function applyFeedback(policy: Record<string, unknown> | null, kill: boolean): R
   return { ...base, kill_switch: kill };
 }
 
+/* Phase of the failed job for `feature`, or null when no failed job exists.
+ * Retry reuses `take`, whose `createJob` replaces a failed job, so the route
+ * confirms the failure is a design job before restarting it (F-178). */
+function failedJobPhase(root: string, feature: string): string | null {
+  const state = readJson(path.join(root, ".serve", "orchestrator", "state.json"));
+  const jobs =
+    state && typeof state.jobs === "object" && state.jobs ? (state.jobs as Record<string, unknown>) : {};
+  for (const job of Object.values(jobs)) {
+    if (!job || typeof job !== "object") continue;
+    const record = job as Record<string, unknown>;
+    if (String(record.feature ?? "").toUpperCase() === feature && record.state === "failed") {
+      return typeof record.phase === "string" ? record.phase : null;
+    }
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   const auth = requireConsoleProject(request);
   if (auth instanceof NextResponse) return auth;
@@ -147,6 +165,17 @@ export async function POST(request: Request) {
     if (action !== "orchestrator-preview" && !feature) {
       return NextResponse.json({ error: "A valid feature id (F-<number>) is required." }, { status: 400 });
     }
+    /* Retry re-creates a design job via `take`; a failed implement job needs an
+     * operator decision, so refuse rather than silently restarting design (F-178). */
+    if (action === "orchestrator-retry" && failedJobPhase(root, feature ?? "") !== "design") {
+      return NextResponse.json(
+        {
+          error:
+            "Retry is only available for a failed design job. Open the run and requeue it explicitly.",
+        },
+        { status: 422 }
+      );
+    }
     const cli = path.join(root, "scripts", "orchestrator.js");
     if (!fs.existsSync(cli)) {
       return NextResponse.json({ error: "The orchestrator CLI is unavailable for this project." }, { status: 409 });
@@ -168,9 +197,11 @@ export async function POST(request: Request) {
         "The orchestrator refused the action.";
       return NextResponse.json({ error: detail.slice(0, 500), action, feature, result: parsed }, { status: 422 });
     }
-    /* A take only journals a queued job. Start the detached loop so the row
-     * actually advances instead of waiting for a terminal command (F-157). */
-    const runner = action === "orchestrator-take" ? startRunner(root) : null;
+    /* A take or retry only journals/creates a queued job. Start the detached
+     * loop so the row actually advances instead of waiting for a terminal
+     * command (F-157, F-178). */
+    const runner =
+      action === "orchestrator-take" || action === "orchestrator-retry" ? startRunner(root) : null;
     return NextResponse.json({ ok: true, action, feature, result: parsed, ...(runner ? { runner } : {}) });
   }
 

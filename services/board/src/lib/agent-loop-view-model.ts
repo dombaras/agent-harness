@@ -61,6 +61,25 @@ export function buildStageTrack(
   }));
 }
 
+/* ---- Run row condition ------------------------------------------------- */
+
+/** What a run row must say about its own state (F-178). */
+export type RunCondition = "stalled" | "failed" | "queued" | "reason" | "running";
+
+/**
+ * One condition per run row, most urgent first: a stalled worker, a terminal
+ * failure, a queued job with no worker, then any recorded reason. Pure so the
+ * row's status line and its action buttons share one decision.
+ */
+export function runCondition(
+  item: Pick<FactoryItem, "stalled" | "state" | "startable" | "reason">,
+): RunCondition {
+  if (item.stalled) return "stalled";
+  if (item.state === "failed" || item.state === "quarantined") return "failed";
+  if (item.startable) return "queued";
+  return item.reason ? "reason" : "running";
+}
+
 /* ---- Needs-you inbox --------------------------------------------------- */
 
 export interface NeedsYouRow {

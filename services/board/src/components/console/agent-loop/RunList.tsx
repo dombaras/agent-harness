@@ -11,7 +11,8 @@ import { useState } from "react";
 import { Button, Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import type { FactoryItem, FactoryStation } from "@/lib/agent-loop-factory";
-import { LOOP_STAGES, stageIndex } from "@/lib/agent-loop-view-model";
+import { LOOP_STAGES, runCondition, stageIndex } from "@/lib/agent-loop-view-model";
+import { actionKey } from "./actions";
 import { formatRelativeAge } from "./labels";
 import { OriginBadge } from "./OriginBadge";
 import { StageTrack } from "./StageTrack";
@@ -42,11 +43,27 @@ function RunRow({
             .replace("{budget}", String(item.retryBudget))
         : S.agentLoop.pipeline.attemptsOnly.replace("{attempts}", String(item.attempts))
       : null;
-  const dotClass = item.running
-    ? "c-dot c-dot--pulse"
-    : item.state === "failed" || item.state === "quarantined"
-      ? "c-dot c-dot--danger"
+  const dotClass = item.stalled || item.state === "failed" || item.state === "quarantined"
+    ? "c-dot c-dot--danger"
+    : item.running
+      ? "c-dot c-dot--pulse"
       : "c-dot";
+  /* Each row states its condition in plain words: a stalled run names the age
+   * since its last journal update, a queued run has no worker yet, and a failed
+   * run keeps its recorded reason (F-178). */
+  const statusText = (() => {
+    const condition = runCondition(item);
+    if (condition === "stalled") {
+      return t.stalled.replace(
+        "{age}",
+        item.stalledForMs === null ? MISSING : formatRelativeAge(item.stalledForMs),
+      );
+    }
+    if (condition === "queued") return t.queuedNotStarted;
+    return item.reason;
+  })();
+  const retryBusy = actions.busyKey === actionKey("orchestrator-retry", item.feature);
+  const startBusy = actions.busyKey === actionKey("orchestrator-run", item.feature);
 
   return (
     <article className="c-run-row" onClick={() => onOpen(item.feature)}>
@@ -82,10 +99,40 @@ function RunRow({
         {item.origin !== "board" ? (
           <OriginBadge origin={item.origin} healId={item.healId} onInspectHeal={actions.onInspectHeal} />
         ) : null}
+        {item.retryable && actions.gate.available ? (
+          <Button
+            size="sm"
+            variant="default"
+            className="c-ms-auto"
+            disabled={retryBusy}
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.onAction("orchestrator-retry", item.feature);
+            }}
+          >
+            <Icon name="refresh" />
+            {t.retry}
+          </Button>
+        ) : null}
+        {item.startable && actions.gate.available ? (
+          <Button
+            size="sm"
+            variant="default"
+            className="c-ms-auto"
+            disabled={startBusy}
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.onAction("orchestrator-run", item.feature);
+            }}
+          >
+            <Icon name="play" />
+            {t.startRun}
+          </Button>
+        ) : null}
         <Button
           size="sm"
           variant="outline"
-          className="c-ms-auto"
+          className={item.retryable || item.startable ? undefined : "c-ms-auto"}
           onClick={(event) => {
             event.stopPropagation();
             onOpen(item.feature);
@@ -96,7 +143,9 @@ function RunRow({
         </Button>
       </div>
 
-      {item.reason ? <p className="c-reason-note">{item.reason}</p> : null}
+      {statusText ? (
+        <p className={`c-reason-note${item.stalled ? " c-reason-note--danger" : ""}`}>{statusText}</p>
+      ) : null}
     </article>
   );
 }

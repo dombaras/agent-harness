@@ -11,10 +11,14 @@
 import { consoleFetch, readJson } from "@/components/console/api";
 import type { ControlState } from "@/lib/agent-loop";
 
-export type AgentLoopActionKey = ControlState["key"];
+export type AgentLoopActionKey = ControlState["key"] | "orchestrator-retry";
 
 /** Actions that always carry a board feature id. */
-export type FeatureActionKey = "orchestrator-take" | "orchestrator-approve" | "orchestrator-requeue";
+export type FeatureActionKey =
+  | "orchestrator-take"
+  | "orchestrator-approve"
+  | "orchestrator-requeue"
+  | "orchestrator-retry";
 
 export interface AgentLoopActionResult {
   ok: true;

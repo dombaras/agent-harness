@@ -46,6 +46,14 @@ export interface FactoryItem {
   worker: string | null;
   running: boolean;
   queued: boolean;
+  /** True when the job is running but its journal has not moved for `FACTORY_STALL_MS`. */
+  stalled: boolean;
+  /** Time since the last journal update while running; null when not running or undated. */
+  stalledForMs: number | null;
+  /** True for a failed design job, which a fresh `take` safely replaces. */
+  retryable: boolean;
+  /** True for a queued job the bounded runner can start. */
+  startable: boolean;
   /** Time since the current phase job was enqueued; null when the journal has no timestamp. */
   elapsedMs: number | null;
   /** The journal's recorded wait/blocker reason, or null when none was recorded. */
@@ -265,6 +273,8 @@ export interface FactoryViewInput {
 const FACTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const LAND_LOCK_TTL_MS = 15 * 60 * 1000;
 const MAX_HISTORY_ENTRIES = 20;
+/** A running job whose journal has not moved for this long is reported as stalled. */
+export const FACTORY_STALL_MS = 10 * 60 * 1000;
 
 const FACTORY_STATION_LABELS: Record<FactoryStationKey, string> = {
   intake: "Intake",
@@ -391,6 +401,17 @@ function factoryItem(
   const attempts = typeof job.attempts === "number" && Number.isFinite(job.attempts) ? job.attempts : 0;
   const retryBudget =
     typeof job.retryBudget === "number" && Number.isFinite(job.retryBudget) ? job.retryBudget : null;
+  /* A running job whose journal has not advanced reads as stalled: the worker is
+   * alive but blocked, and the console must say so rather than show a fresh run.
+   * Only `updatedAt` moves on a transition, so age from it (F-178). */
+  const updatedMs = Number(job.updatedAt);
+  const stalledForMs =
+    running && Number.isFinite(updatedMs) && updatedMs > 0 ? Math.max(0, now - updatedMs) : null;
+  const stalled = stalledForMs !== null && stalledForMs >= FACTORY_STALL_MS;
+  /* `take` re-creates a design job, so only a failed design job is safely
+   * retryable from the console; a failed implement job needs an operator. */
+  const retryable = state === "failed" && (job.phase ?? "") === "design";
+  const startable = state === "queued";
 
   return {
     feature: job.feature ?? "unknown",
@@ -399,6 +420,10 @@ function factoryItem(
     worker: job.worker ?? null,
     running,
     queued: !running,
+    stalled,
+    stalledForMs,
+    retryable,
+    startable,
     elapsedMs: Number.isFinite(enqueuedAtMs) && enqueuedAtMs > 0 ? Math.max(0, now - enqueuedAtMs) : null,
     reason: running ? null : factoryReasonFor(job),
     ...(row ? { boardKind: row.kind, boardPriority: row.priority, task: row.task } : {}),
@@ -438,8 +463,16 @@ function intakeItem(row: FactoryBoardRow, artifacts?: FactoryArtifactChecklist |
     worker: null,
     running: false,
     queued: false,
+    stalled: false,
+    stalledForMs: null,
+    retryable: false,
+    startable: false,
     elapsedMs: null,
     reason: null,
+    stalled: false,
+    stalledForMs: null,
+    retryable: false,
+    startable: false,
     boardKind: row.kind,
     boardPriority: row.priority,
     task: row.task,
