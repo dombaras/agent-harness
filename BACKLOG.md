@@ -52,6 +52,7 @@ back to `Open` if it stalls.
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
 | F-176 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | .agents/handoffs/F-176.md (worktree: ../.worktrees/agent-harness/f-176; branch: f-176) |
+| F-178 | parallel-orchestration | Dev loop console: a live-but-stalled run, a terminal failed run, and an eligible queued row all read as 'active' — surface the blocking detail, the failure reason, and the in-place recovery action (start / retry / stop) | .agents/handoffs/F-178.md (worktree: ../.worktrees/agent-harness/f-178; branch: f-178) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -84,7 +85,6 @@ Sorted by priority (P1 → P4).
 | F-162 | P2 | ? | [heal:gate:9a05674a] [gate] gate process failed (product/T1) | heal-gate-9a05674a · product/T1 · repro in ledger | ? |
 | F-171 | P2 | ? | [heal:gate:db48c324] [gate] gate process failed (product/T1) | heal-gate-db48c324 · product/T1 · repro in ledger | ? |
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
-| F-178 | P2 | parallel-orchestration | Dev loop console: a live-but-stalled run, a terminal failed run, and an eligible queued row all read as 'active' — surface the blocking detail, the failure reason, and the in-place recovery action (start / retry / stop) | Live 2026-12-13: F-397:implement running but its worker sat 20 min in wait-for --health :3100 (dev server never came up); .serve/orchestrator/runner.json pointed at dead pid 108230 while live orchestrator 98161 was unrecorded, so the console showed runner idle; F-398:design failed 12-12 on quota/funds and stayed under Active runs with no retry control; F-371 was a queued board row with no job and the CLI take worked while the console Start did not. Related open row: F-156 (transient board read refused as not eligible). | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
