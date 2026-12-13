@@ -52,6 +52,7 @@ back to `Open` if it stalls.
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
 | F-176 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | .agents/handoffs/F-176.md (worktree: ../.worktrees/agent-harness/f-176; branch: f-176) |
+| F-177 | ? | Console dark mode: body inline color #111 / background #fafafa outranks console.css theme tokens, so inherited text renders black on dark navy surfaces (software factory console unreadable in dark mode) | .agents/handoffs/F-177.md (worktree: ../.worktrees/agent-harness/f-177; branch: f-177) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -84,7 +85,6 @@ Sorted by priority (P1 → P4).
 | F-162 | P2 | ? | [heal:gate:9a05674a] [gate] gate process failed (product/T1) | heal-gate-9a05674a · product/T1 · repro in ledger | ? |
 | F-171 | P2 | ? | [heal:gate:db48c324] [gate] gate process failed (product/T1) | heal-gate-db48c324 · product/T1 · repro in ledger | ? |
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
-| F-177 | P2 | ? | Console dark mode: body inline color #111 / background #fafafa outranks console.css theme tokens, so inherited text renders black on dark navy surfaces (software factory console unreadable in dark mode) | services/board/src/app/layout.tsx:11 inline <body> style; services/board/src/app/console/console.css:48-85 dark tokens (--c-surface #111827) vs body #111 | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
