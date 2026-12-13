@@ -18,7 +18,10 @@ export type FeatureActionKey =
   | "orchestrator-take"
   | "orchestrator-approve"
   | "orchestrator-requeue"
-  | "orchestrator-retry";
+  | "orchestrator-retry"
+  /* The per-run Start button sends the feature id so the row can show busy
+   * state; the route ignores it and starts the detached runner (F-178). */
+  | "orchestrator-run";
 
 export interface AgentLoopActionResult {
   ok: true;
