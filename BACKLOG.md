@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | .agents/handoffs/F-180.md |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -84,7 +85,6 @@ Sorted by priority (P1 → P4).
 | F-171 | P2 | ? | [heal:gate:db48c324] [gate] gate process failed (product/T1) | heal-gate-db48c324 · product/T1 · repro in ledger | ? |
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
 | F-179 | P2 | ? | [feedback:ci:8572b506] [ci] CI failed @ 0336558 (product/low) | fb-ci-8572b506 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49155898354 | ? |
-| F-180 | P2 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | Operator console runs a production next start build; new console code requires board-service.sh rebuild | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
