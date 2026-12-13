@@ -14,6 +14,7 @@ import {
 } from "@/lib/console-orchestrator";
 import { startRunner } from "@/lib/console-runner";
 import { retryFailedJob, type RetryStore } from "@/lib/console-retry";
+import { restartBoardService } from "@/lib/console-service";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -37,6 +38,7 @@ const ACTIONS = [
   "orchestrator-preview",
   "orchestrator-run",
   "orchestrator-retry",
+  "service-restart",
   "feedback-kill",
   "feedback-unkill",
 ] as const;
@@ -145,6 +147,26 @@ export async function POST(request: Request) {
   const action = (body as { action?: unknown } | null)?.action;
   if (!isAllowedAction(action)) {
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
+  }
+
+  /* The console rebuilds and restarts its own production build so updated
+   * harness code loads. The response returns before the process is stopped;
+   * the detached script appends output to .serve/board-service-restart.log. */
+  if (action === "service-restart") {
+    if (process.env.VERCEL || process.env.NODE_ENV !== "production") {
+      return NextResponse.json(
+        { error: "Restart is only available for a local production build of the console.", action },
+        { status: 409 }
+      );
+    }
+    const restart = restartBoardService();
+    if (!restart.started) {
+      return NextResponse.json(
+        { error: restart.detail || "Could not restart the board service.", action, restart },
+        { status: restart.reason === "not_found" ? 409 : 500 }
+      );
+    }
+    return NextResponse.json({ ok: true, action, feature: null, result: {}, restart });
   }
 
   if (isOrchestratorAction(action)) {

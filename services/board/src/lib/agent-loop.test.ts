@@ -351,6 +351,12 @@ test("F-399: populated snapshot separates running vs last state per lane", async
       const run = res.controls.find((control) => control.key === "orchestrator-run");
       assert.equal(run?.available, false);
       assert.match(run?.reason ?? "", /autonomy is off/i);
+      /* F-180: a dev server hot-reloads, so a production restart is offered as a
+       * visible-but-unavailable control rather than hidden. */
+      const restart = res.controls.find((control) => control.key === "service-restart");
+      assert.ok(restart);
+      assert.equal(restart?.available, false);
+      assert.match(restart?.reason ?? "", /production build/i);
       assert.equal(res.enabled, false);
       assert.equal(res.runner.status, "stopped");
       assert.equal(res.budget.configured, false);

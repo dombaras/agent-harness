@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | .agents/handoffs/F-180.md (worktree: ../.worktrees/agent-harness/f-180; branch: f-180) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -266,6 +265,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-177 | ? | Console dark mode: body inline color #111 / background #fafafa outranks console.css theme tokens, so inherited text renders black on dark navy surfaces (software factory console unreadable in dark mode) | shipped |
 | F-178 | parallel-orchestration | Dev loop console: a live-but-stalled run, a terminal failed run, and an eligible queued row all read as 'active' — surface the blocking detail, the failure reason, and the in-place recovery action (start / retry / stop) | design captured; implementation pending |
 | F-176 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | shipped |
+| F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

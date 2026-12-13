@@ -50,3 +50,27 @@ export async function postAgentLoopAction(
   });
   return readJson<AgentLoopActionResult>(response);
 }
+
+/**
+ * The restart rebuilds while the old process is still serving, so reload only
+ * after the service has gone down and come back — otherwise the page would
+ * refresh into the stale build and then lose its server.
+ */
+export async function reloadWhenServiceReturns(timeoutMs = 180_000, intervalMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  let sawDown = false;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    try {
+      const response = await fetch("/api/health", { cache: "no-store" });
+      if (!response.ok) {
+        sawDown = true;
+      } else if (sawDown) {
+        window.location.reload();
+        return;
+      }
+    } catch {
+      sawDown = true;
+    }
+  }
+}

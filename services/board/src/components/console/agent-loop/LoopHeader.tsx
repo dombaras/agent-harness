@@ -67,6 +67,7 @@ export function LoopHeader({
   ).length;
 
   const controls = new Map(data.controls.map((control) => [control.key, control]));
+  const restartControl = data.localArtifactsAvailable ? controls.get("service-restart") : undefined;
   const primaryKey = isPaused
     ? "orchestrator-resume"
     : isRunning
@@ -154,6 +155,15 @@ export function LoopHeader({
               control={primaryControl}
               busy={busyKey === primaryControl.key}
               variant="default"
+              onRun={onControl}
+            />
+          ) : null}
+
+          {restartControl ? (
+            <ControlButton
+              control={restartControl}
+              busy={busyKey === restartControl.key}
+              variant="outline"
               onRun={onControl}
             />
           ) : null}

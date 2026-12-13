@@ -12,7 +12,13 @@ import { consoleFetch, readJson, startVisibilityPoll } from "@/components/consol
 import { S } from "@/components/console/strings";
 import { toast } from "@/components/console/toast";
 import type { AgentLoopResponse, AgentOperations, HealView } from "@/lib/agent-loop";
-import { actionKey, postAgentLoopAction, type AgentLoopActionKey, type AgentLoopActionResult } from "./actions";
+import {
+  actionKey,
+  postAgentLoopAction,
+  reloadWhenServiceReturns,
+  type AgentLoopActionKey,
+  type AgentLoopActionResult,
+} from "./actions";
 import { EMPTY_PREVIEW_STATE, summarizePreview, type PreviewState } from "./preview";
 import type { ActionGate } from "./types";
 
@@ -87,6 +93,7 @@ function actionToast(
     if (runner.reason === "already_running") return t.actions.runAlready;
     if (runner.reason === "no_jobs") return t.actions.runNone;
   }
+  if (action === "service-restart") return t.actions.serviceRestarting;
   if (!feature) return t.actionOk;
   switch (action) {
     case "orchestrator-take":
@@ -161,6 +168,9 @@ export function useAgentLoop() {
         const response = await postAgentLoopAction(action, feature);
         toast.success(actionToast(action, feature ?? null, response.runner));
         await load(true);
+        /* The restart kills the process that serves this page; reload only
+         * once it is back so the browser lands on the new build (F-180). */
+        if (action === "service-restart") void reloadWhenServiceReturns();
       } catch (caught) {
         toast.error(caught instanceof Error ? caught.message : t.actionFailed);
       } finally {

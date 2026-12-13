@@ -227,6 +227,8 @@ export function controlLabel(key: ControlKey): string {
       return S.agentLoop.controls.pause;
     case "orchestrator-resume":
       return S.agentLoop.controls.resume;
+    case "service-restart":
+      return S.agentLoop.controls.restart;
     case "feedback-kill":
       return S.agentLoop.controls.kill;
     default:
@@ -236,5 +238,6 @@ export function controlLabel(key: ControlKey): string {
 
 export function controlIcon(key: ControlKey): string {
   if (key === "orchestrator-run") return "play";
+  if (key === "service-restart") return "server";
   return key === "orchestrator-pause" ? "pause" : key === "orchestrator-resume" ? "play" : "shield";
 }

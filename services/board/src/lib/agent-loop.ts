@@ -106,6 +106,7 @@ export interface ControlState {
     | "orchestrator-requeue"
     | "orchestrator-preview"
     | "orchestrator-run"
+    | "service-restart"
     | "feedback-kill"
     | "feedback-unkill";
   available: boolean;
@@ -687,12 +688,26 @@ function buildControls(local: boolean, enabled: boolean, runner: AgentRunner): C
     reason ??
     autonomyReason ??
     (runner.status === "advancing" ? "The runner is already active." : null);
+  /* A production build is the only case a restart can apply new code; a dev
+   * server already hot-reloads. The control stays visible with a reason so the
+   * operator is never left guessing why the button is missing. */
+  const serviceRestart: ControlState = !local
+    ? { key: "service-restart", available: false, reason, requiresConfirm: true }
+    : process.env.NODE_ENV === "production"
+      ? { key: "service-restart", available: true, reason: null, requiresConfirm: true }
+      : {
+          key: "service-restart",
+          available: false,
+          reason: "Development mode reloads code automatically; restart is only needed for a production build.",
+          requiresConfirm: true,
+        };
   return [
     { key: "orchestrator-run", available: local && enabled && runner.status !== "advancing", reason: runReason, requiresConfirm: false },
     { key: "orchestrator-pause", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: true },
     { key: "orchestrator-resume", available: local && enabled, reason: reason ?? autonomyReason, requiresConfirm: false },
     { key: "feedback-kill", available: local, reason, requiresConfirm: true },
     { key: "feedback-unkill", available: local, reason, requiresConfirm: false },
+    serviceRestart,
   ];
 }
 
