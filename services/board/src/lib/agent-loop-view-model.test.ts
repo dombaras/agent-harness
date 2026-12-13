@@ -13,6 +13,7 @@ import {
   buildStageTrack,
   deriveNeedsYou,
   LOOP_STAGES,
+  pickRunningItem,
   selectNextUp,
   stageIndex,
 } from "./agent-loop-view-model";
@@ -169,4 +170,16 @@ test("buildIntakeEntries dedupes the row and station view of the same item and k
   assert.equal(entries[0].canTake, true);
   assert.equal(entries[1].id, "F-31");
   assert.equal(entries[1].canTake, false);
+});
+
+test("F-176 pickRunningItem never names an idle or failed row as running", () => {
+  assert.equal(pickRunningItem([makeItem({ feature: "F-1", running: false, state: "failed" })]), null);
+  assert.equal(pickRunningItem([]), null);
+
+  const items = [
+    makeItem({ feature: "F-1", running: false, state: "failed" }),
+    makeItem({ feature: "F-2", running: true, state: "running" }),
+    makeItem({ feature: "F-3", running: true, state: "running" }),
+  ];
+  assert.equal(pickRunningItem(items)?.feature, "F-2");
 });

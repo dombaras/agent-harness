@@ -143,7 +143,7 @@ test("F-399 factory: stations are ordered and journaled jobs land in the matchin
     intake: ["F-201"],
     design: ["F-202"],
     implement: ["F-203"],
-    verify: ["F-204"],
+    verify: ["F-204", "F-209"],
     land: ["F-205"],
     deploy: ["F-206", "F-207"],
   });

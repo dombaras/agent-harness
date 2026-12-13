@@ -1,7 +1,12 @@
 // test-wiring-waived: executed by services/board package.json "test" (tsx --test src/lib/*.test.ts)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildFactoryView, type FactoryJob, type FactoryView } from "./agent-loop-factory";
+import {
+  buildFactoryView,
+  selectCurrentJobs,
+  type FactoryJob,
+  type FactoryView,
+} from "./agent-loop-factory";
 
 /** F-178 — a running, failed, or queued row states its condition and safe action. */
 
@@ -69,4 +74,53 @@ test("F-178 startable: only a queued job is startable", () => {
   ]);
   assert.equal(itemFor(view, "F-371").startable, true);
   assert.equal(itemFor(view, "F-371b").startable, false);
+});
+
+/** F-176 — one run row per feature; the journal keeps one job per phase. */
+
+test("F-176 selectCurrentJobs keeps only the job furthest along a feature's track", () => {
+  const jobs: FactoryJob[] = [
+    { feature: "F-397", phase: "design", state: "done", updatedAt: 1 },
+    { feature: "F-397", phase: "implement", state: "ready", updatedAt: 2 },
+    { feature: "F-397", phase: "verify", state: "failed", updatedAt: 3 },
+  ];
+
+  const current = selectCurrentJobs(jobs);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].id ?? current[0].phase, "verify");
+});
+
+test("F-176 selectCurrentJobs breaks a same-station tie with the latest updatedAt", () => {
+  const jobs: FactoryJob[] = [
+    { feature: "F-1", phase: "implement", state: "failed", updatedAt: 10 },
+    { feature: "F-1", phase: "implement", state: "running", updatedAt: 20 },
+  ];
+
+  const current = selectCurrentJobs(jobs);
+  assert.equal(current.length, 1);
+  assert.equal(current[0].state, "running");
+});
+
+test("F-176 selectCurrentJobs keeps the first job when a same-station tie has no timestamps", () => {
+  const jobs: FactoryJob[] = [
+    { feature: "F-1", phase: "verify", state: "failed" },
+    { feature: "F-1", phase: "verify", state: "queued" },
+  ];
+
+  assert.equal(selectCurrentJobs(jobs).length, 1);
+});
+
+test("F-176 selectCurrentJobs leaves feature-less jobs untouched and dedupes per feature", () => {
+  const jobs: FactoryJob[] = [
+    { phase: "verify", state: "running" },
+    { feature: "F-2", phase: "design", state: "done" },
+    { feature: "F-2", phase: "implement", state: "ready" },
+    { feature: "f-3", phase: "verify", state: "failed" },
+  ];
+
+  const current = selectCurrentJobs(jobs);
+  const features = current.map((job) => (job.feature ?? "").toLowerCase());
+  assert.equal(current.length, 3);
+  assert.equal(features.filter((feature) => feature === "f-2").length, 1);
+  assert.ok(current.some((job) => !job.feature));
 });

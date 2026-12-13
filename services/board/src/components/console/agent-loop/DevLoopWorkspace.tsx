@@ -2,9 +2,9 @@
 
 /* Dedicated Dev Loop control room (F-173, F-175 Slice 1, Slice 2).
  *
- * Four questions in reading order: Is it running? -> What needs me? -> What is
- * it doing? -> What happens next? A calm header, a bounded needs-you inbox, and
- * a run list with stage tracks carry the surface; the queue, recent activity and
+ * Three questions in reading order: Is it running? -> What is it doing? ->
+ * What happens next? Attention is attached to the run it belongs to (badge +
+ * one remediation) instead of a separate inbox. The queue, recent activity and
  * the full operator dock stay collapsed below the fold. The shared
  * WorkItemDrawer holds every per-feature detail.
  */
@@ -15,7 +15,6 @@ import type { AgentLoopResponse, AgentOperations, ControlState } from "@/lib/age
 import type { FactoryBoardRow, FactoryItem, FactoryStationKey } from "@/lib/agent-loop-factory";
 import { LoopHeader } from "./LoopHeader";
 import { LoopWorkspace } from "./LoopWorkspace";
-import { NeedsYou } from "./NeedsYou";
 import { OperationsDock, type OperationsDockTab } from "./OperationsDock";
 import { IdleEmptyCard } from "./PanelStates";
 import { QueuePanel } from "./QueuePanel";
@@ -96,7 +95,6 @@ export function DevLoopWorkspace({
   const intakeCount = data.factory.intake.rows.length + (intakeStation?.items.length ?? 0);
   const completelyIdle = data.localArtifactsAvailable && activeCount === 0 && intakeCount === 0;
 
-  const resumeControl = data.controls.find((entry) => entry.key === "orchestrator-resume");
   const runControl = data.controls.find((entry) => entry.key === "orchestrator-run");
 
   const inspected = useMemo<{
@@ -152,15 +150,6 @@ export function DevLoopWorkspace({
             onSelectFeature={actions.onSelectFeature}
           />
         }
-        needsYou={
-          <NeedsYou
-            attention={data.factory.attention}
-            actions={enrichedActions}
-            resumeControl={resumeControl}
-            onControl={onControl}
-            onOpenCapacity={() => openDock("capacity")}
-          />
-        }
       >
         {completelyIdle ? (
           <IdleEmptyCard
@@ -172,6 +161,7 @@ export function DevLoopWorkspace({
           <>
             <RunList
               stations={data.factory.stations}
+              attention={data.factory.attention}
               actions={enrichedActions}
               onOpen={selectItem}
             />

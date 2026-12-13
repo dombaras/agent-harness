@@ -12,7 +12,7 @@ import { Button, Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
 import type { AgentLoopResponse, ControlState } from "@/lib/agent-loop";
 import type { FactoryItem } from "@/lib/agent-loop-factory";
-import { LOOP_STAGES, stageIndex } from "@/lib/agent-loop-view-model";
+import { LOOP_STAGES, pickRunningItem, stageIndex } from "@/lib/agent-loop-view-model";
 import { ControlButton } from "./ControlButton";
 import { formatRelativeAge } from "./labels";
 import { PreviewResult } from "./PreviewResult";
@@ -56,7 +56,15 @@ export function LoopHeader({
   const isPaused = orchestrator.paused;
   const isRunning = runner.status === "advancing" || orchestrator.status === "running";
   const items = activeItems(data);
-  const runningItem = items.find((item) => item.running) ?? items[0] ?? null;
+  /* Never name a feature unless it is actually executing: the first item in
+   * station order may be an old failure, and calling that "Running" is a lie. */
+  const runningItem = pickRunningItem(items);
+  const needsCount = data.factory.attention.filter(
+    (entry) =>
+      entry.kind === "approval_required" ||
+      entry.kind === "failed" ||
+      entry.kind === "quarantined",
+  ).length;
 
   const controls = new Map(data.controls.map((control) => [control.key, control]));
   const primaryKey = isPaused
@@ -73,7 +81,7 @@ export function LoopHeader({
     ? "c-dot c-dot--danger"
     : isRunning
       ? "c-dot c-dot--pulse"
-      : !enabled
+      : !enabled || needsCount > 0
         ? "c-dot c-dot--warn"
         : "c-dot";
 
@@ -93,10 +101,12 @@ export function LoopHeader({
           runningItem.elapsedMs === null ? MISSING : formatRelativeAge(runningItem.elapsedMs),
         );
     } else {
-      sentence = S.agentLoop.status.running;
+      sentence = t.runnerWaiting;
     }
   } else if (!enabled) {
     sentence = t.autonomyOff;
+  } else if (needsCount > 0) {
+    sentence = t.needsSummary.replace("{count}", String(needsCount));
   }
 
   const [now, setNow] = useState<number | null>(null);

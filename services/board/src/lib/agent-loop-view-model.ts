@@ -50,6 +50,15 @@ export function stageIndex(item: Pick<FactoryItem, "phase" | "state">): number |
   return stage ? LOOP_STAGES.indexOf(stage) : null;
 }
 
+/**
+ * The one run the header may name as "Running". Only an item whose `running`
+ * flag is set qualifies; an idle list (or one holding only failures) yields
+ * null, so stale work is never presented as live execution (F-176).
+ */
+export function pickRunningItem(items: FactoryItem[]): FactoryItem | null {
+  return items.find((item) => item.running) ?? null;
+}
+
 export function buildStageTrack(
   item: Pick<FactoryItem, "phase" | "state">,
 ): LoopStageSegment[] {

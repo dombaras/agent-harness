@@ -13,6 +13,7 @@ import {
   parseOrchestratorOutput,
 } from "@/lib/console-orchestrator";
 import { startRunner } from "@/lib/console-runner";
+import { retryFailedJob, type RetryStore } from "@/lib/console-retry";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -79,14 +80,19 @@ function applyOrchestrator(state: Record<string, unknown> | null, pause: boolean
 }
 
 /* Prefer the harness store so the UI writes the same atomic state + journal
- * event as the CLI. Loaded lazily from the registered checkout. */
-function orchestratorStore(
-  root: string
-): { setPause: (root: string, reason: string | null, detail: string | null) => unknown } | null {
+ * event as the CLI. Loaded lazily from the registered checkout. Keep the type
+ * broad enough for the retry path, which reads and transitions a failed job. */
+interface ConsoleOrchestratorStore extends RetryStore {
+  setPause: (root: string, reason: string | null, detail: string | null) => unknown;
+}
+
+function orchestratorStore(root: string): ConsoleOrchestratorStore | null {
   try {
     const load = createRequire(import.meta.url);
     const mod = load(path.join(root, "scripts", "qa", "orchestrator-store.js"));
-    return typeof mod?.setPause === "function" ? mod : null;
+    return typeof mod?.setPause === "function" && typeof mod?.readState === "function" && typeof mod?.transitionJob === "function"
+      ? (mod as ConsoleOrchestratorStore)
+      : null;
   } catch {
     return null;
   }
@@ -175,6 +181,24 @@ export async function POST(request: Request) {
         },
         { status: 422 }
       );
+    }
+
+    /* Retry is a journal write, not a legacy migration: move the feature's
+     * failed job back into the queue through the store so the console reports a
+     * plain refusal instead of the CLI's "not a legacy ready-enqueue job". The
+     * CLI below stays as a fallback for checkouts without the store. */
+    if (action === "orchestrator-requeue" && feature) {
+      const store = orchestratorStore(root);
+      if (store) {
+        const retry = retryFailedJob(store, root, feature);
+        if (!retry.ok) {
+          return NextResponse.json({ error: retry.error, action, feature }, { status: retry.status });
+        }
+        /* The job is queued; start the detached loop so it is actually admitted
+         * and retried rather than waiting for another terminal command. */
+        const runner = startRunner(root);
+        return NextResponse.json({ ok: true, action, feature, result: { job: retry.job }, runner });
+      }
     }
     const cli = path.join(root, "scripts", "orchestrator.js");
     if (!fs.existsSync(cli)) {

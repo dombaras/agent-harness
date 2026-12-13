@@ -1,18 +1,22 @@
 "use client";
 
-/* Active-run list with stage tracks (F-175 Slice 1).
+/* Active-run list with stage tracks (F-175 Slice 1, F-176, F-178).
  *
  * Replaces the 5-column pipeline. Each run answers "where is it?" in one
  * glance: id, task, current stage, elapsed, the 5-segment track, then only the
  * exceptions/live context that help triage. At most six rows before overflow.
+ *
+ * F-178 states each row's condition in plain words (stalled / queued / failed)
+ * and offers Start for a queued run. F-176 puts the attention badge and one
+ * remediation on the row itself instead of a separate inbox.
  */
 
 import { useState } from "react";
-import { Button, Icon } from "@/components/console/primitives";
+import { Badge, Button, Icon } from "@/components/console/primitives";
 import { S } from "@/components/console/strings";
-import type { FactoryItem, FactoryStation } from "@/lib/agent-loop-factory";
+import type { FactoryAttention, FactoryItem, FactoryStation } from "@/lib/agent-loop-factory";
 import { LOOP_STAGES, runCondition, stageIndex } from "@/lib/agent-loop-view-model";
-import { actionKey } from "./actions";
+import { actionKey, type FeatureActionKey } from "./actions";
 import { formatRelativeAge } from "./labels";
 import { OriginBadge } from "./OriginBadge";
 import { StageTrack } from "./StageTrack";
@@ -21,12 +25,25 @@ import type { FeatureActions } from "./types";
 const MAX_VISIBLE_RUNS = 6;
 const MISSING = S.agentLoop.inspector.none;
 
+/** The one remediation the row offers for its current blocker. */
+function remediationFor(kind: string): FeatureActionKey | null {
+  if (kind === "approval_required") return "orchestrator-approve";
+  if (kind === "failed") return "orchestrator-requeue";
+  return null;
+}
+
+function needTone(kind: string): string {
+  return kind === "failed" || kind === "quarantined" ? "c-tone-danger" : "c-tone-amber";
+}
+
 function RunRow({
   item,
+  attention,
   actions,
   onOpen,
 }: {
   item: FactoryItem;
+  attention: FactoryAttention[];
   actions: FeatureActions;
   onOpen: (feature: string) => void;
 }) {
@@ -35,6 +52,13 @@ function RunRow({
   const stageLabel = index === null ? MISSING : t.stages[LOOP_STAGES[index]];
   const elapsed = item.elapsedMs === null ? MISSING : formatRelativeAge(item.elapsedMs);
   const task = item.task || MISSING;
+  const needs = attention.filter(
+    (entry) => entry.feature && entry.feature.toUpperCase() === item.feature.toUpperCase(),
+  );
+  const primaryNeed = needs[0] ?? null;
+  const remediation = primaryNeed ? remediationFor(primaryNeed.kind) : null;
+  const remediationKey = remediation ? actionKey(remediation, item.feature) : null;
+  const remediating = remediationKey !== null && actions.busyKey === remediationKey;
   const retryText =
     item.attempts > 0
       ? item.retryBudget !== null
@@ -62,7 +86,6 @@ function RunRow({
     if (condition === "queued") return t.queuedNotStarted;
     return item.reason;
   })();
-  const retryBusy = actions.busyKey === actionKey("orchestrator-retry", item.feature);
   const startBusy = actions.busyKey === actionKey("orchestrator-run", item.feature);
 
   return (
@@ -85,6 +108,11 @@ function RunRow({
         </p>
         <span className="c-run-stage">{stageLabel}</span>
         <span className="c-run-elapsed c-tabular">{elapsed}</span>
+        {primaryNeed ? (
+          <Badge variant="outline" className={needTone(primaryNeed.kind)}>
+            {t.needsBadges[primaryNeed.kind]}
+          </Badge>
+        ) : null}
       </div>
 
       <StageTrack item={item} />
@@ -99,22 +127,30 @@ function RunRow({
         {item.origin !== "board" ? (
           <OriginBadge origin={item.origin} healId={item.healId} onInspectHeal={actions.onInspectHeal} />
         ) : null}
-        {item.retryable && actions.gate.available ? (
+        {remediation && actions.gate.available ? (
           <Button
             size="sm"
-            variant="default"
+            variant={remediation === "orchestrator-approve" ? "default" : "outline"}
             className="c-ms-auto"
-            disabled={retryBusy}
+            disabled={remediating}
             onClick={(event) => {
               event.stopPropagation();
-              actions.onAction("orchestrator-retry", item.feature);
+              actions.onAction(remediation, item.feature);
             }}
           >
-            <Icon name="refresh" />
-            {t.retry}
+            <Icon name={remediation === "orchestrator-approve" ? "check" : "refresh"} />
+            {remediating
+              ? S.agentLoop.attention.working
+              : remediation === "orchestrator-approve"
+                ? S.agentLoop.attention.approve
+                : S.agentLoop.attention.retry}
           </Button>
+        ) : remediation && actions.gate.reason ? (
+          <span className="c-small c-muted c-ms-auto">
+            {S.agentLoop.controlsUnavailable.replace("{reason}", actions.gate.reason)}
+          </span>
         ) : null}
-        {item.startable && actions.gate.available ? (
+        {!remediation && item.startable && actions.gate.available ? (
           <Button
             size="sm"
             variant="default"
@@ -132,7 +168,7 @@ function RunRow({
         <Button
           size="sm"
           variant="outline"
-          className={item.retryable || item.startable ? undefined : "c-ms-auto"}
+          className={remediation || item.startable ? undefined : "c-ms-auto"}
           onClick={(event) => {
             event.stopPropagation();
             onOpen(item.feature);
@@ -152,10 +188,12 @@ function RunRow({
 
 export function RunList({
   stations,
+  attention,
   actions,
   onOpen,
 }: {
   stations: FactoryStation[];
+  attention: FactoryAttention[];
   actions: FeatureActions;
   onOpen: (feature: string) => void;
 }) {
@@ -181,6 +219,7 @@ export function RunList({
             <RunRow
               key={`${item.feature}-${item.phase}-${index}`}
               item={item}
+              attention={attention}
               actions={actions}
               onOpen={onOpen}
             />

@@ -296,7 +296,6 @@ const FACTORY_PHASE_TO_STATION: Record<string, FactoryStationKey> = {
 };
 
 const FACTORY_RUNNING_STATES = ["admitted", "running", "landing"];
-const FACTORY_TERMINAL_STATES = ["done", "quarantined"];
 
 const FACTORY_INTAKE_NOTE =
   "Board rows could not be read; Intake is unavailable rather than empty.";
@@ -323,6 +322,56 @@ function factoryStationOf(job: FactoryJob): FactoryStationKey | null {
   if (state === "landing") return "land";
   if (state === "landed" || state === "deployed") return "deploy";
   return FACTORY_PHASE_TO_STATION[job.phase ?? ""] ?? null;
+}
+
+function journalTime(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function stationRankOf(job: FactoryJob): number {
+  const station = factoryStationOf(job);
+  return station ? FACTORY_STATIONS.indexOf(station) : -1;
+}
+
+/**
+ * One run = one feature, but the journal stores one job per phase. A feature
+ * that failed verify can still carry the earlier `implement` job in `ready`,
+ * which used to render as two rows. Keep the job furthest along the track
+ * (latest `updatedAt` breaks a tie); jobs without a feature id pass through.
+ */
+export function selectCurrentJobs(jobs: FactoryJob[]): FactoryJob[] {
+  const best = new Map<string, FactoryJob>();
+  const bestRank = new Map<string, number>();
+  const bestAt = new Map<string, number>();
+
+  for (const job of jobs) {
+    if (!job) continue;
+    const feature = String(job.feature ?? "").trim().toUpperCase();
+    if (!feature) continue;
+    const rank = stationRankOf(job);
+    const at = journalTime(job.updatedAt ?? job.enqueuedAt);
+    const previousRank = bestRank.get(feature);
+    if (
+      previousRank === undefined ||
+      rank > previousRank ||
+      (rank === previousRank && at >= (bestAt.get(feature) ?? 0))
+    ) {
+      best.set(feature, job);
+      bestRank.set(feature, rank);
+      bestAt.set(feature, at);
+    }
+  }
+
+  return jobs.filter((job) => {
+    if (!job) return false;
+    const feature = String(job.feature ?? "").trim().toUpperCase();
+    return !feature || best.get(feature) === job;
+  });
 }
 
 function factoryReasonFor(job: FactoryJob): string | null {
@@ -712,6 +761,11 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
   const jobs = Array.isArray(input.jobs) ? input.jobs : [];
   const lanes = new Map<FactoryStationKey, FactoryItem[]>(FACTORY_STATIONS.map((key) => [key, []]));
   const journaled = new Set(jobs.map((job) => String(job?.feature ?? "").toUpperCase()).filter(Boolean));
+  /* One row per feature: the journal keeps a job per phase, so a run that
+   * failed verify also still carries its `ready` implement job. */
+  const currentJobs = selectCurrentJobs(
+    jobs.filter((job) => job && job.state !== "done"),
+  );
 
   const rows = Array.isArray(input.rows) ? input.rows : [];
   const rowByFeature = new Map<string, FactoryBoardRow>();
@@ -725,8 +779,8 @@ export function buildFactoryView(input: FactoryViewInput): FactoryView {
     return artifactsByFeature[feature.toUpperCase()] ?? artifactsByFeature[feature] ?? null;
   };
 
-  for (const job of jobs) {
-    if (!job || FACTORY_TERMINAL_STATES.includes(job.state ?? "")) continue;
+  for (const job of currentJobs) {
+    if (!job) continue;
     const station = factoryStationOf(job);
     if (station) {
       const matchedRow = job.feature ? rowByFeature.get(String(job.feature).toUpperCase()) : undefined;
