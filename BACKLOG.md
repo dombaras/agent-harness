@@ -83,6 +83,7 @@ Sorted by priority (P1 → P4).
 | F-162 | P2 | ? | [heal:gate:9a05674a] [gate] gate process failed (product/T1) | heal-gate-9a05674a · product/T1 · repro in ledger | ? |
 | F-171 | P2 | ? | [heal:gate:db48c324] [gate] gate process failed (product/T1) | heal-gate-db48c324 · product/T1 · repro in ledger | ? |
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
+| F-176 | P2 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | F-175 verification rebuilt services/board/.next while agent-board.service stayed up; /console?view=loop referenced 1xf0xatvd84bd.js and 3r39febvjcb56.css (404) and the browser showed 'This page couldn't load'. Add a services/board postbuild hook that restarts the active systemd user unit and gates on /api/health; no-op in CI/plain shells. | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
