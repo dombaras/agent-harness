@@ -151,7 +151,7 @@ test("admit claims an eligible queued job, then work reaches ready and land sees
   assert.equal(store.readState(dir).jobs["F-1:implement"].state, "admitted");
 
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "orch-bin-"));
-  fs.writeFileSync(path.join(bin, "opencode"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "opencode"), "#!/bin/sh\nmkdir -p src\necho ok > src/a.js\nexit 0\n", { mode: 0o755 });
   const worked = run(dir, ["work", "--feature", "F-1", "--runtime", "opencode"], {
     PATH: `${bin}${path.delimiter}${process.env.PATH}`,
   });
@@ -295,4 +295,78 @@ test("dry-run enqueue never creates a journal", () => {
 test("the deployed CLI path exists upstream in templates", () => {
   assert.ok(fs.existsSync(CLI));
   assert.ok(fs.existsSync(path.join(ROOT, "templates", "scripts", "qa", "orchestrator-lib.js")));
+});
+
+test("take rejects an empty brief before any disk or board mutation", () => {
+  const dir = repo();
+  seed(dir);
+  boardScript(
+    dir,
+    "const fs=require('fs'); const cmd=process.argv[2]; if(cmd==='list') console.log(JSON.stringify({open:[{id:'F-1',priority:'P2',task:''}]})); else if(cmd==='take') fs.writeFileSync('.claim','x');"
+  );
+  const r = run(dir, ["take", "--feature", "F-1", "--worktree", dir, "--json"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /empty brief/);
+  assert.equal(fs.existsSync(path.join(dir, ".claim")), false);
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "features", "f-1")), false);
+  assert.equal(fs.existsSync(path.join(dir, ".serve", "orchestrator", "state.json")), false);
+});
+
+test("take distinguishes a board read failure (exit 1) and retries once", () => {
+  const dir = repo();
+  seed(dir);
+  const countFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "orch-board-count-")), "board-count.txt");
+  boardScript(
+    dir,
+    `const fs=require("fs"); const cmd=process.argv[2]; const f=${JSON.stringify(countFile)}; const n=fs.existsSync(f)?Number(fs.readFileSync(f,'utf8')):0; if(cmd==='list'){fs.writeFileSync(f,String(n+1)); if(n===0){console.error('transient'); process.exit(1);} console.log(JSON.stringify({open:[{id:'F-1',priority:'P2',task:'one'}]}));} else if(cmd==='take'){process.exit(0);}`
+  );
+  const retried = run(dir, ["take", "--feature", "F-1", "--worktree", dir, "--json"]);
+  assert.equal(retried.status, 0, retried.stderr + retried.stdout);
+  assert.equal(fs.readFileSync(countFile, "utf8"), "2");
+
+  const dir2 = repo();
+  seed(dir2);
+  boardScript(dir2, "process.exit(1);");
+  const failed = run(dir2, ["take", "--feature", "F-1", "--worktree", dir2, "--json"]);
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /board read failed/);
+  assert.equal(fs.existsSync(path.join(dir2, ".serve", "orchestrator", "state.json")), false);
+});
+
+test("take aborts with exit 2 when claimRow fails and mutates nothing", () => {
+  const dir = repo();
+  seed(dir);
+  boardScript(
+    dir,
+    "const cmd=process.argv[2]; if(cmd==='list') console.log(JSON.stringify({open:[{id:'F-1',priority:'P2',task:'one'}]})); else if(cmd==='take'){console.error('board unavailable'); process.exit(1);}"
+  );
+  const r = run(dir, ["take", "--feature", "F-1", "--worktree", dir, "--json"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /board claim failed/);
+  assert.equal(fs.existsSync(path.join(dir, ".agents", "features", "f-1")), false);
+  assert.equal(fs.existsSync(path.join(dir, ".serve", "orchestrator", "state.json")), false);
+});
+
+test("retry --reason reopens a quarantined job with a new hypothesis", () => {
+  const dir = repo();
+  seed(dir);
+  store.createJob(dir, {
+    feature: "F-3",
+    phase: "implement",
+    state: "quarantined",
+    priority: "P2",
+    owned: ["src/a.js"],
+    worktree: dir,
+    attempts: 1,
+    code: "policy_violation",
+  });
+  const noReason = run(dir, ["retry", "--feature", "F-3", "--json"]);
+  assert.equal(noReason.status, 2);
+  const ok = run(dir, ["retry", "--feature", "F-3", "--reason", "re-ran with fixed owned globs", "--json"]);
+  assert.equal(ok.status, 0, ok.stderr + ok.stdout);
+  const out = JSON.parse(ok.stdout);
+  assert.equal(out.retried, true);
+  const job = store.readState(dir).jobs["F-3:implement"];
+  assert.equal(job.state, "retry_wait");
+  assert.equal(job.hypothesis, "re-ran with fixed owned globs");
 });

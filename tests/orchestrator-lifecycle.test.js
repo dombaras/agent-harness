@@ -66,7 +66,7 @@ test("take claims the row, scaffolds docs, writes the handoff and journals a des
   assert.equal(out.taken, true);
   assert.equal(out.job.phase, "design");
   assert.equal(out.job.worker, "design");
-  assert.deepEqual(out.job.steps, ["product", "plan", "qa"]);
+  assert.deepEqual(out.job.steps, ["spec"]);
   assert.equal(out.job.worktree, dir);
   for (const rel of [".agents/features/f-1/intent.md", ".agents/features/f-1/plan.md", ".agents/qa-plans/F-1.md", ".agents/handoffs/F-1.md"]) {
     assert.ok(fs.existsSync(path.join(dir, rel)), `${rel} scaffolded`);
@@ -125,7 +125,7 @@ test("check is read-only and names the missing artifact and empty owned surface"
   assert.equal(r.status, 0, r.stderr);
   const out = JSON.parse(r.stdout);
   assert.equal(out.implementReady, false);
-  assert.ok(out.reasons.includes("missing_product"));
+  assert.ok(out.reasons.includes("missing_spec"));
   assert.ok(out.reasons.includes("missing_owned"));
   assert.equal(fs.readFileSync(path.join(dir, ".agents", "features", "f-1", "plan.md"), "utf8"), before, "no write");
   assert.equal(fs.existsSync(path.join(dir, ".serve", "orchestrator", "state.json")), false, "no journal");

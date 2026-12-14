@@ -151,6 +151,44 @@ For a knowingly designed change, set `requiresDiagnosis: false` in
 A capability build such as F-040 itself can use that opt-out when it is not
 repairing a reported failure.
 
+## Autonomous agent loop (F-181)
+
+The parallel orchestrator wraps a verifier-driven bounded agent loop. The
+deterministic verifier, not the worker's exit code or JSON claim, is the sole
+`ready` oracle:
+
+* design artifacts are checked for untouched scaffolds, placeholders, required
+  sections and structured `## Owned files`; diagnosis and QA-plan contracts are
+  shared with the build-time gates through `artifact-verify-lib.js`;
+* implement attempts must produce a non-empty diff inside the declared owned
+  surface, stay outside the hardcoded T3/deny path floor (unless the feature is
+  explicitly approved high-risk), and pass the test-integrity audit (no deleted
+  assertions or `.only`/skip additions);
+* preflight validates worktree/branch/clean state, birth-token leases, safe
+  `origin/main` sync with baseSha re-derivation and harness freshness before any
+  spawn; headless workers run with `AGENT_HARNESS_ORCHESTRATOR_WORKER=1`, which
+  makes the global freshness hooks passive;
+* bounded repair loops handle design placeholders (`<=2`), verify gate failures
+  (`<=2` with a changed-diff invariant), and localized owned-file rebase
+  conflicts (`<=1` with mandatory re-verify); policy violations revert
+  unauthorized edits and quarantine the job;
+* `orchestrator retry --feature <ID> [--answer ...] [--reason ...]` resumes a
+  failed `needs_input` job at the blocked step or reopens a quarantined job
+  with a new hypothesis;
+* `orchestrator run --unattended` auto-takes eligible `Queued` rows, auto-lands
+  verified T0/T1 work outside the hardcoded T3 floor, and parks T2/T3 work for
+  approval without blocking siblings; `--daemon` polls continuously under a
+  `.serve/orchestrator/daemon.lease.json` lease and exits cleanly on signals.
+
+Vendored zod v4 and picomatch bundles live under
+`templates/scripts/qa/vendor/` (built with `npm run build:vendor` via esbuild,
+a devDependency only), so target repositories gain schema/JSON-Schema and POSIX
+glob validation with zero `npm install`. The streaming dual-runtime adapter in
+`templates/scripts/qa/worker-adapter.js` parses OpenCode NDJSON and agy
+stream-json event streams, captures session/tool/token/cost telemetry, and
+supports `--session <id>` repair continuation. The bounded eval matrix lives in
+`tests/orchestrator-eval.test.js` and `tests/orchestrator-factory-e2e.test.js`.
+
 ## Implementation pointers
 
 The live validator and shared parser are

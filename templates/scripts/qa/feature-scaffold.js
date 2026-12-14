@@ -82,6 +82,14 @@ status: planned
 
 1. (Smallest slice first — cite the actor + outcome each step serves.)
 
+## Owned files
+
+- (Repo-relative paths or globs this feature may write.)
+
+## Read-only files
+
+- (Repo-relative paths this feature may read but not write.)
+
 ## Product concepts applied
 
 (Name the concepts/heuristics from product-principles.md this plan honors.)

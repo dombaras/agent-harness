@@ -10,19 +10,9 @@
  * work value-first and name the product concepts it honors. Tech-first features
  * (a plan with no intent, or an intent that never names a user/need/outcome) fail.
  *
- * Checked against `.agents/features/<slug>/` (project-authored; see
- * .agents/skills/features/SKILL.md and .agents/skills/planner/SKILL.md):
- *
- *   1. A feature with a `plan.md` MUST also have an `intent.md` (never plan an
- *      implementation around an undefined user need).
- *   2. Every `intent.md` must carry the four product sections, each non-empty:
- *        ## Actor(s)/Who  ·  ## Need/Why  ·  ## Outcome  ·  ## Acceptance criteria
- *   3. Every `plan.md` must carry the two value-led sections, each non-empty:
- *        ## Value-first sequence  ·  ## Product concepts applied
- *
- * Backward compatible: with no feature docs (or no `.agents/features/` tree) the
- * gate warns and passes — projects opt in by authoring feature docs. A missing
- * `.agents/memory/product-principles.md` is a warning, not a failure.
+ * Shared placeholder + skeleton validation lives in artifact-verify-lib.js so
+ * the build-time gate and the runtime orchestrator verifier can never drift;
+ * untouched feature-scaffold skeletons are rejected here too.
  *
  *   node scripts/qa/check-product.js
  *
@@ -31,6 +21,7 @@
  */
 const fs = require("fs");
 const path = require("path");
+const artifactVerify = require("./artifact-verify-lib");
 
 const root = path.resolve(__dirname, "..", "..");
 const FEATURES_DIR = path.join(root, ".agents", "features");
@@ -45,76 +36,53 @@ const warn = (m) => console.log("  \u26a0 " + m);
 
 console.log("product gate \u2014 planning is product/UX-first (intent \u2192 value-led plan)");
 
-// ---- heading contracts ------------------------------------------------------
-const H = {
-  actor: /^#{1,6}\s*(Actors?|Who)\b/i,
-  need: /^#{1,6}\s*(Need|Why)\b/i,
-  outcome: /^#{1,6}\s*Outcome\b/i,
-  acceptance: /^#{1,6}\s*Acceptance\s+criteria\b/i,
-  sequence: /^#{1,6}\s*(Value[ -]first\s+(sequence|order)|Sequence)\b/i,
-  concepts: /^#{1,6}\s*Product\s+concepts\s+applied\b/i,
-};
-
-/* Lines that count as "content" in a section: skip blanks, HTML comments, and
- * unfilled `_TODO:` placeholders. */
-function isFilled(line) {
-  if (!line) return false;
-  if (/^<!--/.test(line) || /-->$/.test(line)) return false;
-  if (/_TODO:/.test(line)) return false;
-  return true;
-}
-
-/* Return the filled body lines of the first section matching `re` (from the
- * heading up to the next heading). [] when the heading is absent or empty. */
-function section(src, re) {
-  const lines = src.split(/\r?\n/);
-  let inSec = false;
-  const body = [];
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!inSec) {
-      if (re.test(line)) inSec = true;
-      continue;
-    }
-    if (/^#{1,6}\s/.test(line)) break;
-    if (isFilled(line)) body.push(line);
-  }
-  return body;
-}
-
-function hasSection(src, re) {
-  return section(src, re).length > 0;
-}
-
-/* Acceptance criteria must be an actual list of criteria (bullets/numbers). */
-function hasAcceptance(src) {
-  const body = section(src, H.acceptance);
-  return body.some((l) => /^[-*+]\s+\S/.test(l) || /^\d+[.)]\s+\S/.test(l));
-}
-
 function readMd(p) {
   return fs.readFileSync(p, "utf8");
 }
 
-function checkIntent(slug, src) {
-  const missing = [];
-  if (!hasSection(src, H.actor)) missing.push("## Actor(s)/Who");
-  if (!hasSection(src, H.need)) missing.push("## Need/Why");
-  if (!hasSection(src, H.outcome)) missing.push("## Outcome");
-  if (!hasAcceptance(src)) missing.push("## Acceptance criteria (list)");
-  if (missing.length) {
-    fail(`${slug}/intent.md: missing product section(s) \u2014 ${missing.join(", ")}`);
+function readMeta(dir, fallbackId) {
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+    if (meta && typeof meta === "object") return meta;
+  } catch (_) {
+    /* legacy feature */
+  }
+  return { id: fallbackId, kind: "feature", risk: "low" };
+}
+
+/* Forward-only: features already archived on the canonical board are legacy
+ * history and never retro-failed by a new planning contract. */
+function archivedIds() {
+  const board = path.join(root, "BACKLOG.md");
+  if (!fs.existsSync(board)) return new Set();
+  const ids = new Set();
+  let inArchive = false;
+  for (const line of fs.readFileSync(board, "utf8").split(/\r?\n/)) {
+    if (/^#{1,6}\s*Archive\b/i.test(line)) {
+      inArchive = true;
+      continue;
+    }
+    if (inArchive && /^#{1,6}\s/.test(line)) inArchive = false;
+    if (!inArchive) continue;
+    const m = line.match(/^\|\s*(F-\d+)\s*\|/i);
+    if (m) ids.add(m[1].toUpperCase());
+  }
+  return ids;
+}
+
+function checkIntent(slug, src, opts) {
+  const errors = artifactVerify.validateIntent(src, opts);
+  if (errors.length) {
+    for (const e of errors) fail(`${slug}/intent.md: ${e.message}`);
   } else {
     pass(`${slug}/intent.md: actor \u2192 need \u2192 outcome \u2192 acceptance criteria present`);
   }
 }
 
-function checkPlan(slug, src) {
-  const missing = [];
-  if (!hasSection(src, H.sequence)) missing.push("## Value-first sequence");
-  if (!hasSection(src, H.concepts)) missing.push("## Product concepts applied");
-  if (missing.length) {
-    fail(`${slug}/plan.md: missing value-led section(s) \u2014 ${missing.join(", ")}`);
+function checkPlan(slug, src, opts) {
+  const errors = artifactVerify.validatePlan(src, { ...opts, requireOwned: false });
+  if (errors.length) {
+    for (const e of errors) fail(`${slug}/plan.md: ${e.message}`);
   } else {
     pass(`${slug}/plan.md: value-first sequence + product concepts applied present`);
   }
@@ -139,12 +107,21 @@ if (dirs.length === 0) {
   process.exit(0);
 }
 
+const archived = archivedIds();
 for (const slug of dirs) {
   const dir = path.join(FEATURES_DIR, slug);
   const intentPath = path.join(dir, "intent.md");
   const planPath = path.join(dir, "plan.md");
   const hasIntent = fs.existsSync(intentPath);
   const hasPlan = fs.existsSync(planPath);
+  const meta = readMeta(dir, slug);
+  if (archived.has(String(meta.id || "").toUpperCase())) continue;
+  const skeletonFiles = artifactVerify.skeletonFilesFor({
+    id: meta.id || slug,
+    slug,
+    risk: meta.risk || "low",
+    kind: meta.kind || "feature",
+  });
 
   if (!hasIntent && !hasPlan) {
     pass(`${slug}: no intent.md/plan.md yet \u2014 not at the planning stage`);
@@ -157,8 +134,19 @@ for (const slug of dirs) {
     continue;
   }
 
-  if (hasIntent) checkIntent(slug, readMd(intentPath));
-  if (hasPlan) checkPlan(slug, readMd(planPath));
+  if (hasIntent) {
+    checkIntent(slug, readMd(intentPath), {
+      path: path.posix.join(".agents", "features", slug, "intent.md"),
+      skeletonFiles,
+    });
+  }
+  if (hasPlan) {
+    checkPlan(slug, readMd(planPath), {
+      path: path.posix.join(".agents", "features", slug, "plan.md"),
+      skeletonFiles,
+      allowAgents: true,
+    });
+  }
 }
 
 const principlesPath = path.join(root, ".agents", "memory", "product-principles.md");

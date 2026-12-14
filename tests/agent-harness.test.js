@@ -4176,10 +4176,14 @@ test("migrate-backlog maps in-progress/testing INDEX rows into the In progress s
 
 function scaffoldProductTarget() {
   const target = tmpdir();
-  fs.mkdirSync(path.join(target, "scripts", "qa"), { recursive: true });
+  const qaDir = path.join(target, "scripts", "qa");
+  fs.mkdirSync(path.join(qaDir, "vendor"), { recursive: true });
+  for (const rel of ["check-product.js", "artifact-verify-lib.js", "feature-scaffold.js", "diagnosis-lib.js"]) {
+    fs.copyFileSync(path.join(h.TEMPLATES_DIR, "scripts", "qa", rel), path.join(qaDir, rel));
+  }
   fs.copyFileSync(
-    path.join(h.TEMPLATES_DIR, "scripts", "qa", "check-product.js"),
-    path.join(target, "scripts", "qa", "check-product.js")
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "vendor", "picomatch.cjs"),
+    path.join(qaDir, "vendor", "picomatch.cjs")
   );
   return target;
 }
@@ -4242,7 +4246,7 @@ test("test:product fails an intent missing a product section", () => {
   });
   const r = runProductGate(t);
   assert.strictEqual(r.status, 1, r.out);
-  assert.match(r.out, /missing product section/);
+  assert.match(r.out, /missing non-placeholder ## Outcome section/);
   assert.match(r.out, /## Outcome/);
 });
 
@@ -5742,6 +5746,31 @@ test("test:quality passes a clean diff and an explicit-path clean scan", () => {
   // explicit-path clean scan is green too (whole-file references resolve)
   const r2 = runQualityGate(t, ["--base", "HEAD", "--paths", "lib/ok.ts"]);
   assert.strictEqual(r2.status, 0, r2.out);
+});
+
+test("test:quality skips vendored bundles for size and dead-export checks", () => {
+  const t = tmpdir();
+  fs.mkdirSync(path.join(t, "scripts", "qa"), { recursive: true });
+  fs.copyFileSync(
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "check-quality.js"),
+    path.join(t, "scripts", "qa", "check-quality.js")
+  );
+  git(t, ["init", "-q"]);
+  git(t, ["config", "user.email", "t@t.t"]);
+  git(t, ["config", "user.name", "t"]);
+  writeFile(t, "package.json", "{}\n");
+  git(t, ["add", "-A"]);
+  git(t, ["commit", "-q", "-m", "seed"]);
+  const big = ["/*! vendored bundle */", "export function bundledOnly() { return 1; }"];
+  for (let i = 0; i < 1500; i++) big.push("// vendored " + i);
+  writeFile(t, "scripts/qa/vendor/big.cjs", big.join("\n") + "\n");
+  git(t, ["add", "scripts/qa/vendor/big.cjs"]);
+  const r = runQualityGate(t, ["--base", "HEAD"]);
+  assert.strictEqual(r.status, 0, r.out);
+  assert.match(r.out, /vendored bundle — P1\/P3 skipped/);
+  assert.match(r.out, /scripts\/qa\/vendor\/big\.cjs \(vendored bundle/);
+  assert.doesNotMatch(r.out, /bundledOnly.*no consumer/);
+  assert.doesNotMatch(r.out, /vendor\/big\.cjs is \d+ lines/);
 });
 
 // ---------------------------------------------------------------- test:wiring gate (orphan detector)

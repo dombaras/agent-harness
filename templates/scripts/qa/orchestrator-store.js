@@ -16,12 +16,29 @@
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
+const crypto = require("crypto");
 const lease = require("./lease-lib");
 const lib = require("./orchestrator-lib");
+const { z } = require("./vendor/zod.cjs");
 
 const STATE_VERSION = 2;
 const LAND_LOCK_TTL_MS = 15 * 60 * 1000;
 const EVENT_LOG_MAX_BYTES = 2 * 1024 * 1024;
+const EVENT_LOG_FILES = 5;
+const ATTEMPT_RETENTION = 20;
+const WORKER_LEASE_GRACE_MS = 30 * 1000;
+
+const StateSchema = z
+  .object({
+    version: z.number().optional(),
+    seq: z.number().optional(),
+    updatedAt: z.number().optional(),
+    paused: z.any().optional(),
+    aimd: z.any().optional(),
+    approvals: z.record(z.string(), z.any()).optional(),
+    jobs: z.record(z.string(), z.any()).optional(),
+  })
+  .loose();
 
 function orchestratorDir(root) {
   return path.join(root, ".serve", "orchestrator");
@@ -71,22 +88,54 @@ function emptyState() {
   return { version: STATE_VERSION, seq: 0, updatedAt: 0, paused: null, aimd: null, approvals: {}, jobs: {} };
 }
 
-function readState(root) {
+function backupCorruptState(root, raw) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(statePath(root), "utf8"));
-    if (!parsed || typeof parsed !== "object" || !parsed.jobs) return emptyState();
-    return {
-      version: parsed.version || STATE_VERSION,
-      seq: Number(parsed.seq) || 0,
-      updatedAt: Number(parsed.updatedAt) || 0,
-      paused: parsed.paused || null,
-      aimd: parsed.aimd || null,
-      approvals: parsed.approvals && typeof parsed.approvals === "object" ? parsed.approvals : {},
-      jobs: parsed.jobs && typeof parsed.jobs === "object" ? parsed.jobs : {},
-    };
-  } catch {
+    const stamp = Date.now();
+    const dest = path.join(orchestratorDir(root), `.state.corrupt.${stamp}.json`);
+    if (raw != null) fs.writeFileSync(dest, raw, "utf8");
+    else if (fs.existsSync(statePath(root))) fs.copyFileSync(statePath(root), dest);
+    return dest;
+  } catch (_) {
+    return null;
+  }
+}
+
+function readState(root) {
+  const file = statePath(root);
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (_) {
     return emptyState();
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    console.error(`orchestrator-store: corrupt state.json (${err.message}); backing up and starting empty`);
+    backupCorruptState(root, raw);
+    return emptyState();
+  }
+  const validated = StateSchema.safeParse(parsed);
+  if (!validated.success || !parsed || typeof parsed !== "object" || !parsed.jobs) {
+    console.error("orchestrator-store: invalid state.json schema; backing up and starting empty");
+    backupCorruptState(root, raw);
+    return emptyState();
+  }
+  if (Number(parsed.version || STATE_VERSION) > STATE_VERSION) {
+    console.error(`orchestrator-store: state.json version ${parsed.version} is newer than supported ${STATE_VERSION}; backing up`);
+    backupCorruptState(root, raw);
+    return emptyState();
+  }
+  return {
+    version: parsed.version || STATE_VERSION,
+    seq: Number(parsed.seq) || 0,
+    updatedAt: Number(parsed.updatedAt) || 0,
+    paused: parsed.paused || null,
+    aimd: parsed.aimd || null,
+    approvals: parsed.approvals && typeof parsed.approvals === "object" ? parsed.approvals : {},
+    jobs: parsed.jobs && typeof parsed.jobs === "object" ? parsed.jobs : {},
+  };
 }
 
 function writeState(root, state) {
@@ -106,7 +155,20 @@ function appendEvent(root, event) {
   try {
     const st = fs.statSync(file);
     if (st.size > EVENT_LOG_MAX_BYTES) {
-      // Keep the log bounded: one rotation, no history tree to maintain.
+      // Non-destructive rotation: events.jsonl + .1 .. .4 (5 files × 2 MB).
+      const archives = EVENT_LOG_FILES - 1;
+      for (let i = archives - 1; i >= 1; i--) {
+        const from = `${file}.${i}`;
+        const to = `${file}.${i + 1}`;
+        if (fs.existsSync(from)) {
+          try {
+            fs.rmSync(to, { force: true });
+          } catch (_) {
+            /* best-effort */
+          }
+          fs.renameSync(from, to);
+        }
+      }
       fs.renameSync(file, file + ".1");
     }
   } catch {
@@ -172,6 +234,21 @@ function createJob(root, input, opts = {}) {
     steps: Array.isArray(input.steps) ? input.steps : null,
     step: Number(input.step) || 0,
     risk: input.risk || null,
+    slug: input.slug || null,
+    kind: input.kind || null,
+    tier: input.tier || null,
+    brief: input.brief || null,
+    designMode: input.designMode || null,
+    answers: Array.isArray(input.answers) ? input.answers : [],
+    autonomy: input.autonomy || null,
+    repairs: input.repairs || {},
+    outcome: input.outcome || null,
+    code: input.code || null,
+    blocker: input.blocker || null,
+    operator_attention: Boolean(input.operator_attention),
+    awaiting_land_approval: Boolean(input.awaiting_land_approval),
+    nextAttemptAt: input.nextAttemptAt || null,
+    lease: input.lease || null,
     gate: input.gate || null,
     landedSha: input.landedSha || null,
     deploy: input.deploy || null,
@@ -354,6 +431,123 @@ function releaseLandLock(root, holderId) {
   return { ok: true };
 }
 
+/* --------------------------------------------------------------- attempts */
+
+function attemptsDir(root, feature) {
+  return path.join(orchestratorDir(root), "attempts", String(feature || "unknown").toUpperCase());
+}
+
+function safeFileStem(value) {
+  return String(value || "attempt").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "attempt";
+}
+
+/* Write one bounded per-attempt trace outside state.json (retention: last 20
+ * per feature). Prompts are hashed, never duplicated in full. */
+function writeAttempt(root, job, attempt = {}, opts = {}) {
+  const feature = String((job && job.feature) || attempt.feature || "UNKNOWN").toUpperCase();
+  const dir = attemptsDir(root, feature);
+  fs.mkdirSync(dir, { recursive: true });
+  const attemptId = String(attempt.id || opts.attemptId || `attempt-${Date.now()}`);
+  const record = { ...attempt };
+  const promptText = record.prompt || opts.prompt || "";
+  delete record.prompt;
+  const rec = {
+    schema: "orchestrator-attempt/1",
+    jobId: job && job.id ? job.id : attempt.jobId || null,
+    feature,
+    phase: (job && job.phase) || attempt.phase || null,
+    step: job && job.step != null ? job.step : attempt.step != null ? attempt.step : null,
+    attemptId,
+    at: typeof opts.now === "number" ? opts.now : Date.now(),
+    prompt_hash: promptText ? crypto.createHash("sha256").update(String(promptText)).digest("hex") : null,
+    ...record,
+  };
+  const file = path.join(dir, `${safeFileStem(attemptId)}.json`);
+  fs.writeFileSync(file, JSON.stringify(rec, null, 2) + "\n", "utf8");
+  try {
+    const files = fs
+      .readdirSync(dir)
+      .filter((n) => n.endsWith(".json"))
+      .map((n) => ({ name: n, mtime: fs.statSync(path.join(dir, n)).mtimeMs }))
+      .sort((a, b) => a.mtime - b.mtime || a.name.localeCompare(b.name));
+    for (const old of files.slice(0, Math.max(0, files.length - ATTEMPT_RETENTION))) {
+      fs.rmSync(path.join(dir, old.name), { force: true });
+    }
+  } catch (_) {
+    /* retention is best-effort */
+  }
+  return { path: file, record: rec };
+}
+
+function readAttempts(root, feature, opts = {}) {
+  const dir = attemptsDir(root, feature);
+  if (!fs.existsSync(dir)) return [];
+  let files = fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith(".json"))
+    .sort();
+  if (typeof opts.limit === "number" && opts.limit > 0) files = files.slice(-opts.limit);
+  return files
+    .map((name) => {
+      try {
+        return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
+      } catch (_) {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+/* --------------------------------------------------------------- worker leases */
+
+function workerLeaseDir(root) {
+  return path.join(orchestratorDir(root), "leases");
+}
+
+function workerLeasePath(root, jobOrId) {
+  const id = typeof jobOrId === "string" ? jobOrId : jobOrId && (jobOrId.id || jobOrId.feature);
+  return path.join(workerLeaseDir(root), `${String(id || "unknown")}.json`);
+}
+
+function readWorkerLease(root, job) {
+  const candidates = [];
+  if (typeof job === "string") candidates.push(job);
+  else if (job) candidates.push(job.id, job.feature);
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      return JSON.parse(fs.readFileSync(workerLeasePath(root, candidate), "utf8"));
+    } catch (_) {
+      /* try next */
+    }
+  }
+  return null;
+}
+
+function workerLeaseLive(rec, opts = {}) {
+  if (!rec) return false;
+  const ttl = rec.ttlMs || opts.ttlMs || 2 * 60 * 1000;
+  return lease.leaseStatus(rec, { now: opts.now, maxAgeMs: ttl }).live;
+}
+
+function removeWorkerLeaseFiles(root, job) {
+  const ids = new Set([job && job.id, job && job.feature].filter(Boolean));
+  for (const id of ids) {
+    try {
+      fs.rmSync(workerLeasePath(root, id), { force: true });
+    } catch (_) {
+      /* best-effort */
+    }
+  }
+}
+
+function abortHalfRebase(worktree) {
+  if (!worktree || !fs.existsSync(worktree)) return;
+  const hasRebase = fs.existsSync(path.join(worktree, ".git", "rebase-merge")) ||
+    fs.existsSync(path.join(worktree, ".git", "rebase-apply"));
+  if (hasRebase) git(worktree, ["rebase", "--abort"]);
+}
+
 /* --------------------------------------------------------------- reconcile */
 
 function remoteHead(root, remote = "origin", branch = "main") {
@@ -418,7 +612,49 @@ function reconcileJob(root, job, opts = {}) {
 function reconcileJournal(root, opts = {}) {
   const state = readState(root);
   const out = [];
+  const now = typeof opts.now === "number" ? opts.now : Date.now();
+  const graceMs = typeof opts.graceMs === "number" ? opts.graceMs : WORKER_LEASE_GRACE_MS;
   for (const job of Object.values(state.jobs)) {
+    if (job && ["running", "admitted"].includes(job.state)) {
+      const rec = readWorkerLease(root, job);
+      const live = rec ? workerLeaseLive(rec, { now }) : false;
+      const lastActivity = Math.max(
+        Number(job.updatedAt) || 0,
+        Number(job.startedAt) || 0,
+        Number(job.enqueuedAt) || 0
+      );
+      const absentStale = !rec && (now - lastActivity >= graceMs || opts.requireGrace === false);
+      if ((rec && !live) || absentStale) {
+        abortHalfRebase(job.worktree);
+        const moved = transitionJob(
+          root,
+          job.id,
+          "retry_wait",
+          {
+            code: "worker_crashed",
+            reason: "orphaned worker lease reclaimed",
+            crashedAt: now,
+            step: job.step,
+          },
+          { now }
+        );
+        removeWorkerLeaseFiles(root, job);
+        if (moved.ok) {
+          appendEvent(root, {
+            type: "reconcile_crash",
+            id: job.id,
+            feature: job.feature,
+            phase: job.phase,
+            code: "worker_crashed",
+            lease: rec ? (live ? "live" : "dead") : "absent",
+          });
+          out.push({ id: job.id, state: "retry_wait", code: "worker_crashed", reason: "orphaned worker lease reclaimed" });
+        } else {
+          out.push({ id: job.id, state: job.state, code: moved.code, reason: moved.reason });
+        }
+        continue;
+      }
+    }
     const verdict = reconcileJob(root, job, opts);
     if (verdict.state === "landed" && job.state === "landing") {
       transitionJob(root, job.id, "landed", {
@@ -433,11 +669,21 @@ function reconcileJournal(root, opts = {}) {
 
 module.exports = {
   STATE_VERSION,
+  StateSchema,
+  EVENT_LOG_FILES,
+  ATTEMPT_RETENTION,
+  WORKER_LEASE_GRACE_MS,
   updateJob,
   recordApproval,
   readApproval,
-  STATE_VERSION,
   LAND_LOCK_TTL_MS,
+  attemptsDir,
+  writeAttempt,
+  readAttempts,
+  workerLeaseDir,
+  workerLeasePath,
+  readWorkerLease,
+  workerLeaseLive,
   orchestratorDir,
   statePath,
   eventsPath,

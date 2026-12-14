@@ -37,6 +37,12 @@ const root = path.resolve(__dirname, "..", "..");
 
 const CODE_EXT = /\.(?:[cm]?[jt]sx?|js)$/;
 const IGNORE_DIRS = new Set(["node_modules", ".next", ".git", ".worktrees", ".harness-backup", "dist", "build", ".turbo", ".expo"]);
+/* Vendored third-party bundles are generated artifacts, not authored units:
+ * right-sizing (P3) and dead-export scans (P1) do not apply. */
+const VENDORED = /(?:^|\/)vendor\//;
+function isVendored(rel) {
+  return VENDORED.test(String(rel).replace(/\\/g, "/"));
+}
 
 /* Convention-loaded entrypoints: their exports are consumed by a framework
  * runtime (opencode discovers `.opencode/plugins|tools` by convention; Next.js
@@ -193,10 +199,14 @@ if (codeChanged.length === 0) {
   console.log("  \u2713 no NEW/GROWN code files in scope \u2014 nothing to gate");
 } else {
   pass(`${codeChanged.length} changed code file(s) in scope`);
+  for (const rel of codeChanged.filter(isVendored)) {
+    pass(`${rel} (vendored bundle — P1/P3 skipped)`);
+  }
 }
 
 // ---- P3: right-sized units --------------------------------------------------
 for (const rel of codeChanged) {
+  if (isVendored(rel)) continue;
   const n = lineCount(rel);
   const baseN = baseLineCount(rel);
   const isNew = baseN === 0;
@@ -214,6 +224,7 @@ for (const rel of codeChanged) {
 
 // ---- P1: zero-consumer exports ----------------------------------------------
 for (const rel of codeChanged) {
+  if (isVendored(rel)) continue;
   const p = path.join(root, rel);
   if (!fs.existsSync(p)) continue;
   if (isConventionEntry(rel)) {

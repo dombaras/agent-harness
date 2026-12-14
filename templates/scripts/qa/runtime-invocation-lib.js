@@ -10,6 +10,8 @@
  * into two drifting implementations.
  */
 
+const { z } = require("./vendor/zod.cjs");
+
 const RUNTIMES = Object.freeze(["opencode", "agy"]);
 const AUTO_RUNTIME_ORDER = Object.freeze(["opencode", "agy"]);
 const QUOTA_FAILURE_RE =
@@ -39,18 +41,25 @@ function buildRepairInvocation(runtime, opts = {}) {
     const bin = opts.bin || "agy";
     const args = ["-p", prompt, "--output-format", "json"];
     if (opts.schemaPath) args.push("--json-schema", opts.schemaPath);
+    if (opts.sessionId) args.push("--session", String(opts.sessionId));
     if (model) args.push("--model", model);
-    const label = `${bin} -p <prompt> --output-format json${opts.schemaPath ? " --json-schema <schema>" : ""}${model ? ` --model ${model}` : ""}`;
+    const label = `${bin} -p <prompt> --output-format json${opts.schemaPath ? " --json-schema <schema>" : ""}${opts.sessionId ? " --session <id>" : ""}${model ? ` --model ${model}` : ""}`;
     return { runtime, bin, args, label };
   }
   const bin = opts.bin || "opencode";
   const agent = opts.agent ? String(opts.agent) : null;
-  const args = ["run", ...(agent ? ["--agent", agent] : []), ...(model ? ["-m", model] : []), prompt];
+  const args = [
+    "run",
+    ...(opts.sessionId ? ["--session", String(opts.sessionId)] : []),
+    ...(agent ? ["--agent", agent] : []),
+    ...(model ? ["-m", model] : []),
+    prompt,
+  ];
   return {
     runtime,
     bin,
     args,
-    label: `${bin} run${agent ? ` --agent ${agent}` : ""}${model ? ` -m ${model}` : ""} <prompt>`,
+    label: `${bin} run${opts.sessionId ? " --session <id>" : ""}${agent ? ` --agent ${agent}` : ""}${model ? ` -m ${model}` : ""} <prompt>`,
   };
 }
 
@@ -72,6 +81,59 @@ function classifyRepairResult(result = {}) {
     reason: quota ? "quota/funds failure" : technical ? "technical failure" : `exit ${result.exit_code == null ? "?" : result.exit_code}`,
     text,
   };
+}
+
+/* Structured finish payload — Zod v4 is the single source for validation,
+ * JSON-Schema emission and repair hints. It is advisory only: malformed or
+ * missing JSON never overrides a green deterministic verifier. */
+const BlockerSchema = z
+  .object({
+    kind: z.enum(["missing_context", "environment", "policy", "tool_failure"]).optional(),
+    question: z.string().optional(),
+    attempted: z.array(z.string()).default([]),
+  })
+  .loose();
+
+const WorkerResultSchema = z
+  .object({
+    result: z.enum(["ready", "blocked", "needs_input"]),
+    files_changed: z.array(z.string()).default([]),
+    evidence: z.string().default(""),
+    assumptions: z.array(z.string()).optional(),
+    deferred_risks: z.array(z.string()).default([]),
+    blocker: BlockerSchema.optional(),
+    tests_run: z
+      .array(z.object({ cmd: z.string(), ok: z.boolean() }).loose())
+      .optional(),
+  })
+  .loose();
+
+function buildWorkerResultJsonSchema() {
+  const schema = z.toJSONSchema(WorkerResultSchema);
+  schema.$schema = "https://json-schema.org/draft/2020-12/schema";
+  return schema;
+}
+
+function deepFreeze(obj) {
+  if (!obj || typeof obj !== "object") return obj;
+  for (const value of Object.values(obj)) deepFreeze(value);
+  return Object.freeze(obj);
+}
+
+const WORKER_RESULT_SCHEMA = deepFreeze(buildWorkerResultJsonSchema());
+
+function validateWorkerResult(value) {
+  if (value == null || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, value: null, errors: ["finish payload is missing or not an object"], pretty: "" };
+  }
+  const parsed = WorkerResultSchema.safeParse(value);
+  if (parsed.success) return { ok: true, value: parsed.data, errors: [], pretty: "" };
+  const pretty = typeof z.prettifyError === "function" ? z.prettifyError(parsed.error) : parsed.error.message;
+  const errors = String(pretty || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return { ok: false, value: null, errors, pretty };
 }
 
 /* The structured finish object, when the runtime emits one. Parsing is
@@ -101,4 +163,8 @@ module.exports = {
   buildRepairInvocation,
   classifyRepairResult,
   parseRepairAgentResult,
+  WorkerResultSchema,
+  WORKER_RESULT_SCHEMA,
+  validateWorkerResult,
+  buildWorkerResultJsonSchema,
 };

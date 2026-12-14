@@ -75,6 +75,12 @@ function card(job, now, ctx) {
     queued: !running,
     elapsedMs: elapsed,
     reason: running ? null : reasonFor(job, ctx),
+    outcome: job.outcome || null,
+    code: job.code || null,
+    question: (job.blocker && job.blocker.question) || job.question || null,
+    assumptions: Array.isArray(job.assumptions) ? job.assumptions : Array.isArray(job.brief && job.brief.assumptions) ? job.brief.assumptions : [],
+    awaitingLandApproval: Boolean(job.awaiting_land_approval),
+    effectiveTier: job.effectiveTier || job.tier || (job.brief && job.brief.tier) || null,
   };
 }
 
@@ -163,10 +169,27 @@ function attentionFor({ jobs, approvals, pause, landLock }) {
       }
     }
     if (job.state === "failed") {
-      items.push({ kind: "failed", feature: job.feature, reason: job.reason || job.code || "job failed" });
+      if (job.code === "needs_input") {
+        items.push({
+          kind: "needs_input",
+          feature: job.feature,
+          question: (job.blocker && job.blocker.question) || job.reason || null,
+          reason: `needs input: ${(job.blocker && job.blocker.question) || job.reason || "operator answer required"}`,
+        });
+      } else {
+        items.push({ kind: "failed", feature: job.feature, reason: job.reason || job.code || "job failed" });
+      }
     }
     if (job.state === "quarantined") {
       items.push({ kind: "quarantined", feature: job.feature, reason: job.reason || "quarantined for a human" });
+    }
+    if (job.awaiting_land_approval && job.state !== "landed" && job.state !== "done") {
+      items.push({
+        kind: "awaiting_land_approval",
+        feature: job.feature,
+        tier: job.effectiveTier || job.tier || (job.brief && job.brief.tier) || null,
+        reason: `landing parked for approval: orchestrator approve --feature ${job.feature} --kind land`,
+      });
     }
   }
   if (pause && pause.reason) {
@@ -227,11 +250,21 @@ function buildView(input = {}) {
   }
 
   const stations = STATIONS.map((key) => ({ key, label: LABELS[key], items: lanes.get(key) }));
+  const daemonRaw = input.daemon && typeof input.daemon === "object" ? input.daemon : null;
+  const daemon = daemonRaw
+    ? {
+        live: typeof daemonRaw.live === "boolean" ? daemonRaw.live : Boolean(daemonRaw.status && daemonRaw.status.live),
+        pid: daemonRaw.pid || null,
+        heartbeatAt: daemonRaw.heartbeatAt || null,
+        startedAt: daemonRaw.startedAt || null,
+      }
+    : null;
   return {
     refreshedAt: now,
     stations,
     attention: attentionFor({ jobs, approvals, pause: input.pause, landLock: input.landLock }),
     health: buildHealth(events, jobs, now, input.cost),
+    daemon,
     sources,
     empty: rows.length === 0 && jobs.length === 0,
   };

@@ -13,6 +13,22 @@ status: planned
 7. End-to-end factory loop (serves hands-off operation): auto-intake queued rows, real policy-gated auto-land for T0/T1 outside the hardcoded T3 floor, park T2/T3 for approval while siblings continue, no-progress exit 2, pre-land localized rebase-conflict repair, daemon mode with lease/quota-window resume.
 8. Streaming adapter and eval matrix (serves maintainability): worker-adapter NDJSON session resume, deterministic fake-runtime eval suite covering all outcome classes and adversarial reward-hacking fixtures, docs update.
 
+## Owned files
+
+- `templates/scripts/**`
+- `scripts/**`
+- `contrib/**`
+- `tools/build-vendor.mjs`
+- `package.json`
+- `package-lock.json`
+- `tests/**`
+- `docs/harness-lifecycle.md`
+
+## Read-only files
+
+- `BACKLOG.md`
+- `CHANGELOG.md`
+
 ## Product concepts applied
 
 - Trust from evidence, not claims: deterministic artifacts, diff scope, test-integrity and gates are the readiness oracle; agent prose/JSON is advisory.

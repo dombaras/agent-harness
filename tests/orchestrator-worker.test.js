@@ -121,3 +121,86 @@ test("deployed worker copy is byte-identical to the template", () => {
   const b = fs.readFileSync(path.join(root, "scripts/qa/orchestrator-worker.js"), "utf8");
   assert.equal(a, b);
 });
+
+test("prompt carries job brief, acceptance, owned surface and two-tier ambiguity policy", () => {
+  const job = admittedJob({
+    brief: {
+      title: "Greeting",
+      task: "Print deterministic greeting",
+      acceptance: "prints hello",
+      risk: "low",
+      tier: "T1",
+      kind: "feature",
+    },
+  });
+  const prompt = worker.workerPrompt(job, { worktree: "/tmp/worktree" });
+  assert.match(prompt, /Print deterministic greeting/);
+  assert.match(prompt, /prints hello/);
+  assert.match(prompt, /Owned write surface: src\/a\.js, tests\/a\.test\.js/);
+  assert.match(prompt, /needs_input/);
+  assert.match(prompt, /## Assumptions/);
+});
+
+test("runWorker forwards --session on repair continuation and exposes session telemetry", async () => {
+  const calls = [];
+  const execute = async (argv, opts) => {
+    calls.push({ argv, opts });
+    return {
+      ok: true,
+      exit_code: 0,
+      stdout: JSON.stringify({ type: "text", sessionID: "ses_repair", part: { text: "done" } }) + "\n",
+      stderr: "",
+      timed_out: false,
+      stalled: false,
+      aborted: false,
+      duration_ms: 4,
+    };
+  };
+  const out = await worker.runWorker("/repo", admittedJob(), {
+    execute,
+    capacity: { ok: true },
+    runtime: "opencode",
+    prompt: worker.repairPrompt(admittedJob(), { verifier: { failures: [{ code: "x", message: "red" }] } }),
+      sessionId: "ses_prev",
+  });
+  assert.equal(out.ok, true);
+  assert.equal(out.sessionId, "ses_repair");
+  assert.ok(calls[0].argv.includes("--session"));
+  assert.equal(calls[0].argv[calls[0].argv.indexOf("--session") + 1], "ses_prev");
+  assert.ok(out.final.tokens === null);
+});
+
+test("executeCommand kills a silent worker and its process group at the stall timeout", { timeout: 10000 }, async () => {
+  const os = require("node:os");
+  const childPidFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "orch-stall-")), "grandchild.pid");
+  const script = `
+    const { spawn } = require("child_process");
+    const fs = require("fs");
+    const child = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+    fs.writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid));
+    setInterval(() => {}, 1000);
+  `;
+  const started = Date.now();
+  const res = await worker.executeCommand([process.execPath, "-e", script], {
+    root: process.cwd(),
+    timeoutMs: 8000,
+    stallTimeoutMs: 800,
+    pollMs: 30,
+    killGraceMs: 80,
+  });
+  assert.equal(res.ok, false);
+  assert.equal(res.stalled, true);
+  assert.ok(Date.now() - started < 5000, "stalled worker killed promptly");
+  const grandchildPid = Number(fs.readFileSync(childPidFile, "utf8"));
+  let alive = true;
+  for (let i = 0; i < 20; i++) {
+    try {
+      process.kill(grandchildPid, 0);
+      await new Promise((r) => setTimeout(r, 50));
+    } catch (_) {
+      alive = false;
+      break;
+    }
+  }
+  assert.equal(alive, false, "grandchild process in the worker process group was killed");
+});

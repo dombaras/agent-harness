@@ -534,6 +534,9 @@ function applyMainUpdateSync(tree, params = {}) {
 
 function evaluateTree(dir, opts = {}) {
   const env = opts.env || process.env;
+  if (String(env.AGENT_HARNESS_ORCHESTRATOR_WORKER || process.env.AGENT_HARNESS_ORCHESTRATOR_WORKER || "") === "1") {
+    return { action: "passive", reason: "orchestrator worker — preflight owns git state" };
+  }
   const now = Number.isFinite(opts.now) ? opts.now : Date.now();
   const harnessHome = opts.harnessHome || defaultHarnessHome();
   const cliPath = path.join(harnessHome, "bin", "agent-harness.js");

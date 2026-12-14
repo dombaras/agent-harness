@@ -16,6 +16,23 @@
 
 /* Lifecycle states. `paused` is a job state as well as a scheduler-wide pause:
  * a paused job keeps its position but cannot be admitted. */
+const picomatch = require("./vendor/picomatch.cjs");
+const policy = require("./orchestrator-policy");
+const {
+  needsDiagnosisKind,
+  designSteps,
+  HARDCODED_T3_FLOOR,
+  isHardcodedT3Path,
+  hardcodedFloorHits,
+  classifyEffectiveTier,
+  effectiveTier,
+  canAutoLand,
+  routeOutcome,
+  tierRank,
+  normalizePath,
+  asList,
+} = policy;
+
 const STATES = Object.freeze([
   "queued",
   "admitted",
@@ -91,15 +108,15 @@ function readyHold(job) {
  * and resumes to `queued` (the scheduler re-admits from scratch). */
 const TRANSITIONS = Object.freeze({
   queued: ["admitted", "paused", "quarantined"],
-  admitted: ["running", "queued", "failed", "paused", "quarantined"],
-  running: ["ready", "failed", "paused", "quarantined"],
+  admitted: ["running", "queued", "failed", "retry_wait", "paused", "quarantined"],
+  running: ["ready", "failed", "retry_wait", "paused", "quarantined"],
   ready: ["landing", "retry_wait", "paused", "quarantined", "done"],
   landing: ["landed", "failed", "retry_wait", "quarantined"],
   landed: ["deployed", "done", "failed"],
   deployed: ["done"],
   failed: ["retry_wait", "quarantined", "queued"],
   retry_wait: ["queued", "admitted", "quarantined"],
-  quarantined: [],
+  quarantined: ["retry_wait", "queued"],
   done: [],
   paused: ["queued", "retry_wait", "quarantined"],
 });
@@ -176,19 +193,12 @@ const DESIGN_PERSONAS = Object.freeze({
   scope: "system-architect",
   plan: "planner",
   qa: "qa-architect",
+  spec: "planner",
+  diagnose: "diagnostics-expert",
 });
 
 function designPersona(step) {
   return DESIGN_PERSONAS[String(step || "")] || "product-manager";
-}
-
-/* Ordered author steps. High-risk work adds the architect scope artifact; the
- * rest is the standard doc chain. */
-function designSteps(risk) {
-  const steps = ["product"];
-  if (String(risk || "").toLowerCase() === "high") steps.push("scope");
-  steps.push("plan", "qa");
-  return steps;
 }
 
 /* A design job may only write the feature docs, the QA plan and the handoff.
@@ -232,17 +242,6 @@ function canTransition(from, to) {
 
 /* --------------------------------------------------------------- ownership */
 
-/* Normalize a project-relative path/glob: forward slashes, no leading "./",
- * no duplicate separators, no trailing separator. Case is preserved (Linux). */
-function normalizePath(value) {
-  return String(value || "")
-    .trim()
-    .replace(/\\/g, "/")
-    .replace(/^\.\/+/, "")
-    .replace(/\/{2,}/g, "/")
-    .replace(/\/+$/, "");
-}
-
 /* A conservative path/glob overlap test. Two owned sets conflict when their
  * static prefixes nest or either glob matches the other's pattern. False
  * positives are acceptable (serialize); false negatives are not (two writers
@@ -250,36 +249,23 @@ function normalizePath(value) {
  * pattern is ambiguous. */
 function globToRegExp(glob) {
   const src = normalizePath(glob);
-  let out = "^";
-  for (let i = 0; i < src.length; i++) {
-    const ch = src[i];
-    if (ch === "*") {
-      if (src[i + 1] === "*") {
-        // `**/` matches zero or more directories; a bare `**` matches anything.
-        if (src[i + 2] === "/") {
-          out += "(?:.*/)?";
-          i += 2;
-        } else {
-          out += ".*";
-          i += 1;
-        }
-      } else {
-        out += "[^/]*";
-      }
-    } else if (ch === "?") {
-      out += "[^/]";
-    } else if ("\\.^$+{}()|[]".includes(ch)) {
-      out += "\\" + ch;
-    } else {
-      out += ch;
-    }
+  try {
+    return picomatch.makeRe(src || "**", { dot: true, posixSlashes: true });
+  } catch (_) {
+    const escaped = src.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`^${escaped}$`);
   }
-  return new RegExp(out + "$");
 }
 
 function globMatches(glob, path) {
+  const pattern = normalizePath(glob);
+  const candidate = normalizePath(path);
+  if (!pattern || !candidate) return false;
   try {
-    return globToRegExp(glob).test(normalizePath(path));
+    if (picomatch.isMatch(candidate, pattern, { dot: true, posixSlashes: true })) return true;
+    // A bare directory path owns its subtree (legacy behavior).
+    if (!/[*?[\]{}()!]/.test(pattern) && candidate.startsWith(pattern + "/")) return true;
+    return globToRegExp(pattern).test(candidate);
   } catch {
     return false;
   }
@@ -287,7 +273,7 @@ function globMatches(glob, path) {
 
 function staticPrefix(pattern) {
   const p = normalizePath(pattern);
-  const idx = p.search(/[*?[]/);
+  const idx = p.search(/[*?[\]{}()!]/);
   if (idx === -1) return p;
   const literal = p.slice(0, idx);
   const cut = literal.lastIndexOf("/");
@@ -308,17 +294,6 @@ function overlapsOwned(a, b) {
   const py = staticPrefix(y);
   if (isPathPrefix(px, py) || isPathPrefix(py, px)) return true;
   return globMatches(x, y) || globMatches(y, x);
-}
-
-function asList(value) {
-  if (Array.isArray(value)) return value.map((x) => String(x || "").trim()).filter(Boolean);
-  if (typeof value === "string") {
-    return value
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean);
-  }
-  return [];
 }
 
 /* A scout's declared writes must stay inside feature docs. An empty owned list
@@ -466,6 +441,7 @@ function admission(jobs, ctx = {}) {
   const pause = ctx.pause || {};
   const capacity = ctx.capacity || { ok: true, reasons: [] };
   const heavyLock = ctx.heavyLock || {};
+  const landLock = ctx.landLock || { held: false, holder: null };
   const list = (jobs || []).filter(Boolean);
   const byFeature = new Map(list.map((j) => [String(j.feature || j.id), j]));
 
@@ -564,8 +540,8 @@ function admission(jobs, ctx = {}) {
         blocked.push({ id: job.id, code: "max_landings", reason: `lander slot busy (${limits.maxLandings})` });
         continue;
       }
-      if (heavyLock.held && heavyLock.holder !== job.id) {
-        blocked.push({ id: job.id, code: "lander_held", reason: `land lock held by ${heavyLock.holder}` });
+      if (landLock.held && landLock.holder !== job.id) {
+        blocked.push({ id: job.id, code: "lander_held", reason: `land lock held by ${landLock.holder}` });
         continue;
       }
       counted.landing++;
@@ -765,7 +741,7 @@ function nextPhase(job, artifacts = {}, opts = {}) {
   }
   if (job.phase === "design" && job.state === "ready") {
     const risk = opts.risk || job.risk || "low";
-    for (const step of designSteps(risk)) {
+    for (const step of designSteps(risk, { kind: opts.kind || job.kind, tier: opts.tier || job.brief?.tier || job.tier })) {
       if (!artifacts[step]) {
         return {
           action: "wait",
@@ -896,6 +872,18 @@ module.exports = {
   isDesign,
   designPersona,
   designSteps,
+  DESIGN_PERSONAS,
+  needsDiagnosisKind,
+  HARDCODED_T3_FLOOR,
+  isHardcodedT3Path,
+  hardcodedFloorHits,
+  classifyEffectiveTier,
+  effectiveTier,
+  canAutoLand,
+  routeOutcome,
+  classifyOutcome: routeOutcome,
+  outcomeRoute: routeOutcome,
+  tierRank,
   designScopeOk,
   prepComplete,
   scoutScopeOk,

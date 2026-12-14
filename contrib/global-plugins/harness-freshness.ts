@@ -373,6 +373,9 @@ function nodeBin(): string {
 const HarnessFreshness: Plugin = {
   id: "harness-freshness",
   async setup(ctx) {
+    if (String(process.env.AGENT_HARNESS_ORCHESTRATOR_WORKER || "") === "1") {
+      return () => {}
+    }
     const notices = new Map<string, string>()
     const checked = new Map<string, number>()
     const roots = new Map<string, string>()

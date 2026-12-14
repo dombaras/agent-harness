@@ -35,11 +35,41 @@ function ctx(over = {}) {
 test("state machine allows legal transitions and names illegal ones", () => {
   assert.equal(lib.canTransition("queued", "admitted"), true);
   assert.equal(lib.canTransition("running", "ready"), true);
+  assert.equal(lib.canTransition("running", "retry_wait"), true);
+  assert.equal(lib.canTransition("quarantined", "retry_wait"), true);
   assert.equal(lib.canTransition("ready", "landing"), true);
   assert.equal(lib.canTransition("done", "queued"), false);
   const bad = lib.checkTransition("landed", "running");
   assert.equal(bad.ok, false);
   assert.match(bad.reason, /landed -> running/);
+});
+
+test("designSteps sizes T0/T1 via spec, inserts diagnose for bug kinds, keeps T2/T3 chain", () => {
+  assert.deepEqual(lib.designSteps("low", { kind: "feature", tier: "T1" }), ["spec"]);
+  assert.deepEqual(lib.designSteps("low", { kind: "feature", tier: "T0" }), ["spec"]);
+  assert.deepEqual(lib.designSteps("low", { kind: "bug", tier: "T1" }), ["diagnose", "spec"]);
+  assert.deepEqual(lib.designSteps("low", { kind: "fix", tier: "T1" }), ["diagnose", "spec"]);
+  assert.deepEqual(lib.designSteps("high", { kind: "feature", tier: "T3" }), ["product", "scope", "plan", "qa"]);
+  assert.deepEqual(lib.designSteps("low", { kind: "feature", tier: "T2" }), ["product", "plan", "qa"]);
+  assert.deepEqual(lib.designSteps("high", { kind: "incident", tier: "T3" }), ["product", "diagnose", "scope", "plan", "qa"]);
+  assert.equal(lib.designPersona("spec"), "planner");
+  assert.equal(lib.designPersona("diagnose"), "diagnostics-expert");
+});
+
+test("picomatch globs handle braces, character classes, root files and T3 floor", () => {
+  assert.equal(lib.globMatches("src/{a,b}.js", "src/b.js"), true);
+  assert.equal(lib.globMatches("src/[ab].js", "src/a.js"), true);
+  assert.equal(lib.globMatches("src/[ab].js", "src/c.js"), false);
+  assert.equal(lib.globMatches("README.md", "README.md"), true);
+  assert.equal(lib.isHardcodedT3Path("scripts/qa/orchestrator-lib.js"), true);
+  assert.equal(lib.isHardcodedT3Path(".github/workflows/ci.yml"), true);
+  assert.equal(lib.isHardcodedT3Path("src/a.js"), false);
+  assert.equal(lib.isHardcodedT3Path(".agents/features/f-1/plan.md", { featureId: "F-1", slug: "f-1" }), false);
+  const grade = lib.classifyEffectiveTier({ feature: "F-1", risk: "low", tier: "T1", owned: ["src/a.js"] }, ["src/a.js", ".github/workflows/ci.yml"]);
+  assert.equal(grade.tier, "T3");
+  assert.equal(grade.risk, "high");
+  assert.equal(lib.canAutoLand({ risk: "low", tier: "T1" }, ["src/a.js"]), true);
+  assert.equal(lib.canAutoLand({ risk: "low", tier: "T1" }, [".github/workflows/ci.yml"]), false);
 });
 
 test("queue is FIFO by ready time, with a priority jump", () => {
