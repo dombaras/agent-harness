@@ -90,8 +90,15 @@ function emptyState() {
 
 function backupCorruptState(root, raw) {
   try {
-    const stamp = Date.now();
-    const dest = path.join(orchestratorDir(root), `.state.corrupt.${stamp}.json`);
+    const dir = orchestratorDir(root);
+    let stamp = Date.now();
+    let dest = path.join(dir, `.state.corrupt.${stamp}.json`);
+    // Two corrupt reads in the same millisecond must not overwrite each other's
+    // backup; bump the numeric suffix until the filename is free.
+    while (fs.existsSync(dest)) {
+      stamp += 1;
+      dest = path.join(dir, `.state.corrupt.${stamp}.json`);
+    }
     if (raw != null) fs.writeFileSync(dest, raw, "utf8");
     else if (fs.existsSync(statePath(root))) fs.copyFileSync(statePath(root), dest);
     return dest;

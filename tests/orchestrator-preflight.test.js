@@ -37,6 +37,10 @@ function setupRepo() {
   mustGit(root, ["add", "."]);
   mustGit(root, ["commit", "-qm", "base"]);
   mustGit(path.dirname(origin), ["init", "-q", "--bare", origin]);
+  // Keep the bare remote's default HEAD on main even on hosts whose git
+  // default branch is master; otherwise the sibling clone checks out an unborn
+  // master and `push origin main` has no local ref to push.
+  mustGit(origin, ["symbolic-ref", "HEAD", "refs/heads/main"]);
   mustGit(root, ["remote", "add", "origin", origin]);
   mustGit(root, ["push", "-q", "-u", "origin", "main"]);
   // a sibling clone used to advance origin/main

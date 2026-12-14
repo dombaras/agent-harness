@@ -124,18 +124,24 @@ test("event log rotation keeps five bounded files non-destructively", () => {
 test("corrupt or future-version state.json is backed up and degrades safely", () => {
   const root = tmpRoot();
   fs.mkdirSync(path.dirname(store.statePath(root)), { recursive: true });
-  fs.writeFileSync(store.statePath(root), "{not-json");
-  const empty = store.readState(root);
-  assert.deepEqual(empty.jobs, {});
-  const backups = fs.readdirSync(path.dirname(store.statePath(root))).filter((n) => /^\.state\.corrupt\.\d+\.json$/.test(n));
-  assert.equal(backups.length, 1);
-  assert.equal(fs.readFileSync(path.join(path.dirname(store.statePath(root)), backups[0]), "utf8"), "{not-json");
+  const realNow = Date.now;
+  Date.now = () => 1700000000000;
+  try {
+    fs.writeFileSync(store.statePath(root), "{not-json");
+    const empty = store.readState(root);
+    assert.deepEqual(empty.jobs, {});
+    const backups = fs.readdirSync(path.dirname(store.statePath(root))).filter((n) => /^\.state\.corrupt\.\d+\.json$/.test(n));
+    assert.equal(backups.length, 1);
+    assert.equal(fs.readFileSync(path.join(path.dirname(store.statePath(root)), backups[0]), "utf8"), "{not-json");
 
-  fs.writeFileSync(store.statePath(root), JSON.stringify({ version: 99, jobs: { A: { id: "A" } } }));
-  const future = store.readState(root);
-  assert.deepEqual(future.jobs, {});
-  const allBackups = fs.readdirSync(path.dirname(store.statePath(root))).filter((n) => /^\.state\.corrupt\.\d+\.json$/.test(n));
-  assert.ok(allBackups.length >= 2);
+    fs.writeFileSync(store.statePath(root), JSON.stringify({ version: 99, jobs: { A: { id: "A" } } }));
+    const future = store.readState(root);
+    assert.deepEqual(future.jobs, {});
+    const allBackups = fs.readdirSync(path.dirname(store.statePath(root))).filter((n) => /^\.state\.corrupt\.\d+\.json$/.test(n));
+    assert.equal(allBackups.length, 2, "same-millisecond backups must not overwrite each other");
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("attempt traces are separate JSON files with prompt hashes and last-20 retention", () => {
