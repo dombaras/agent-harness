@@ -165,14 +165,38 @@ function isIgnoredDirty(p, job, opts = {}) {
   return ignore.some((glob) => lib.globMatches(glob, norm));
 }
 
-function dirtyPaths(root, job, opts = {}) {
+function statusPaths(root) {
   const st = git(root, ["status", "--porcelain", "--untracked-files=all"]);
   if (!st.ok) return null;
   return String(st.raw || st.out || "")
     .split(/\r?\n/)
     .filter((line) => line.trim())
     .map((line) => lib.normalizePath(line.slice(3).replace(/^"|"$/g, "")))
-    .filter((p) => p && !isIgnoredDirty(p, job, opts));
+    .filter(Boolean);
+}
+
+function dirtyPaths(root, job, opts = {}) {
+  const all = statusPaths(root);
+  if (all === null) return null;
+  return all.filter((p) => !isIgnoredDirty(p, job, opts));
+}
+
+/* Feature-doc edits are deliberately kept out of `dirtyPaths` for the owning
+ * job, but git itself still sees them as unstaged changes and refuses to
+ * rebase/merge. Stash every real working-tree change before syncing and put
+ * it back afterwards so those docs survive the sync (F-371). */
+function stashLocalChanges(root) {
+  const before = git(root, ["rev-parse", "--verify", "stash@{0}"]);
+  const push = git(root, ["stash", "push", "--include-untracked", "--message", "agent-harness preflight sync"]);
+  if (!push.ok) return { ok: false, created: false, error: (push.err || push.out || "").split(/\r?\n/)[0] };
+  const after = git(root, ["rev-parse", "--verify", "stash@{0}"]);
+  const created = Boolean(after.ok && after.out && after.out !== before.out);
+  return { ok: true, created };
+}
+
+function restoreLocalChanges(root) {
+  const pop = git(root, ["stash", "pop", "--quiet"]);
+  return pop.ok ? { ok: true } : { ok: false, error: (pop.err || pop.out || "").split(/\r?\n/)[0] };
 }
 
 function readHarnessVersion(root) {
@@ -311,22 +335,46 @@ function preflight(root, job, opts = {}) {
     if (!opts.skipSync && fetchOk && result.behind > 0) {
       if (dirty && dirty.length) {
         addFailure("dirty_sync_required", "cannot sync with origin/main while the worktree has tracked/untracked changes");
-      } else if (result.ahead === 0) {
-        const m = git(worktree, ["merge", "--ff-only", mainRef], { timeout: 30000 });
-        const repair = { action: "merge_ff_only", ok: m.ok };
-        repairs.push(repair);
-        if (!m.ok) addFailure("sync_failed", `merge --ff-only ${mainRef} failed: ${(m.err || m.out || "").split(/\r?\n/)[0]}`);
       } else {
-        const r = git(worktree, ["rebase", mainRef], { timeout: 30000 });
-        const repair = { action: "rebase_onto_main", ok: r.ok };
-        repairs.push(repair);
-        if (!r.ok) {
-          const conflicts = git(worktree, ["diff", "--name-only", "--diff-filter=U"]);
-          const conflictPaths = conflicts.ok ? conflicts.out.split(/\r?\n/).filter(Boolean) : [];
-          git(worktree, ["rebase", "--abort"]);
-          addFailure("rebase_conflict", `rebase onto ${mainRef} conflicted: ${conflictPaths.join(", ") || "unknown"}`, {
-            conflicts: conflictPaths,
-          });
+        const pending = statusPaths(worktree) || [];
+        const stash = pending.length ? stashLocalChanges(worktree) : { ok: true, created: false };
+        if (!stash.ok) {
+          addFailure("stash_failed", `could not stash local changes before syncing with ${mainRef}: ${stash.error || "unknown"}`);
+        } else {
+          if (stash.created) repairs.push({ action: "stash_local_changes", ok: true });
+          try {
+            if (result.ahead === 0) {
+              const m = git(worktree, ["merge", "--ff-only", mainRef], { timeout: 30000 });
+              const repair = { action: "merge_ff_only", ok: m.ok };
+              repairs.push(repair);
+              if (!m.ok) addFailure("sync_failed", `merge --ff-only ${mainRef} failed: ${(m.err || m.out || "").split(/\r?\n/)[0]}`);
+            } else {
+              const r = git(worktree, ["rebase", mainRef], { timeout: 30000 });
+              const repair = { action: "rebase_onto_main", ok: r.ok };
+              repairs.push(repair);
+              if (!r.ok) {
+                const conflicts = git(worktree, ["diff", "--name-only", "--diff-filter=U"]);
+                const conflictPaths = conflicts.ok ? conflicts.out.split(/\r?\n/).filter(Boolean) : [];
+                const detail = (r.err || r.out || "").split(/\r?\n/).find((line) => line.trim()) || "unknown";
+                git(worktree, ["rebase", "--abort"]);
+                if (conflictPaths.length) {
+                  addFailure("rebase_conflict", `rebase onto ${mainRef} conflicted: ${conflictPaths.join(", ")}`, {
+                    conflicts: conflictPaths,
+                  });
+                } else {
+                  addFailure("rebase_failed", `rebase onto ${mainRef} failed: ${detail}`, { conflicts: [] });
+                }
+              }
+            }
+          } finally {
+            if (stash.created) {
+              const restored = restoreLocalChanges(worktree);
+              repairs.push({ action: "restore_local_changes", ok: restored.ok });
+              if (!restored.ok) {
+                addFailure("stash_restore_failed", `could not restore stashed local changes: ${restored.error || "unknown"}`);
+              }
+            }
+          }
         }
       }
     }

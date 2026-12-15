@@ -137,6 +137,75 @@ test("preflight aborts a conflicting rebase and names the conflicting paths", ()
   assert.equal(git(root, ["status", "--porcelain"]).stdout.trim(), "");
 });
 
+test("preflight preserves ignored feature-doc edits while syncing an ahead branch", () => {
+  const { root, other } = setupRepo();
+  mustGit(root, ["checkout", "-q", "-b", "f-1"]);
+  fs.mkdirSync(path.join(root, ".agents", "features", "f-1"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "intent v1\n");
+  mustGit(root, ["add", "."]);
+  mustGit(root, ["commit", "-qm", "feature intent"]);
+  const newMain = advanceMain(other, "upstream.txt", "upstream\n");
+  fs.writeFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "intent v2\n");
+  const stashBefore = mustGit(root, ["stash", "list"]);
+  const job = { id: "F-1:implement", feature: "F-1", phase: "implement", branch: "f-1", worktree: root, owned: [] };
+  const res = preflight.preflight(root, job, {});
+  assert.equal(res.ok, true, JSON.stringify(res.failures));
+  assert.equal(res.clean, true);
+  assert.equal(res.ahead, 1);
+  assert.equal(res.behind, 1);
+  assert.ok(res.repairs.some((r) => r.action === "rebase_onto_main" && r.ok));
+  assert.ok(res.repairs.some((r) => r.action === "stash_local_changes" && r.ok));
+  assert.ok(res.repairs.some((r) => r.action === "restore_local_changes" && r.ok));
+  assert.equal(res.baseSha, newMain);
+  assert.equal(fs.readFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "utf8"), "intent v2\n");
+  assert.ok(fs.existsSync(path.join(root, "upstream.txt")));
+  assert.equal(mustGit(root, ["stash", "list"]), stashBefore);
+  assert.match(mustGit(root, ["status", "--porcelain"]), /^M \.agents\/features\/f-1\/intent\.md$/m);
+});
+
+test("preflight restores ignored feature-doc edits after a conflicting rebase", () => {
+  const { root, other } = setupRepo();
+  mustGit(root, ["checkout", "-q", "-b", "f-1"]);
+  fs.mkdirSync(path.join(root, ".agents", "features", "f-1"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "intent v1\n");
+  fs.writeFileSync(path.join(root, "README.md"), "branch change\n");
+  mustGit(root, ["add", "."]);
+  mustGit(root, ["commit", "-qm", "branch edit"]);
+  advanceMain(other, "README.md", "main change\n");
+  fs.writeFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "intent v2\n");
+  const stashBefore = mustGit(root, ["stash", "list"]);
+  const job = { id: "F-1:implement", feature: "F-1", phase: "implement", branch: "f-1", worktree: root, owned: ["README.md"] };
+  const res = preflight.preflight(root, job, {});
+  assert.equal(res.ok, false);
+  const conflict = res.failures.find((f) => f.code === "rebase_conflict");
+  assert.ok(conflict, JSON.stringify(res.failures));
+  assert.deepEqual(conflict.conflicts, ["README.md"]);
+  assert.equal(fs.readFileSync(path.join(root, ".agents", "features", "f-1", "intent.md"), "utf8"), "intent v2\n");
+  assert.equal(mustGit(root, ["stash", "list"]), stashBefore);
+  assert.equal(git(root, ["diff", "--name-only", "--diff-filter=U"]).stdout.trim(), "");
+  assert.match(mustGit(root, ["status", "--porcelain", "--untracked-files=all"]), /^M \.agents\/features\/f-1\/intent\.md$/m);
+});
+
+test("preflight does not mislabel a non-conflict rebase failure as rebase_conflict", () => {
+  const { root, other } = setupRepo();
+  mustGit(root, ["checkout", "-q", "-b", "f-1"]);
+  fs.writeFileSync(path.join(root, "own.txt"), "own\n");
+  mustGit(root, ["add", "."]);
+  mustGit(root, ["commit", "-qm", "own work"]);
+  advanceMain(other, "upstream.txt", "upstream\n");
+  const lock = path.join(root, ".git", "index.lock");
+  fs.writeFileSync(lock, "locked\n");
+  try {
+    const job = { id: "F-1:implement", feature: "F-1", phase: "implement", branch: "f-1", worktree: root, owned: [] };
+    const res = preflight.preflight(root, job, {});
+    assert.equal(res.ok, false);
+    assert.ok(res.failures.some((f) => f.code === "rebase_failed"), JSON.stringify(res.failures));
+    assert.ok(!res.failures.some((f) => f.code === "rebase_conflict"), JSON.stringify(res.failures));
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+});
+
 test("preflight refuses a live worktree lease held by another worker/session", () => {
   const { root } = setupRepo();
   mustGit(root, ["checkout", "-q", "-b", "f-1"]);

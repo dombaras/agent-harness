@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.32 — 2026-12-15
+
+- F-371: fixes orchestrator preflight sync when a worktree has uncommitted feature-doc edits that preflight treats as clean: pending working-tree changes are stashed before merge/rebase and restored afterwards, and non-conflict rebase failures are reported as `rebase_failed` with git's error instead of a bogus `rebase_conflict: unknown`. Coverage: new cases in `tests/orchestrator-preflight.test.js` for preserved ignored docs across an ahead-branch rebase and conflicting rebase, plus non-conflict failure classification.
+
 ## 0.9.31 — 2026-12-15
 
 - F-186: forwards the two red-CI failures on landed SHA `1385a00`: `test:sources` keeps vendor existence and template/deployed byte-parity checks unconditional, but runs `tools/build-vendor.mjs --check` only when `require.resolve("esbuild", { paths: [root] })` succeeds; `contrib/global-plugins/harness-freshness.ts` calls `publishProbe` before `writeStatus` on both `restart-needed` success paths, preventing the F-045 driver from observing a stale deployed version in `harness-update.json`. Coverage: F-186 cases in `tests/heal-loop-e2e.test.js` (esbuild-absent skip, parity mismatch failure, esbuild-present strict rebuild failure) and `tests/harness-update.test.js` (probe-before-verdict ordering; F-045 oracle unchanged); QA plan `.agents/qa-plans/F-186.md`.
