@@ -3,6 +3,7 @@
 ## 0.9.31 — 2026-12-15
 
 - F-186: forwards the two red-CI failures on landed SHA `1385a00`: `test:sources` keeps vendor existence and template/deployed byte-parity checks unconditional, but runs `tools/build-vendor.mjs --check` only when `require.resolve("esbuild", { paths: [root] })` succeeds; `contrib/global-plugins/harness-freshness.ts` calls `publishProbe` before `writeStatus` on both `restart-needed` success paths, preventing the F-045 driver from observing a stale deployed version in `harness-update.json`. Coverage: F-186 cases in `tests/heal-loop-e2e.test.js` (esbuild-absent skip, parity mismatch failure, esbuild-present strict rebuild failure) and `tests/harness-update.test.js` (probe-before-verdict ordering; F-045 oracle unchanged); QA plan `.agents/qa-plans/F-186.md`.
+- F-188: closes the remaining F-181 plan-v4 gaps with shared QA-plan, placeholder, and section validation through `artifact-verify-lib`; worker streaming-stall mtime tracking and request print-timeout; orchestrator kill-switch aborts, quota-qualified resume, preflight lease/cwd/worktree validation with bounded repair, richer context packs, unattended environment propagation, outcome routing, brief-task fallback rejection, policy snapshot restoration, and per-job attempt traces with stdout/stderr tails; factory-view rendering for daemon health, assumptions, questions, and approval; and verification of untracked diffs with the T2 scope policy.
 
 ## 0.9.30 — 2026-12-15
 
