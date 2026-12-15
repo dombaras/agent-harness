@@ -44,6 +44,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const artifactVerify = require("./artifact-verify-lib");
 
 const root = path.resolve(__dirname, "..", "..");
 
@@ -326,7 +327,7 @@ function oracleFailures() {
     }
     for (const [key, label] of ORACLE_KEYS) {
       const val = bullets[key];
-      if (!val || lib.isBlank(val)) {
+      if (!val || lib.isBlank(val) || isPlaceholderValue(val)) {
         out.push(`${id} QA plan (${path.relative(root, plan)}): missing "- ${label}: <...>" in ## Outcome oracle (required for kind=${meta.kind})`);
       }
     }
@@ -349,6 +350,12 @@ function oracleFailures() {
  * diff, so legacy high-risk features are not retro-failed.
  */
 const PLACEHOLDER = /^(?:|[-—]*|todo|tbd|n\/?a|pending|unknown|\.\.\.|<.*>)$/i;
+
+function isPlaceholderValue(val) {
+  const s = String(val == null ? "" : val).trim();
+  if (PLACEHOLDER.test(s)) return true;
+  return artifactVerify.isPlaceholderLine(s);
+}
 
 function listFeatureDirs() {
   const base = path.join(root, ".agents", "features");
@@ -415,14 +422,14 @@ function highRiskFailures(changed) {
     const proof = sectionBullets(plan, "Live proof");
     for (const key of ["command", "observation", "timestamp", "environment", "proves"]) {
       const val = proof[key];
-      if (!val || PLACEHOLDER.test(val)) {
+      if (!val || isPlaceholderValue(val)) {
         out.push(`${id} QA plan (${path.relative(root, plan)}): missing real "- ${key}:" in ## Live proof (high-risk feature)`);
       }
     }
     const fals = sectionBullets(plan, "Falsification");
     for (const key of ["strongest-alternative", "discriminating-test", "outcome"]) {
       const val = fals[key];
-      if (!val || PLACEHOLDER.test(val)) {
+      if (!val || isPlaceholderValue(val)) {
         out.push(`${id} QA plan (${path.relative(root, plan)}): missing real "- ${key}:" in ## Falsification (high-risk feature)`);
       }
     }

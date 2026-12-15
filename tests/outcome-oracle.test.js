@@ -21,6 +21,10 @@ function fixture({ kind, oracle, plan = true }) {
   fs.mkdirSync(path.join(root, "scripts", "qa"), { recursive: true });
   fs.copyFileSync(path.join(SOURCE, "check-qa-plan.js"), path.join(root, "scripts/qa/check-qa-plan.js"));
   fs.copyFileSync(path.join(SOURCE, "diagnosis-lib.js"), path.join(root, "scripts/qa/diagnosis-lib.js"));
+  fs.copyFileSync(path.join(SOURCE, "artifact-verify-lib.js"), path.join(root, "scripts/qa/artifact-verify-lib.js"));
+  fs.copyFileSync(path.join(SOURCE, "feature-scaffold.js"), path.join(root, "scripts/qa/feature-scaffold.js"));
+  fs.mkdirSync(path.join(root, "scripts/qa/vendor"), { recursive: true });
+  fs.copyFileSync(path.join(SOURCE, "vendor/picomatch.cjs"), path.join(root, "scripts/qa/vendor/picomatch.cjs"));
   fs.mkdirSync(path.join(root, ".agents", "features", "f-100-x"), { recursive: true });
   fs.writeFileSync(path.join(root, ".agents/features/f-100-x/meta.json"), JSON.stringify({ id: "F-100", kind }));
   fs.mkdirSync(path.join(root, ".agents", "qa-plans"), { recursive: true });

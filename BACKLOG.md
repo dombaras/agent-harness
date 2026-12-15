@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-185 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | .agents/handoffs/F-185.md (worktree: ../.worktrees/agent-harness/f-185; branch: f-185) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -271,6 +270,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-181 | parallel-orchestration | Agent-loop robustness: verifier-driven bounded agent loop (F-398 postmortem). Replace spawn-and-check-exit-code worker flow: deterministic verifier is sole ready oracle (artifact content/placeholder/diff-scope/gate; agent JSON advisory), preflight worktree/branch/clean/lease/sync/harness-freshness + brief validation before take mutations, job brief/acceptance/owned/prior-artifacts/autonomy-policy in prompts, structured finish payload, bounded validator-driven repair loop (<=2 retries), outcome taxonomy incl. needs_input (failed+code metadata, operator answer/retry), environment auto-repair, policy violation revert/quarantine, cmdRun per-job continue + non-zero no-progress exit, runWorker return-contract fix, safe rebase/ff with SHA snapshot and baseSha re-derivation, updateJob brief enrichment, separate attempt traces + state version/corrupt handling, fix event-log rotation, align with autonomous-agent-upgrade (worker-adapter/SQLite, no second store). Full plan: /home/ronen/.opencode/plan/agent-loop-robustness.md; F-398 evidence: LibraryOS .serve/orchestrator/state.json job F-398:design + runner.log. | shipped |
 | F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | shipped |
 | F-184 | ? | --help | invalid accidental --help row; superseded by F-185 |
+| F-185 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

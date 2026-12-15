@@ -28,15 +28,44 @@ const EVENT_LOG_FILES = 5;
 const ATTEMPT_RETENTION = 20;
 const WORKER_LEASE_GRACE_MS = 30 * 1000;
 
+const JobRecordSchema = z
+  .object({
+    id: z.string().optional(),
+    feature: z.string().optional(),
+    phase: z.string().optional(),
+    state: z.string().optional(),
+    step: z.number().optional(),
+    attempts: z.number().optional(),
+    risk: z.string().nullable().optional(),
+    tier: z.string().nullable().optional(),
+    kind: z.string().nullable().optional(),
+    slug: z.string().nullable().optional(),
+    branch: z.string().nullable().optional(),
+    worktree: z.string().nullable().optional(),
+    baseSha: z.string().nullable().optional(),
+    owned: z.array(z.string()).optional(),
+    steps: z.array(z.string()).nullable().optional(),
+    priority: z.string().nullable().optional(),
+    worker: z.string().nullable().optional(),
+    designMode: z.string().nullable().optional(),
+    code: z.string().nullable().optional(),
+    reason: z.string().nullable().optional(),
+    outcome: z.string().nullable().optional(),
+    brief: z.any().optional(),
+    createdAt: z.number().optional(),
+    updatedAt: z.number().optional(),
+  })
+  .loose();
+
 const StateSchema = z
   .object({
     version: z.number().optional(),
     seq: z.number().optional(),
     updatedAt: z.number().optional(),
-    paused: z.any().optional(),
+    paused: z.union([z.boolean(), z.object({ reason: z.string().optional() }).loose(), z.null()]).optional(),
     aimd: z.any().optional(),
     approvals: z.record(z.string(), z.any()).optional(),
-    jobs: z.record(z.string(), z.any()).optional(),
+    jobs: z.record(z.string(), JobRecordSchema).optional(),
   })
   .loose();
 
@@ -677,6 +706,7 @@ function reconcileJournal(root, opts = {}) {
 module.exports = {
   STATE_VERSION,
   StateSchema,
+  JobRecordSchema,
   EVENT_LOG_FILES,
   ATTEMPT_RETENTION,
   WORKER_LEASE_GRACE_MS,

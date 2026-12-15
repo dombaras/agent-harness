@@ -37,6 +37,7 @@ const featureScaffold = require("./qa/feature-scaffold");
 const factoryView = require("./qa/factory-view");
 const dispatchTier = require("./qa/dispatch-tier");
 const lease = require("./qa/lease-lib");
+const runtimeLib = require("./qa/runtime-invocation-lib");
 
 const LAND_TTL_MS = 2 * 60 * 60 * 1000;
 const ENV_FLAG = "AGENT_HARNESS_ORCHESTRATOR";
@@ -814,6 +815,14 @@ function takeFeature(root, args = {}) {
   const designMode = steps.every((s) => s === "spec" || s === "diagnose") ? "spec" : "chain";
   const docsOwned = [`.agents/features/${slug}/**`, `.agents/qa-plans/${id}.md`, `.agents/handoffs/${id}.md`];
   const brief = rowBrief(row, id, { risk, tier, kind });
+  const briefCheck = runtimeLib.validateJobBrief(brief);
+  if (!briefCheck.ok) {
+    return {
+      code: 2,
+      codeName: "invalid_brief",
+      error: `orchestrator take: ${id} brief failed schema validation — ${briefCheck.errors.join("; ")}`,
+    };
+  }
   const plan = { feature: id, slug, risk, kind, tier, steps, designMode, brief, worktree: args.worktree || null, docs: docsOwned };
   if (args.dryRun) {
     return { code: 0, payload: { dryRun: true, enabled, ...plan } };
@@ -2066,6 +2075,15 @@ async function workJob(root, job, cfg, args = {}) {
       ignore: job.phase === "design" ? [] : job.owned || [],
       ...(args.workerOpts?.preflightOpts || {}),
     });
+  }
+  const pfSchema = runtimeLib.PreflightSchema.safeParse(pf);
+  if (pf.ok && !pfSchema.success) {
+    pf = {
+      ...pf,
+      ok: false,
+      code: "preflight_schema_invalid",
+      reason: `preflight verdict failed schema validation: ${pfSchema.error.message}`,
+    };
   }
   if (!pf.ok) {
     const live = store.readState(root).jobs[job.id] || job;

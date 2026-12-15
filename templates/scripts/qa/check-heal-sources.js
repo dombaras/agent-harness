@@ -13,6 +13,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { spawnSync } = require("child_process");
 const healLib = require("./heal-lib.js");
 
 const CONTRACT_FIXTURES = {
@@ -124,6 +125,40 @@ function checkPolicyFile(root, policyPath, label) {
   return { label, policyPath, failures, checked };
 }
 
+/* Vendored zero-install bundles must exist in both templates/ and the deployed
+ * scripts/ mirror, be byte-identical, and match a deterministic rebuild. */
+const VENDOR_BUNDLES = ["zod.cjs", "picomatch.cjs"];
+
+function checkVendor(root) {
+  const failures = [];
+  const checked = [];
+  const templateDir = path.join(root, "templates", "scripts", "qa", "vendor");
+  const deployedDir = path.join(root, "scripts", "qa", "vendor");
+  const hasVendor = fs.existsSync(templateDir) || fs.existsSync(deployedDir);
+  if (!hasVendor) return { failures, checked, present: false };
+  for (const name of VENDOR_BUNDLES) {
+    const t = path.join(templateDir, name);
+    const d = path.join(deployedDir, name);
+    if (!fs.existsSync(t)) failures.push(`vendor: missing templates/scripts/qa/vendor/${name}`);
+    if (!fs.existsSync(d)) failures.push(`vendor: missing scripts/qa/vendor/${name}`);
+    if (fs.existsSync(t) && fs.existsSync(d)) {
+      const tb = fs.readFileSync(t);
+      const db = fs.readFileSync(d);
+      if (!tb.equals(db)) failures.push(`vendor: scripts/qa/vendor/${name} is not byte-identical to templates/scripts/qa/vendor/${name}`);
+      checked.push(name);
+    }
+  }
+  const builder = path.join(root, "tools", "build-vendor.mjs");
+  if (checked.length && fs.existsSync(builder)) {
+    const r = spawnSync(process.execPath, [builder, "--check"], { cwd: root, encoding: "utf8" });
+    if (r.status !== 0) {
+      const detail = `${r.stdout || ""}${r.stderr || ""}`.trim().split(/\r?\n/).filter(Boolean).join("; ");
+      failures.push(`vendor: build-vendor --check failed${detail ? ` — ${detail}` : ""}`);
+    }
+  }
+  return { failures, checked, present: true };
+}
+
 function runCheck(root) {
   const targets = [];
   const projectPolicy = path.join(root, ".agents", "heal.json");
@@ -131,9 +166,11 @@ function runCheck(root) {
   if (fs.existsSync(projectPolicy)) targets.push({ path: projectPolicy, label: ".agents/heal.json" });
   if (fs.existsSync(templatePolicy)) targets.push({ path: templatePolicy, label: "templates/.agents/heal.json" });
 
+  const vendor = checkVendor(root);
+
   if (!targets.length) {
     // Project without .agents/heal.json yet: validate DEFAULT_POLICY against registry + producers.
-    const failures = [];
+    const failures = [...vendor.failures];
     const checked = [];
     for (const source of healLib.DEFAULT_POLICY.sources) {
       const reg = healLib.SOURCE_REGISTRY[source];
@@ -143,10 +180,15 @@ function runCheck(root) {
         checked.push({ source, reader: reg.reader, producer: reg.producer, artifact: reg.artifact });
       }
     }
-    return { ok: failures.length === 0, results: [{ label: "DEFAULT_POLICY", failures, checked }], failures };
+    return {
+      ok: failures.length === 0,
+      results: [{ label: "DEFAULT_POLICY", failures, checked }, { label: "vendor", failures: vendor.failures, checked: vendor.checked }],
+      failures,
+    };
   }
 
   const results = targets.map((t) => checkPolicyFile(root, t.path, t.label));
+  results.push({ label: "vendor", failures: vendor.failures, checked: vendor.checked });
   const failures = results.flatMap((r) => r.failures);
   return { ok: failures.length === 0, results, failures };
 }

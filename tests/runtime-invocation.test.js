@@ -62,6 +62,14 @@ test("runtime-invocation: structured finish parsing tolerates stream noise per r
   assert.equal(lib.parseRepairAgentResult("agy", ""), null);
 });
 
+test("runtime-invocation: JobBrief and Preflight schemas validate boundaries", () => {
+  assert.equal(lib.validateJobBrief({ task: "do x", title: "T" }).ok, true);
+  assert.equal(lib.validateJobBrief({ task: "" }).ok, false);
+  assert.equal(lib.validateJobBrief({ title: "no task" }).ok, false);
+  assert.equal(lib.PreflightSchema.safeParse({ ok: true, worktree: "/w", failures: [] }).success, true);
+  assert.equal(lib.PreflightSchema.safeParse({ ok: "yes" }).success, false);
+});
+
 test("runtime-invocation: deployed copy is byte-identical to the template", () => {
   const root = path.resolve(__dirname, "..");
   const template = fs.readFileSync(path.join(root, "templates/scripts/qa/runtime-invocation-lib.js"), "utf8");

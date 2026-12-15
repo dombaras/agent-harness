@@ -45,6 +45,10 @@ function fixture({ live = LIVE, falsification = FALSIFICATION, reference = "test
   fs.mkdirSync(path.join(root, "scripts", "qa"), { recursive: true });
   fs.copyFileSync(path.join(SOURCE, "check-qa-plan.js"), path.join(root, "scripts/qa/check-qa-plan.js"));
   fs.copyFileSync(path.join(SOURCE, "diagnosis-lib.js"), path.join(root, "scripts/qa/diagnosis-lib.js"));
+  fs.copyFileSync(path.join(SOURCE, "artifact-verify-lib.js"), path.join(root, "scripts/qa/artifact-verify-lib.js"));
+  fs.copyFileSync(path.join(SOURCE, "feature-scaffold.js"), path.join(root, "scripts/qa/feature-scaffold.js"));
+  fs.mkdirSync(path.join(root, "scripts/qa/vendor"), { recursive: true });
+  fs.copyFileSync(path.join(SOURCE, "vendor/picomatch.cjs"), path.join(root, "scripts/qa/vendor/picomatch.cjs"));
   fs.writeFileSync(path.join(root, ".gitkeep"), "");
 
   spawnSync("git", ["init", "-q", "."], { cwd: root });

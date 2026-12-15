@@ -114,6 +114,63 @@ function buildWorkerResultJsonSchema() {
   return schema;
 }
 
+/* Job brief captured from a board row; validated at the take boundary so a
+ * malformed brief cannot enter the durable journal. All extra fields allowed. */
+const JobBriefSchema = z
+  .object({
+    title: z.string().optional(),
+    task: z.string().min(1),
+    acceptance: z.string().nullable().optional(),
+    risk: z.string().min(1).optional(),
+    tier: z.string().min(1).optional(),
+    kind: z.string().min(1).optional(),
+    capturedAt: z.number().optional(),
+    rowId: z.string().optional(),
+    rowStatus: z.string().optional(),
+  })
+  .loose();
+
+function validateJobBrief(value) {
+  const parsed = JobBriefSchema.safeParse(value);
+  if (parsed.success) return { ok: true, value: parsed.data, errors: [], pretty: "" };
+  const pretty = typeof z.prettifyError === "function" ? z.prettifyError(parsed.error) : parsed.error.message;
+  const errors = String(pretty || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  return { ok: false, value: null, errors, pretty };
+}
+
+/* Deterministic preflight verdict shape. Additive/loose so extra diagnostic
+ * fields never invalidate a verdict. */
+const PreflightSchema = z
+  .object({
+    ok: z.boolean(),
+    checkedAt: z.string().optional(),
+    worktree: z.string().optional(),
+    cwdMatchesFeature: z.boolean().optional(),
+    branch: z.string().nullable().optional(),
+    expectedBranch: z.string().nullable().optional(),
+    headSha: z.string().nullable().optional(),
+    mainSha: z.string().nullable().optional(),
+    ahead: z.number().optional(),
+    behind: z.number().optional(),
+    clean: z.boolean().optional(),
+    docsArePlaceholders: z.boolean().optional(),
+    harnessFresh: z.boolean().optional(),
+    leaseHolder: z.string().nullable().optional(),
+    preRepairSha: z.string().nullable().optional(),
+    postRepairSha: z.string().nullable().optional(),
+    baseSha: z.string().nullable().optional(),
+    repairs: z.array(z.any()).optional(),
+    failures: z
+      .array(z.object({ code: z.string(), message: z.string() }).loose())
+      .optional(),
+    code: z.string().optional(),
+    reason: z.string().nullable().optional(),
+  })
+  .loose();
+
 function deepFreeze(obj) {
   if (!obj || typeof obj !== "object") return obj;
   for (const value of Object.values(obj)) deepFreeze(value);
@@ -167,4 +224,7 @@ module.exports = {
   WORKER_RESULT_SCHEMA,
   validateWorkerResult,
   buildWorkerResultJsonSchema,
+  JobBriefSchema,
+  validateJobBrief,
+  PreflightSchema,
 };

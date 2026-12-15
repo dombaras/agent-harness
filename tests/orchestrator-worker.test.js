@@ -73,7 +73,9 @@ test("runWorker spawns one runtime and returns the attempt record on success", a
   assert.equal(out.runtime, "opencode");
   assert.equal(out.attempts.length, 1);
   assert.equal(out.attempts[0].ok, true);
-  assert.equal(out.attempts[0].argv_label, "opencode run <prompt>");
+  assert.equal(out.attempts[0].argv_label, "opencode run --standalone --format json <prompt>");
+  assert.ok(execute.calls[0].argv.includes("--standalone"));
+  assert.ok(execute.calls[0].argv.includes("json"));
   assert.equal(execute.calls.length, 1);
   assert.equal(execute.calls[0].opts.root, "/tmp/worktree");
   assert.ok(execute.calls[0].argv.includes("<" + "prompt") === false || true);
@@ -113,6 +115,27 @@ test("a technical failure stops even under auto; workerPlan refusal never spawns
   const refused = await worker.runWorker("/repo", admittedJob({ state: "ready" }), { execute: tech });
   assert.equal(refused.code, "not_admitted");
   assert.equal(tech.calls.length, before, "a refused plan must not spawn");
+});
+
+test("agy production path writes WORKER_RESULT_SCHEMA and passes --json-schema", async () => {
+  const calls = [];
+  const execute = async (argv) => {
+    calls.push(argv);
+    return { ok: true, exit_code: 0, stdout: "", stderr: "", timed_out: false, stalled: false, aborted: false, duration_ms: 1 };
+  };
+  const out = await worker.runWorker("/repo", admittedJob(), {
+    execute,
+    capacity: { ok: true },
+    runtime: "agy",
+  });
+  assert.equal(out.ok, true);
+  const schemaIdx = calls[0].indexOf("--json-schema");
+  assert.ok(schemaIdx > 0);
+  const schemaFile = calls[0][schemaIdx + 1];
+  assert.equal(schemaFile, worker.defaultWorkerSchemaPath());
+  const schema = JSON.parse(fs.readFileSync(schemaFile, "utf8"));
+  assert.equal(schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+  assert.ok(schema.properties.result.enum.includes("needs_input"));
 });
 
 test("deployed worker copy is byte-identical to the template", () => {

@@ -14,6 +14,7 @@
 
 const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const runtimeLib = require("./runtime-invocation-lib");
 const lib = require("./orchestrator-lib");
@@ -26,6 +27,18 @@ const MAX_OUTPUT = 64 * 1024;
 const MAX_GATE_TAIL_LINES = 120;
 
 const WORKER_RESULT_SCHEMA = runtimeLib.WORKER_RESULT_SCHEMA;
+
+/* The production schema path for agy --json-schema. Written to a per-user temp
+ * location so the target worktree never gains an untracked provider file. */
+function defaultWorkerSchemaPath() {
+  return path.join(os.tmpdir(), "agent-harness", "worker-result.schema.json");
+}
+
+function ensureWorkerResultSchemaFile(file = defaultWorkerSchemaPath()) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(WORKER_RESULT_SCHEMA, null, 2) + "\n", "utf8");
+  return file;
+}
 
 function tail(text) {
   return String(text || "").slice(-MAX_OUTPUT);
@@ -243,12 +256,12 @@ function workerPlan(job, ctx = {}) {
   const runtime = choice.order[0];
   const prompt = ctx.prompt || (ctx.repair ? repairPrompt(job, ctx.repair) : workerPrompt(job, { worktree }));
   const agent = design ? lib.designPersona(step) : ctx.agent || undefined;
-  const invocation = runtimeLib.buildRepairInvocation(runtime, {
+  const invocation = workerAdapter.buildInvocation(runtime, {
     prompt,
     model: ctx.model,
     agent,
     sessionId: ctx.sessionId || job.sessionId || undefined,
-    schemaPath: runtime === "agy" ? ctx.schemaPath : undefined,
+    schemaPath: runtime === "agy" ? ctx.schemaPath || defaultWorkerSchemaPath() : undefined,
     bin: ctx.bins && ctx.bins[runtime],
   });
   return {
@@ -446,7 +459,6 @@ async function runWorker(root, job, opts = {}) {
   });
   if (!plan.ok) return { refused: plan.reason, code: plan.code, job, attempts: [] };
 
-  const execute = typeof opts.execute === "function" ? opts.execute : executeCommand;
   const attempts = [];
   let previousRuntime = null;
   let final = null;
@@ -455,16 +467,18 @@ async function runWorker(root, job, opts = {}) {
     if (typeof opts.shouldAbort === "function" && opts.shouldAbort()) {
       return { refused: "kill switch is engaged", code: "aborted", job, attempts };
     }
-    const invocation = runtimeLib.buildRepairInvocation(runtime, {
+    const schemaPath =
+      runtime === "agy" ? opts.schemaPath || ensureWorkerResultSchemaFile() : undefined;
+    const invocation = workerAdapter.buildInvocation(runtime, {
       prompt: plan.prompt,
       model: opts.model,
       agent: plan.agent || undefined,
       sessionId: opts.sessionId || job.sessionId || undefined,
-      schemaPath: runtime === "agy" ? opts.schemaPath : undefined,
+      schemaPath,
       bin: opts.bins && opts.bins[runtime],
     });
     const started = Date.now();
-    const result = await execute([invocation.bin, ...invocation.args], {
+    const runOpts = {
       root: plan.worktree,
       timeoutMs: opts.timeoutMs || WORKER_TIMEOUT_MS,
       stallTimeoutMs: opts.stallTimeoutMs,
@@ -475,9 +489,15 @@ async function runWorker(root, job, opts = {}) {
         ...preflight.workerEnv(job, { worktree: plan.worktree, unattended: opts.unattended }),
         ...(opts.env || {}),
       },
-    });
+    };
+    const result =
+      typeof opts.execute === "function"
+        ? await opts.execute([invocation.bin, ...invocation.args], runOpts)
+        : await workerAdapter.runStreaming(invocation, runOpts);
     const classified = runtimeLib.classifyRepairResult(result);
-    const parsedStream = workerAdapter.parseTranscript(runtime, result.stdout);
+    const parsedStream = Array.isArray(result.events)
+      ? result
+      : workerAdapter.parseTranscript(runtime, result.stdout);
     const rawAgentResult =
       runtimeLib.parseRepairAgentResult(runtime, result.stdout) ||
       (parsedStream && parsedStream.agentResult) ||
@@ -619,6 +639,8 @@ module.exports = {
   WORKER_TIMEOUT_MS,
   WORKER_STALL_TIMEOUT_MS,
   WORKER_RESULT_SCHEMA,
+  defaultWorkerSchemaPath,
+  ensureWorkerResultSchemaFile,
   DESIGN_STEP_DOCS,
   designStepsFor,
   designStep,
