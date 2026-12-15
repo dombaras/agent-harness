@@ -1,11 +1,11 @@
 {
-  "version": "0.9.31",
+  "version": "0.9.32",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-15T19:35:14.888Z",
+  "updatedAt": "2026-12-15T20:31:57.611Z",
   "files": {
-    "package.json": "d9accbdfeae865f7160db64dc814114c58470ca6d77e3febaf44f06f211c979f",
+    "package.json": "7d89946fd514d80699d21ea2c5d44b9bde8365b7d74e8b40fb49452ed5d37e68",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -184,7 +184,7 @@
     "scripts/qa/models.allowlist.txt": "aae4052edb10ca4139514b0d5b01ab215dccfd45c145f2fc2ca8f504ae33e063",
     "scripts/qa/orchestrator-lib.js": "11baac5caa16bef15afe7d5972540fc95cc09a92420bf811f52475acb278a42b",
     "scripts/qa/orchestrator-policy.js": "0365302c01d5448c8b8482950939889049391e54560afd01cfe0425ba98dc9e7",
-    "scripts/qa/orchestrator-preflight.js": "0c76c1ae1726fe1673ee00e2721cbe8c9f82898483df0ee6e9672633c9962300",
+    "scripts/qa/orchestrator-preflight.js": "df93646ed8dbcfd6feba293c9481527004e92c6c6c492ba1f82f5b300efa7dec",
     "scripts/qa/orchestrator-store.js": "cd646f1b2c0096f2751d97975024a1b5366fb644a5104939bbaf5611067bf305",
     "scripts/qa/orchestrator-verify.js": "7a9886685df924c7c62535cb11a3b556e356a50d6962145d0914e24144bef6d7",
     "scripts/qa/orchestrator-worker.js": "40d6504a4873f1151e59f75c60bb3b554024153924b2f02bdc79a2675f556980",
