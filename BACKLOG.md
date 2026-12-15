@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | .agents/handoffs/F-183.md (worktree: ../.worktrees/agent-harness/f-183; branch: f-183) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -85,7 +86,6 @@ Sorted by priority (P1 → P4).
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
 | F-179 | P2 | ? | [feedback:ci:8572b506] [ci] CI failed @ 0336558 (product/low) | fb-ci-8572b506 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49155898354 | ? |
 | F-182 | P2 | ? | [feedback:ci:bd678ec1] [ci] CI failed @ 49ed1ef (product/low) | fb-ci-bd678ec1 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49393694408 | ? |
-| F-183 | P2 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | session ses_d89ce2af reached 448,905 tokens (~50%) and ses_d89a98f reached 266,519 (~30%) while finalizing F-181; guard loaded in f-181 worktree but BAND_TEXT (scripts/qa/context-guard-core.js:109-121) FINALIZATION CARVE-OUT told the model not to stop; OpenCode guard is advisory only; f-181 context-resume failed to load on worktree reload (opencode.log 2026-12-14T20:17:32Z). See diagnosis in .agents/handoffs/ or session ses_d898b4f34ffehJZRV6VXNj0hen. | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
