@@ -313,6 +313,72 @@ test("E2E nightly producer & staleness: real nightly run -> signal; backdated ni
   }
 });
 
+function makeSourcesFixture(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.mkdirSync(path.join(dir, ".agents"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, ".agents", "heal.json"),
+    JSON.stringify({ schema: "heal/1", mode: "observe", sources: ["gate"] })
+  );
+  fs.mkdirSync(path.join(dir, "templates", "scripts", "qa"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "templates", "scripts", "qa", "run-gates.js"), "// producer\n");
+  for (const sub of ["templates/scripts/qa/vendor", "scripts/qa/vendor"]) {
+    fs.mkdirSync(path.join(dir, sub), { recursive: true });
+    for (const name of ["zod.cjs", "picomatch.cjs"]) {
+      fs.writeFileSync(path.join(dir, sub, name), `// ${name}\n`);
+    }
+  }
+  return dir;
+}
+
+test("test:sources vendor check skips rebuild when esbuild is absent but keeps parity checks (F-186)", () => {
+  const dir = makeSourcesFixture("heal-sources-no-esbuild-");
+  try {
+    const marker = path.join(dir, "builder-ran");
+    fs.mkdirSync(path.join(dir, "tools"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "tools", "build-vendor.mjs"),
+      `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, "ran");\nprocess.exit(1);\n`
+    );
+    const ok = runNode(SOURCES_CHECK_CLI, ["--root", dir, "--json"], dir);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    assert.equal(JSON.parse(ok.stdout).ok, true);
+    assert.equal(fs.existsSync(marker), false, "build-vendor --check must not run without esbuild");
+
+    fs.writeFileSync(path.join(dir, "scripts", "qa", "vendor", "zod.cjs"), "// drifted\n");
+    const drifted = runNode(SOURCES_CHECK_CLI, ["--root", dir, "--json"], dir);
+    assert.equal(drifted.status, 1, drifted.stdout);
+    assert.equal(JSON.parse(drifted.stdout).ok, false);
+    assert.match(drifted.stdout, /not byte-identical/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("test:sources vendor rebuild check stays strict when esbuild resolves (F-186)", () => {
+  const dir = makeSourcesFixture("heal-sources-esbuild-");
+  try {
+    fs.mkdirSync(path.join(dir, "node_modules", "esbuild"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "esbuild", "package.json"),
+      JSON.stringify({ name: "esbuild", version: "0.0.0", main: "index.js" })
+    );
+    fs.writeFileSync(path.join(dir, "node_modules", "esbuild", "index.js"), "module.exports = {};\n");
+    fs.mkdirSync(path.join(dir, "tools"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "tools", "build-vendor.mjs"),
+      `console.error("bundle drifted");\nprocess.exit(1);\n`
+    );
+    const fail = runNode(SOURCES_CHECK_CLI, ["--root", dir, "--json"], dir);
+    assert.equal(fail.status, 1, fail.stdout);
+    assert.equal(JSON.parse(fail.stdout).ok, false);
+    assert.match(fail.stdout, /build-vendor --check failed/);
+    assert.match(fail.stdout, /bundle drifted/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("test:sources gate passes on truthful policy and fails when unimplemented source is declared", () => {
   const pass = runNode(SOURCES_CHECK_CLI, ["--root", ROOT, "--json"], ROOT);
   assert.equal(pass.status, 0, pass.stdout);

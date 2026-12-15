@@ -732,6 +732,7 @@ const HarnessFreshness: Plugin = {
           const deployedNow = readVersion(cfg) || latest
           const active = have && have !== deployedNow ? have : null
           if (active) {
+            publishProbe(tree, deployedNow, npmProbe, local)
             writeStatus(tree, {
               status: "restart-needed",
               have: deployedNow,
@@ -741,7 +742,6 @@ const HarnessFreshness: Plugin = {
               ref,
               at: new Date().toISOString(),
             })
-            publishProbe(tree, deployedNow, npmProbe, local)
             report(`refreshed worktree ${tree}: ${active} -> ${deployedNow} (ff ${ref}) — restart to activate`)
             adviseRestart(sid, tree, deployedNow, [])
           } else {
@@ -804,6 +804,7 @@ const HarnessFreshness: Plugin = {
               const touched = [
                 ...new Set(LOADED_AT_START.flatMap((p) => touchedAfter(tree, PROCESS_START, p))),
               ]
+              publishProbe(tree, deployedNow, npmProbe, local)
               writeStatus(tree, {
                 status: "restart-needed",
                 have: deployedNow,
@@ -814,7 +815,6 @@ const HarnessFreshness: Plugin = {
                 source,
                 at: new Date().toISOString(),
               })
-              publishProbe(tree, deployedNow, npmProbe, local)
               report(`updated main checkout ${tree}: ${active} -> ${deployedNow} (${source}) — restart to activate`)
               announce(sid, active, deployedNow, tree)
             } else {

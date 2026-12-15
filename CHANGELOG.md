@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.31 — 2026-12-15
+
+- F-186: forwards the two red-CI failures on landed SHA `1385a00`: `test:sources` keeps vendor existence and template/deployed byte-parity checks unconditional, but runs `tools/build-vendor.mjs --check` only when `require.resolve("esbuild", { paths: [root] })` succeeds; `contrib/global-plugins/harness-freshness.ts` calls `publishProbe` before `writeStatus` on both `restart-needed` success paths, preventing the F-045 driver from observing a stale deployed version in `harness-update.json`. Coverage: F-186 cases in `tests/heal-loop-e2e.test.js` (esbuild-absent skip, parity mismatch failure, esbuild-present strict rebuild failure) and `tests/harness-update.test.js` (probe-before-verdict ordering; F-045 oracle unchanged); QA plan `.agents/qa-plans/F-186.md`.
+
 ## 0.9.30 — 2026-12-15
 
 - F-185: closes the F-181 plan-v4 gaps: workers now run through the streaming worker adapter (`opencode --standalone --format json --auto` / agy stream-json) with the frozen Draft 2020-12 finish schema written and passed via `--json-schema` on the agy production path, `JobBriefSchema`/`PreflightSchema` live in the shared Zod runtime library and validate at the take/preflight boundaries while stored jobs use a tighter additive `StateSchema`, `check-qa-plan` consumes the shared `artifact-verify-lib` placeholder contract, and `test:sources` verifies vendor bundle existence, template/deployed parity and deterministic rebuild through `tools/build-vendor.mjs --check`. Coverage: `tests/runtime-invocation.test.js`, `tests/orchestrator-worker.test.js`, `tests/orchestrator-store.test.js`, `tests/live-proof-references.test.js`, `tests/outcome-oracle.test.js` and `tests/heal-loop-e2e.test.js`; QA plan `.agents/qa-plans/F-185.md`.

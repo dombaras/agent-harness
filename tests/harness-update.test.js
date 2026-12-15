@@ -766,6 +766,21 @@ test("a successful apply writes restart-needed and publishes the project probe c
   assert.doesNotMatch(src, /status: "refreshed"/, "no success path writes the terminal refreshed state");
 });
 
+test("restart-needed success paths publish the probe cache before the verdict becomes visible (F-186)", () => {
+  const src = fs.readFileSync(
+    path.join(__dirname, "..", "contrib", "global-plugins", "harness-freshness.ts"),
+    "utf8"
+  );
+  const ordered = [
+    ...src.matchAll(
+      /publishProbe\(tree, deployedNow, npmProbe, local\)\s*\n\s*writeStatus\(tree, \{\s*\n\s*status: "restart-needed"/g
+    ),
+  ];
+  assert.strictEqual(ordered.length, 2, "both deploy/apply restart-needed paths publish before writing status");
+  const total = [...src.matchAll(/writeStatus\(tree, \{\s*\n\s*status: "restart-needed"/g)];
+  assert.ok(total.length >= 2, "restart-needed verdicts exist");
+});
+
 test("the startup sweep refreshes known trees without applying (F-045)", () => {
   const home = tmpdir();
   fs.writeFileSync(

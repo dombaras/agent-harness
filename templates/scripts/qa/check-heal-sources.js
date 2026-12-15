@@ -149,7 +149,17 @@ function checkVendor(root) {
     }
   }
   const builder = path.join(root, "tools", "build-vendor.mjs");
-  if (checked.length && fs.existsSync(builder)) {
+  /* The rebuild check needs the esbuild devDependency. CI runs `npm test`
+   * without installing dependencies, so existence and template/deployed parity
+   * stay unconditional while the rebuild is checked whenever esbuild resolves. */
+  let hasEsbuild = false;
+  try {
+    require.resolve("esbuild", { paths: [root] });
+    hasEsbuild = true;
+  } catch {
+    hasEsbuild = false;
+  }
+  if (checked.length && hasEsbuild && fs.existsSync(builder)) {
     const r = spawnSync(process.execPath, [builder, "--check"], { cwd: root, encoding: "utf8" });
     if (r.status !== 0) {
       const detail = `${r.stdout || ""}${r.stderr || ""}`.trim().split(/\r?\n/).filter(Boolean).join("; ");

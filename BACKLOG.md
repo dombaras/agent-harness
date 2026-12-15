@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-186 | ? | [feedback:ci:dcaf577b] [ci] CI failed @ 1385a00 (product/low) | .agents/handoffs/F-186.md (worktree: ../.worktrees/agent-harness/f-186; branch: f-186) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -272,6 +271,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | shipped |
 | F-184 | ? | --help | invalid accidental --help row; superseded by F-185 |
 | F-185 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | shipped |
+| F-186 | ? | [feedback:ci:dcaf577b] [ci] CI failed @ 1385a00 (product/low) | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
