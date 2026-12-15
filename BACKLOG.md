@@ -51,6 +51,7 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
+| F-185 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | .agents/handoffs/F-185.md (worktree: ../.worktrees/agent-harness/f-185; branch: f-185) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -70,7 +71,6 @@ Sorted by priority (P1 → P4).
 
 | ID | P | Epic | Task | Evidence | Depends on |
 |---|---|---|---|---|---|
-| F-185 | P1 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | F-181 handoff checkpoint 2026-12-15 (.agents/handoffs/F-181.md); plan v4 /home/ronen/.opencode/plan/agent-loop-robustness.md | ? |
 | F-096 | P2 | ? | [heal:gate:3e3fc377] [gate] gate process failed (product/T1) | recurrence of heal-gate-3e3fc377 | ? |
 | F-102 | P2 | ? | [heal:gate:3ceca075] [gate] gate process failed (product/T1) | recurrence of heal-gate-3ceca075 | ? |
 | F-130 | P2 | unified-runtime | [heal] heal dispatch defects found live: (1) integrity diff computed with git diff HEAD so an agent that commits bypasses the F-108 oracle check; (2) prepareT1 does not provision node_modules/mobile deps/prisma generated, forcing the repair agent to improvise | scripts/qa/heal-act.js:560 (git diff HEAD after agent commit -> sha256 of empty); heal worktree had no node_modules until manual symlinks; observed 2026-12-07 heal-ci-3e7e8877 | ? |
