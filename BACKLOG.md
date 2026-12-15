@@ -85,6 +85,7 @@ Sorted by priority (P1 → P4).
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
 | F-179 | P2 | ? | [feedback:ci:8572b506] [ci] CI failed @ 0336558 (product/low) | fb-ci-8572b506 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49155898354 | ? |
 | F-182 | P2 | ? | [feedback:ci:bd678ec1] [ci] CI failed @ 49ed1ef (product/low) | fb-ci-bd678ec1 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49393694408 | ? |
+| F-189 | P2 | console-loop | Dev loop console: Restart service handoff outside agent-board.service cgroup so rebuild restarts the console instead of leaving it down | ? | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
