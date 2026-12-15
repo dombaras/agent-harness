@@ -85,7 +85,6 @@ Sorted by priority (P1 → P4).
 | F-174 | P2 | ? | [heal:gate:6b67e2a7] [gate] gate process failed (product/T1) | heal-gate-6b67e2a7 · product/T1 · repro in ledger | ? |
 | F-179 | P2 | ? | [feedback:ci:8572b506] [ci] CI failed @ 0336558 (product/low) | fb-ci-8572b506 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49155898354 | ? |
 | F-182 | P2 | ? | [feedback:ci:bd678ec1] [ci] CI failed @ 49ed1ef (product/low) | fb-ci-bd678ec1 · product/low · auto-fix · https://github.com/dombaras/agent-harness/actions/runs/49393694408 | ? |
-| F-184 | P3 | ? | --help | ? | ? |
 
 _Rows: `| F-001 | P3 | epic-key | short desc; open questions with \`?\` | pointer | ? |`_
 
@@ -270,6 +269,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | shipped |
 | F-181 | parallel-orchestration | Agent-loop robustness: verifier-driven bounded agent loop (F-398 postmortem). Replace spawn-and-check-exit-code worker flow: deterministic verifier is sole ready oracle (artifact content/placeholder/diff-scope/gate; agent JSON advisory), preflight worktree/branch/clean/lease/sync/harness-freshness + brief validation before take mutations, job brief/acceptance/owned/prior-artifacts/autonomy-policy in prompts, structured finish payload, bounded validator-driven repair loop (<=2 retries), outcome taxonomy incl. needs_input (failed+code metadata, operator answer/retry), environment auto-repair, policy violation revert/quarantine, cmdRun per-job continue + non-zero no-progress exit, runWorker return-contract fix, safe rebase/ff with SHA snapshot and baseSha re-derivation, updateJob brief enrichment, separate attempt traces + state version/corrupt handling, fix event-log rotation, align with autonomous-agent-upgrade (worker-adapter/SQLite, no second store). Full plan: /home/ronen/.opencode/plan/agent-loop-robustness.md; F-398 evidence: LibraryOS .serve/orchestrator/state.json job F-398:design + runner.log. | shipped |
 | F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | shipped |
+| F-184 | ? | --help | invalid accidental --help row; superseded by F-185 |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
