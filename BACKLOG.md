@@ -51,7 +51,6 @@ back to `Open` if it stalls.
 
 | ID | Epic | Task | Handoff |
 |---|---|---|---|
-| F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | .agents/handoffs/F-183.md (worktree: ../.worktrees/agent-harness/f-183; branch: f-183) |
 
 _Rows: `| F-004 | epic-key | short desc | .agents/handoffs/F-004.md (or \`?\`) |`_
 
@@ -269,6 +268,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-176 | ? | Board service: postbuild restarts the live console so a build cannot serve deleted chunk hashes | shipped |
 | F-180 | console-loop | Dev loop header: add a Restart service control that rebuilds and restarts the board console so harness code updates take effect | shipped |
 | F-181 | parallel-orchestration | Agent-loop robustness: verifier-driven bounded agent loop (F-398 postmortem). Replace spawn-and-check-exit-code worker flow: deterministic verifier is sole ready oracle (artifact content/placeholder/diff-scope/gate; agent JSON advisory), preflight worktree/branch/clean/lease/sync/harness-freshness + brief validation before take mutations, job brief/acceptance/owned/prior-artifacts/autonomy-policy in prompts, structured finish payload, bounded validator-driven repair loop (<=2 retries), outcome taxonomy incl. needs_input (failed+code metadata, operator answer/retry), environment auto-repair, policy violation revert/quarantine, cmdRun per-job continue + non-zero no-progress exit, runWorker return-contract fix, safe rebase/ff with SHA snapshot and baseSha re-derivation, updateJob brief enrichment, separate attempt traces + state version/corrupt handling, fix event-log rotation, align with autonomous-agent-upgrade (worker-adapter/SQLite, no second store). Full plan: /home/ronen/.opencode/plan/agent-loop-robustness.md; F-398 evidence: LibraryOS .serve/orchestrator/state.json job F-398:design + runner.log. | shipped |
+| F-183 | ? | Context-guard finalization carve-out lets finalize sessions ignore the checkpoint/new-context cap: scope the carve-out, make OpenCode intervene/hard mechanical, and keep context-resume state safe across worktree prune/recreate. | shipped |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 

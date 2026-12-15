@@ -130,6 +130,33 @@ const firstText = (files: string[]): string => {
  * worktree's is a file (`gitdir: ...`), so the nearest `.git` is enough. The TUI
  * plugin loader has no synchronous git dependency and must stay ESM-only, so no
  * CJS helper can be imported here. */
+/* Main checkout root without git: a linked worktree's `.git` file names the
+ * shared gitdir; two levels up is the main repo root. Used to read/clear the
+ * durable `.serve/context-resume/` copy after a worktree prune/recreate. */
+const mainCheckoutRoot = (directory: string): string => {
+  const base = path.resolve(directory)
+  try {
+    const dotGit = path.join(base, ".git")
+    const st = fs.statSync(dotGit)
+    if (st.isDirectory()) return base
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotGit, "utf8"))
+    if (!m) return base
+    const gitdir = path.resolve(base, m[1].trim())
+    if (path.basename(path.dirname(gitdir)) === "worktrees") {
+      return path.resolve(gitdir, "..", "..", "..")
+    }
+    return base
+  } catch {
+    return base
+  }
+}
+
+const durableMarkerPath = (directory: string, feature: string | null): string | null => {
+  if (!feature) return null
+  const key = String(feature).replace(/[^A-Za-z0-9._-]/g, "_")
+  return path.join(mainCheckoutRoot(directory), ".serve", "context-resume", `${key}.json`)
+}
+
 const checkoutKind = (directory: string): "main" | "linked" | null => {
   let dir = path.resolve(directory)
   while (dir !== path.dirname(dir) && !fs.existsSync(dir)) dir = path.dirname(dir)
@@ -244,11 +271,17 @@ export default Plugin.define({
       })
     }
 
-    const consumeMarker = (directory: string) => {
+    const consumeMarker = (directory: string, feature: string | null = null) => {
       try {
         fs.unlinkSync(path.join(directory, RESUME_MARKER_REL))
       } catch {
         /* absent marker is fine: the runner may have consumed it */
+      }
+      try {
+        const durable = durableMarkerPath(directory, feature)
+        if (durable) fs.unlinkSync(durable)
+      } catch {
+        /* absent durable marker is fine */
       }
     }
 
@@ -342,6 +375,15 @@ export default Plugin.define({
         const branchFeature = plan.featureFromBranch(branch)
         let marker = plan.parseMarker(readText(path.join(directory, RESUME_MARKER_REL)))
         if (marker && marker.sessionID !== sessionID) marker = null
+        // Worktree prune/recreate removes `.agents/context-resume.json`; fall
+        // back to the durable copy in the main checkout's `.serve/`.
+        if (!marker && branchFeature) {
+          const durable = durableMarkerPath(directory, branchFeature)
+          if (durable) {
+            marker = plan.parseMarker(readText(durable))
+            if (marker && marker.sessionID !== sessionID) marker = null
+          }
+        }
         // F-082: seed from the exact handoff stem the marker recorded (e.g.
         // batch F-373-390.md), never from a shipped per-feature file.
         const markerHandoff = marker && marker.handoff ? path.basename(String(marker.handoff)) : null
@@ -435,7 +477,7 @@ export default Plugin.define({
           handled: decision.key || null,
           resets: decision.resets ?? entry.resets,
         })
-        consumeMarker(directory)
+        consumeMarker(directory, feature)
 
         if (decision.action === "stop") {
           await persist(directory, {

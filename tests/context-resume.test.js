@@ -950,7 +950,7 @@ test("the TUI consumes a main marker in the SAME checkout behind the lease gate 
   );
   assert.ok(!src.includes("session.move"), "the session is never moved");
   assert.ok(
-    src.indexOf("consumeMarker(directory)") < src.indexOf("await startFresh("),
+    src.indexOf("consumeMarker(directory, feature)") < src.indexOf("await startFresh("),
     "the marker is consumed before the side effects"
   );
   assert.match(src, /\.serve/, "the checkout leases are read");

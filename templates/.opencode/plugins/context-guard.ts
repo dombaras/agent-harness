@@ -497,6 +497,15 @@ export default {
     const file = path.join(root, guard.CONTEXT_RESUME_REL)
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(marker, null, 2) + "\n", "utf8")
+    // Mirror to the main checkout's durable `.serve/context-resume/` so a
+    // worktree prune/recreate cannot erase the pending resume state.
+    try {
+      const durable = guard.durableContextResumePath(root, feature)
+      fs.mkdirSync(path.dirname(durable), { recursive: true })
+      fs.writeFileSync(durable, JSON.stringify(marker, null, 2) + "\n", "utf8")
+    } catch {
+      /* durable mirror is best-effort */
+    }
     logEvent({
       kind: "context-resume",
       sessionID,
@@ -1165,6 +1174,58 @@ export default {
           throw new Error(stateDocBlock)
         }
       }
+      // OpenCode mechanical context gate (F-183). Parity with the agy wrap-up
+      // gate: past the `new-context` band (intervene / 160K or 80 turns) or the
+      // hard safety ceiling, non-wrap-up tools are denied; checkpoint, finalize,
+      // handoff, and read-only recovery remain allowed. The finalization
+      // carve-out is scoped to the single finalize/ship command in flight.
+      if (isPrimary(input?.sessionID)) {
+        let ctxBlock: string | null = null;
+        try {
+          const sid = input.sessionID
+          const state = stateFor(sid)
+          const gate = guard.evaluateOpenCodeContextGate(state, loadThresholds(), { env: process.env })
+          if (gate.active) {
+            const tool = String(input?.tool || "").toLowerCase()
+            const args = output?.args || {}
+            const feature = inferBoardFeature(sid)
+            const check = guard.isOpenCodeWrapUpToolCall(tool, args, {
+              repoRoot: rootOf(sid),
+              homeDir: os.homedir(),
+              tokens: gate.tokens,
+              feature,
+              action: gate.action,
+            })
+            if (!check.allow) {
+              logEvent({
+                kind: "context-cap-deny",
+                sessionID: sid,
+                tool,
+                band: gate.band,
+                tokens: gate.tokens,
+                reason: gate.reason,
+              })
+              ctxBlock = check.reason
+            } else if (check.finalizing) {
+              const cmd = String(args.CommandLine || args.command || args.cmd || "")
+              if (guard.noteFinalizeStart(state, cmd)) {
+                logEvent({
+                  kind: "context-cap-finalize-carveout",
+                  sessionID: sid,
+                  tool,
+                  tokens: gate.tokens,
+                })
+              }
+            }
+          }
+        } catch {
+          ctxBlock = null
+        }
+        if (ctxBlock) {
+          await report(ctxBlock)
+          throw new Error(ctxBlock)
+        }
+      }
       // Bash reroot (ALL sessions, best-effort, never blocks). A leading
       // `cd X && rest` becomes workdir=X, command=rest, so the tree is carried by
       // the tool's cwd parameter instead of a shell `cd` — the WSL `cd`-chaining
@@ -1471,6 +1532,20 @@ export default {
       try {
         if (!isPrimary(input?.sessionID)) return
         reconcileLease(input.sessionID)
+        // The scoped finalization carve-out expires when the finalize/ship tool
+        // call returns; subsequent turns are gated normally.
+        try {
+          const st = stateFor(input.sessionID)
+          const args = output?.args || {}
+          const cmd = String(args.CommandLine || args.command || args.cmd || "")
+          if (st.finalizeInFlight || guard.isFinalizeCommand(cmd)) {
+            if (guard.noteFinalizeEnd(st)) {
+              logEvent({ kind: "context-cap-finalize-done", sessionID: input.sessionID })
+            }
+          }
+        } catch {
+          /* never break the tool call */
+        }
         // Read-hygiene notice: a guessed (failed) read or a large whole-file read
         // arms a one-shot nudge (whole-file re-reads are handled in `before`).
         if (String(input?.tool || "").toLowerCase() === "read") {

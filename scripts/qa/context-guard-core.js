@@ -17,6 +17,7 @@
 
 const path = require("path");
 const os = require("os");
+const fsSync = require("fs");
 const outlineLib = require("./outline-lib.js");
 
 const DEFAULT_TURNS = Object.freeze({
@@ -105,22 +106,30 @@ const REQUEST_BAND = Object.freeze({
  * must not turn every request into a fresh cache write). */
 const BAND_TEXT = Object.freeze({
   warning:
-    "CONTEXT GUARD — checkpoint warning (ADVISORY, not a stop): the orchestrator is approaching its turn/context budget (`checkpoint_warning_turn` and the request-token levels in `.agents/memory/orchestration.md`). Keep working: finish the current phase step and continue the task — do NOT stop mid-phase or ask for permission to continue. Write ONE compact deterministic checkpoint to `.agents/handoffs/<feature-id>.md` at the next natural phase boundary. FINALIZATION CARVE-OUT: if implementation + verification are complete and only the finalization tail remains (docs/CHANGELOG, archive, commit, land, confirm CI), do NOT stop — run `npm run finalize -- --feature <id>` ONCE and let it run to completion; that single call archives, commits, lands the branch directly on main, and confirms green CI (the deploy runs after CI).",
+    "CONTEXT GUARD — checkpoint warning (ADVISORY, not a stop): the orchestrator is approaching its turn/context budget (`checkpoint_warning_turn` and the request-token levels in `.agents/memory/orchestration.md`). Keep working: finish the current phase step and continue the task — do NOT stop mid-phase or ask for permission to continue. Write ONE compact deterministic checkpoint to `.agents/handoffs/<feature-id>.md` at the next natural phase boundary.",
   checkpoint:
-    "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then STOP this transcript at the current phase boundary; a fresh bounded context resumes from the checkpoint. Do not begin the next phase here, and do not write a second checkpoint in this transcript. FINALIZATION CARVE-OUT: if implementation + verification are complete and only the finalization tail remains (docs/CHANGELOG, archive, commit, land, confirm CI), do NOT stop — run `npm run finalize -- --feature <id>` ONCE and let it run to completion; that single call archives, commits, lands the branch directly on main, and confirms green CI (the deploy runs after CI).",
+    "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then STOP this transcript at the current phase boundary; a fresh bounded context resumes from the checkpoint. Do not begin the next phase here, and do not write a second checkpoint in this transcript. If implementation + verification are complete and only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once, then finish; that single finalize command is allowed by the mechanical gate and is not a standing exemption for new work.",
   "new-context":
-    "CONTEXT GUARD — strong new-context preference: do not keep growing this transcript. Checkpoint once now, then continue only in a fresh bounded context that reads the checkpoint plus the current task — never the replayed transcript. If only the finalization tail remains, run `npm run finalize -- --feature <id>` once instead of stopping — it archives, commits, lands directly on main, and confirms CI.",
+    "CONTEXT GUARD — strong new-context preference: do not keep growing this transcript. Checkpoint once now, then continue only in a fresh bounded context that reads the checkpoint plus the current task — never the replayed transcript. Non-wrap-up tools are denied at this band; only a checkpoint/finalize/handoff/read-only recovery call is allowed. If only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once, then stop.",
   hard:
-    "CONTEXT GUARD — hard safety ceiling reached: stop starting new work, checkpoint once, and finish. A running tool call still completes — never kill it mid-operation. FINALIZATION CARVE-OUT: if only the finalization tail remains, run `npm run finalize -- --feature <id>` once and allow it to finish — it archives, commits, lands the branch directly on main, and confirms green CI. A landed change is a completed one; a red or unconfirmed CI is the blocker to record.",
+    "CONTEXT GUARD — hard safety ceiling reached: stop starting new work, checkpoint once, and finish. A running tool call still completes — never kill it mid-operation. Non-wrap-up tools are denied. If only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once and allow that single call to finish; then stop. A landed change is a completed one; a red or unconfirmed CI is the blocker to record.",
 });
+
+/* Scoped finalization carve-out. This is NOT part of the generic band text:
+ * it is injected only while a `finalize`/`ship` command is actually in flight,
+ * and it expires the moment that single tool call returns. That keeps the
+ * carve-out mechanical and bounded instead of a standing instruction a model can
+ * cite on every later turn. */
+const FINALIZE_IN_FLIGHT_TEXT =
+  "CONTEXT GUARD — scoped finalization carve-out: a `finalize`/`ship` command is in flight. Allow that single command to complete; this carve-out expires as soon as it returns and never authorizes edits, tests, subagents, or other new work.";
 
 const AGY_BAND_TEXT = Object.freeze({
   checkpoint:
-    "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then at this phase boundary either STOP so a fresh bounded context resumes from the checkpoint OR ask the user to run `/compact` with focus instructions before continuing (auto-resume skips when sharing `main`, so do NOT cross 200K raw context uncompacted). Do not begin the next phase without compacting or handing off cleanly, and do not write a second checkpoint before then. FINALIZATION CARVE-OUT: if implementation + verification are complete and only the finalization tail remains (docs/CHANGELOG, archive, commit, land, confirm CI), do NOT stop — run `npm run finalize -- --feature <id>` ONCE and let it run to completion; that single call archives, commits, lands the branch directly on main, and confirms green CI (the deploy runs after CI).",
+    "CONTEXT GUARD — soft turn budget reached: checkpoint ONCE now — task id/feature/objective/phase, completed and active dispatches, files changed, contracts, known facts, decisions, risks, next_action — into `.agents/handoffs/<feature-id>.md`, then at this phase boundary either STOP so a fresh bounded context resumes from the checkpoint OR ask the user to run `/compact` with focus instructions before continuing (auto-resume skips when sharing `main`, so do NOT cross 200K raw context uncompacted). Do not begin the next phase without compacting or handing off cleanly, and do not write a second checkpoint before then. If implementation + verification are complete and only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once, then finish; the wrap-up gate allows that single call, not new work.",
   "new-context":
-    "CONTEXT GUARD — strong new-context preference (approaching 200K long-context cost cliff; wrap-up gate active): do not keep growing this transcript. Non-wrap-up tools are now denied until `/compact` or a fresh session. Checkpoint once now to `.agents/handoffs/<feature-id>.md`, then ask the user to run `/compact` (preserving goal, edited files, decisions, and next step) or start a fresh `agy` session reading only the checkpoint — never keep compounding stale tool outputs. If only the finalization tail remains, run `npm run finalize -- --feature <id>` once instead of stopping — it archives, commits, lands directly on main, and confirms CI.",
+    "CONTEXT GUARD — strong new-context preference (approaching 200K long-context cost cliff; wrap-up gate active): do not keep growing this transcript. Non-wrap-up tools are now denied until `/compact` or a fresh session. Checkpoint once now to `.agents/handoffs/<feature-id>.md`, then ask the user to run `/compact` (preserving goal, edited files, decisions, and next step) or start a fresh `agy` session reading only the checkpoint — never keep compounding stale tool outputs. If only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once, then stop.",
   hard:
-    "CONTEXT GUARD — hard safety ceiling reached (200K long-context cliff): stop starting new work immediately. A fallback checkpoint is recorded for the active feature; ask the user to run `/compact` or start a fresh `agy` session reading only the checkpoint. FINALIZATION CARVE-OUT: if only the finalization tail remains, run `npm run finalize -- --feature <id>` once and allow it to finish — it archives, commits, lands the branch directly on main, and confirms green CI.",
+    "CONTEXT GUARD — hard safety ceiling reached (200K long-context cliff): stop starting new work immediately. A fallback checkpoint is recorded for the active feature; ask the user to run `/compact` or start a fresh `agy` session reading only the checkpoint. If only the finalization tail remains, you may run `npm run finalize -- --feature <id>` once and allow that single call to finish, then stop.",
 });
 
 /* Provenance banner prepended to every injected block. The guard is delivered as
@@ -341,6 +350,9 @@ function guardEntries(state, thresholds, opts) {
   if (band) {
     const text = bandText(band, opts);
     if (text) entries.push({ key: `band:${band}`, persistent: true, text });
+  }
+  if (state?.finalizeInFlight) {
+    entries.push({ key: "finalizeInFlight", persistent: true, text: FINALIZE_IN_FLIGHT_TEXT });
   }
   if (state?.fundsPending) {
     const text = state.fundsNotice || FUNDS_TEXT;
@@ -632,6 +644,12 @@ function createSessionState() {
     capWrapUpTurns: 0,
     capFinalizing: false,
     lastCompactedStep: null,
+    // Scoped OpenCode finalization carve-out: true only while a finalize/ship
+    // command is actually executing in this session (set before the tool call,
+    // cleared when that single call returns).
+    finalizeInFlight: false,
+    finalizeCommandHash: null,
+    finalizeStartedAt: null,
   };
 }
 
@@ -718,6 +736,9 @@ function serializeSessionState(state) {
     capWrapUpTurns: Math.max(0, Number(s.capWrapUpTurns) || 0),
     capFinalizing: Boolean(s.capFinalizing),
     lastCompactedStep: Number.isFinite(s.lastCompactedStep) ? s.lastCompactedStep : null,
+    finalizeInFlight: Boolean(s.finalizeInFlight),
+    finalizeCommandHash: s.finalizeCommandHash || null,
+    finalizeStartedAt: Number.isFinite(s.finalizeStartedAt) ? s.finalizeStartedAt : null,
   };
 }
 
@@ -815,6 +836,9 @@ function deserializeSessionState(raw) {
   base.capWrapUpTurns = Math.max(0, numOr(raw.capWrapUpTurns, 0));
   base.capFinalizing = Boolean(raw.capFinalizing);
   base.lastCompactedStep = numOr(raw.lastCompactedStep, null);
+  base.finalizeInFlight = Boolean(raw.finalizeInFlight);
+  base.finalizeCommandHash = typeof raw.finalizeCommandHash === "string" ? raw.finalizeCommandHash : null;
+  base.finalizeStartedAt = numOr(raw.finalizeStartedAt, null);
 
   return base;
 }
@@ -856,6 +880,14 @@ function noteAssistant(state, message, thresholds) {
     const priorTurns = state.turns;
     state.assistantIds.add(id);
     state.turns += 1;
+    // A new model turn means any previous finalize/ship tool call has returned;
+    // the carve-out is scoped to that single call and expires here even if the
+    // tool hook did not fire.
+    if (state.finalizeInFlight) {
+      state.finalizeInFlight = false;
+      state.finalizeCommandHash = null;
+      state.finalizeStartedAt = null;
+    }
     out.newTurn = true;
     out.turns = state.turns;
 
@@ -2564,6 +2596,145 @@ function agyCapTerminateMessage(info) {
   );
 }
 
+/* ------------------------------------ OpenCode mechanical context gate (F-183)
+ *
+ * Parity with the agy wrap-up gate for OpenCode sessions. At the `new-context`
+ * band (request intervene >= 160K or 80 turns) and the `hard` band (100 turns,
+ * or the hard token ceiling) non-wrap-up tools are denied mechanically instead
+ * of only being nudged. Checkpoint/finalize/handoff/read-only recovery remain
+ * allowed so a session can always save state or land an already-verified
+ * change. The finalization carve-out is scoped to the single finalize/ship
+ * command: it never turns off the gate for subsequent turns or tools.
+ */
+function isFinalizeCommand(command) {
+  return isAgyFinalizationCommand(command);
+}
+
+function noteFinalizeStart(state, command) {
+  if (!state || typeof state !== "object") return false;
+  const cmd = String(command || "");
+  if (!isFinalizeCommand(cmd)) return false;
+  state.finalizeInFlight = true;
+  state.finalizeCommandHash = shortHash(cmd);
+  state.finalizeStartedAt = Date.now();
+  return true;
+}
+
+function noteFinalizeEnd(state) {
+  if (!state || typeof state !== "object") return false;
+  const was = Boolean(state.finalizeInFlight);
+  state.finalizeInFlight = false;
+  state.finalizeCommandHash = null;
+  state.finalizeStartedAt = null;
+  return was;
+}
+
+function openCodeContextGateEnabled(env) {
+  const e = env || process.env;
+  if (String(e.AGENT_CONTEXT_CAP || "") === "0") return false;
+  if (String(e.AGENT_OPENCODE_CONTEXT_CAP || "") === "0") return false;
+  return true;
+}
+
+function evaluateOpenCodeContextGate(state, thresholds, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const cfg = (thresholds && thresholds.agyCap) || DEFAULT_AGY_CAP;
+  const hardTokens = Number.isFinite(cfg.agy_hard_terminate_tokens)
+    ? cfg.agy_hard_terminate_tokens
+    : DEFAULT_AGY_CAP.agy_hard_terminate_tokens;
+  const tokens = Number.isFinite(o.tokens)
+    ? o.tokens
+    : state && Number.isFinite(state.requestTokens)
+      ? state.requestTokens
+      : null;
+  const band = pressureBand(state || {}, thresholds || parseThresholds(""));
+  if (!openCodeContextGateEnabled(o.env)) {
+    return { active: false, action: "allow", band, tokens, reason: "disabled" };
+  }
+  if (band === "hard" || (tokens != null && tokens >= hardTokens)) {
+    return { active: true, action: "hard", band, tokens, reason: "hard-safety-ceiling" };
+  }
+  if (band === "new-context") {
+    return { active: true, action: "wrap-up", band, tokens, reason: "new-context-intervene" };
+  }
+  return { active: false, action: "allow", band, tokens, reason: null };
+}
+
+function isOpenCodeWrapUpToolCall(toolName, args, opts) {
+  const tool = String(toolName || "").toLowerCase();
+  const a = args && typeof args === "object" ? args : {};
+  const o = opts && typeof opts === "object" ? opts : {};
+  const ALWAYS_ALLOW = new Set([
+    "todowrite", "todo", "question", "notify_user", "update_steps", "task_boundary",
+    "backlog_list", "session_info", "orient", "where", "read", "grep", "glob",
+  ]);
+  if (ALWAYS_ALLOW.has(tool)) return { allow: true, finalizing: false, reason: null };
+  if (EDIT_TOOLS.has(tool) || tool === "write" || tool === "patch" || tool === "apply_patch") {
+    const rawTarget = a.Path || a.TargetFile || a.filePath || a.file_path || a.path || "";
+    if (isAgyHandoffPath(rawTarget, o)) return { allow: true, finalizing: false, reason: null };
+  } else if (AGY_WRAP_UP_SHELL_TOOLS.has(tool)) {
+    const cmd = String(a.CommandLine || a.command || a.cmd || "");
+    const segments = splitSegments(cmd).filter((s) => s.trim().length > 0);
+    if (segments.length > 0) {
+      let allAllow = true;
+      let finalizing = false;
+      for (const seg of segments) {
+        const res = classifyAgyWrapUpSegment(seg);
+        if (!res.allow) {
+          allAllow = false;
+          break;
+        }
+        if (res.finalizing) finalizing = true;
+      }
+      if (allAllow) return { allow: true, finalizing, reason: null };
+    }
+  }
+  const toolReason =
+    `CONTEXT GUARD — mechanical ${o.action === "hard" ? "hard safety ceiling" : "intervene/wrap-up gate"}: ` +
+    `blocked \`${tool || "tool"}\`. Stop starting new work. Allowed wrap-up actions only: checkpoint ` +
+    `(\`node scripts/checkpoint.js write --feature ${o.feature || "<id>"} ...\`), handoff read/write, ` +
+    `read-only checks (\`git status\`/\`git diff\`, read/grep/glob), or one \`npm run finalize -- --feature ` +
+    `${o.feature || "<id>"}\` if ready to land. Then STOP — the next context resumes from the checkpoint ` +
+    `or auto-resume marker.`;
+  return { allow: false, finalizing: false, reason: toolReason };
+}
+
+/* Durable context-resume location. A linked worktree is disposable and is
+ * pruned once its branch lands, taking `.agents/context-resume.json` with it.
+ * The main checkout's `.serve/context-resume/` survives prune/recreate, so the
+ * guard mirrors markers there and consumers fall back to it. Pure filesystem
+ * parsing (no git subprocess) keeps this usable from sync hooks. */
+function mainCheckoutRoot(root) {
+  const base = path.resolve(String(root || "."));
+  try {
+    const st = fsSync.statSync(path.join(base, ".git"));
+    if (st.isDirectory()) return base;
+    const text = fsSync.readFileSync(path.join(base, ".git"), "utf8");
+    const m = text.match(/^gitdir:\s*(.+)$/m);
+    if (!m) return base;
+    const gitdir = path.resolve(base, m[1].trim());
+    if (process.platform === "win32") {
+      const norm = gitdir.replace(/\\/g, "/");
+      if (/\/\.git\/worktrees\/[^/]+$/.test(norm)) return path.resolve(gitdir, "..", "..", "..");
+    }
+    if (path.basename(path.dirname(gitdir)) === "worktrees" && path.basename(gitdir) && path.basename(path.dirname(path.dirname(gitdir))) === ".git") {
+      return path.resolve(gitdir, "..", "..", "..");
+    }
+    return base;
+  } catch {
+    return base;
+  }
+}
+
+function durableContextResumeDir(root) {
+  return path.join(mainCheckoutRoot(root), ".serve", "context-resume");
+}
+
+function durableContextResumePath(root, feature) {
+  const key = String(feature || "unknown").replace(/[^A-Za-z0-9._-]/g, "_");
+  return path.join(durableContextResumeDir(root), `${key}.json`);
+}
+
 function evaluateAgyContextCap(state, thresholds, opts) {
   const o = opts && typeof opts === "object" ? opts : {};
   const cfg = (thresholds && thresholds.agyCap) || DEFAULT_AGY_CAP;
@@ -2729,6 +2900,7 @@ module.exports = {
   TODO_CLOSE_TEXT,
   BAND_TEXT,
   AGY_BAND_TEXT,
+  FINALIZE_IN_FLIGHT_TEXT,
   GUARD_PROVENANCE,
   NO_STATE_TEXT,
   FAILURE_TEXT,
@@ -2835,4 +3007,13 @@ module.exports = {
   isAgyWrapUpToolCall,
   agyCapTerminateMessage,
   evaluateAgyContextCap,
+  isFinalizeCommand,
+  noteFinalizeStart,
+  noteFinalizeEnd,
+  openCodeContextGateEnabled,
+  evaluateOpenCodeContextGate,
+  isOpenCodeWrapUpToolCall,
+  mainCheckoutRoot,
+  durableContextResumeDir,
+  durableContextResumePath,
 };

@@ -679,6 +679,15 @@ function writeAgyContextResume(ctx, state, tokens) {
       const file = path.join(repoRoot, guard.CONTEXT_RESUME_REL);
       f.mkdirSync(path.dirname(file), { recursive: true });
       f.writeFileSync(file, JSON.stringify(marker, null, 2) + "\n", "utf8");
+      try {
+        if (typeof guard.durableContextResumePath === "function") {
+          const durable = guard.durableContextResumePath(repoRoot, feature);
+          f.mkdirSync(path.dirname(durable), { recursive: true });
+          f.writeFileSync(durable, JSON.stringify(marker, null, 2) + "\n", "utf8");
+        }
+      } catch {
+        /* durable mirror is best-effort */
+      }
       logGuardEvent(ctx, {
         kind: "context-resume",
         sessionID: sid,
@@ -1509,6 +1518,12 @@ function handlePostToolUse(payload, ctx) {
     }
   } else if (toolName === "run_command") {
     const cmd = extractArg(args, CMD_ARG_KEYS).value;
+    // The finalization carve-out is scoped to the single finalize/ship call:
+    // once that command returns, clear it so later tools are gated normally.
+    if (state.capFinalizing && typeof guard.isAgyFinalizationCommand === "function" && guard.isAgyFinalizationCommand(cmd)) {
+      state.capFinalizing = false;
+      logGuardEvent(ctx, { kind: "context-cap-finalize-done", sessionID: sid, tool: toolName });
+    }
     if (!failed && typeof guard.isVerificationGateCommand === "function" && guard.isVerificationGateCommand(cmd)) {
       state.codeModifiedSinceGate = false;
       state.lastGatePassed = true;

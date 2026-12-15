@@ -31,6 +31,13 @@ the runner's resume or finalize prompt.
    a fresh heartbeat "live" for the 4h window — enough to block the next
    resume's single-live-session gate.
 
+5. **State survives worktree prune/recreate.** The guard mirrors the marker to the
+   main checkout's `.serve/context-resume/<feature>.json`; the TUI reads that
+   durable copy when the worktree-local `.agents/context-resume.json` is gone and
+   removes both on consume. Fresh worktrees bootstrap missing deployed harness
+   files (`.opencode`, `.agents`, `scripts`, config) so plugin loading does not
+   fail ENOENT after a prune/recreate.
+
 ## Code pointers
 
 - Decision core and model parsing:

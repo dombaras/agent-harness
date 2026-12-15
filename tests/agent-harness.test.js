@@ -6090,22 +6090,72 @@ test("context-guard injected text is byte-stable per band and never interpolated
   assert.ok(cg.LOOP_TEXT.startsWith("CONTEXT GUARD"));
 });
 
-test("context-guard finalization carve-out lands directly and confirms CI (no watch escape)", () => {
-  // The tail is one call now: run `finalize` once, land on main, confirm CI.
-  // There is no `--no-watch` escape and no merge-train watch to babysit.
-  assert.match(cg.BAND_TEXT.checkpoint, /FINALIZATION CARVE-OUT/, "checkpoint names the carve-out");
+test("context-guard finalization carve-out is scoped to an in-flight finalize/ship call", () => {
+  // F-183: the carve-out is no longer unconditional text in every band. It is
+  // injected only while a finalize/ship command is actually executing, and it
+  // expires when that single call returns.
+  for (const band of ["warning", "checkpoint", "new-context", "hard"]) {
+    assert.doesNotMatch(cg.BAND_TEXT[band], /FINALIZATION CARVE-OUT/, `${band} has no standing carve-out`);
+    assert.doesNotMatch(cg.BAND_TEXT[band], /do NOT stop — run `npm run finalize/, `${band} does not override the stop`);
+  }
   assert.match(cg.BAND_TEXT.checkpoint, /npm run finalize/, "checkpoint names the one-call finalizer");
-  assert.match(cg.BAND_TEXT.checkpoint, /lands the branch directly on main/, "checkpoint says the branch lands on main");
+  assert.match(cg.BAND_TEXT.checkpoint, /not a standing exemption for new work/, "checkpoint scopes the finalize allowance");
   assert.doesNotMatch(cg.BAND_TEXT.checkpoint, /--no-watch|--watch-only|merge train/, "no watch escape remains");
   assert.match(cg.BAND_TEXT.hard, /npm run finalize/, "hard band names the one-call finalizer");
-  assert.match(cg.BAND_TEXT.hard, /lands the branch directly on main/, "hard band says the branch lands on main");
-  // The warning band is ADVISORY and must also carry the carve-out: at turn 50 a
-  // task that is past implementation must be able to finalize, not stop and
-  // strand the QA/finalize tail (LibraryOS F-259 stop #2).
-  assert.match(cg.BAND_TEXT.warning, /ADVISORY, not a stop/, "warning says it is not a stop");
+  assert.match(cg.BAND_TEXT.warning, /ADVISORY, not a stop/, "warning stays advisory");
   assert.match(cg.BAND_TEXT.warning, /do NOT stop mid-phase/, "warning forbids stopping mid-phase");
-  assert.match(cg.BAND_TEXT.warning, /FINALIZATION CARVE-OUT/, "warning carries the carve-out too");
-  assert.match(cg.BAND_TEXT.warning, /npm run finalize/, "warning names the one-call finalizer");
+  assert.match(cg.FINALIZE_IN_FLIGHT_TEXT, /scoped finalization carve-out/);
+  assert.match(cg.FINALIZE_IN_FLIGHT_TEXT, /expires as soon as it returns/);
+
+  const thresholds = cg.parseThresholds("");
+  const state = cg.createSessionState();
+  state.turns = 60;
+  assert.doesNotMatch(cg.composeGuardText(state, thresholds), /scoped finalization carve-out/);
+  state.finalizeInFlight = true;
+  assert.match(cg.composeGuardText(state, thresholds), /scoped finalization carve-out/);
+  // A new assistant turn expires the in-flight carve-out even if a tool hook
+  // missed the return.
+  cg.noteAssistant(state, { id: "m-next", role: "assistant", tokens: null }, thresholds);
+  assert.strictEqual(state.finalizeInFlight, false);
+
+  // Finalize detection + start/end are pure/mechanical.
+  assert.strictEqual(cg.isFinalizeCommand("npm run finalize -- --feature F-183"), true);
+  assert.strictEqual(cg.isFinalizeCommand("npm test"), false);
+  assert.strictEqual(cg.noteFinalizeStart(state, "npm run finalize -- --feature F-183"), true);
+  assert.strictEqual(state.finalizeInFlight, true);
+  assert.strictEqual(cg.noteFinalizeEnd(state), true);
+  assert.strictEqual(state.finalizeInFlight, false);
+});
+
+test("OpenCode context gate is mechanical at new-context/hard and allows only wrap-up actions (F-183)", () => {
+  const thresholds = cg.parseThresholds("");
+  const state = cg.createSessionState();
+  state.requestTokens = 165000;
+  state.requestLevel = "intervene";
+  state.band = "new-context";
+  const gate = cg.evaluateOpenCodeContextGate(state, thresholds, { env: {} });
+  assert.strictEqual(gate.active, true);
+  assert.strictEqual(gate.action, "wrap-up");
+  const opts = { repoRoot: "/tmp/repo", feature: "F-183", action: "wrap-up" };
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("edit", { filePath: "src/app.js" }, opts).allow, false);
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("shell", { command: "npm test" }, opts).allow, false);
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("subagent", {}, opts).allow, false);
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("read", { filePath: "src/app.js" }, opts).allow, true);
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("edit", { filePath: ".agents/handoffs/F-183.md" }, opts).allow, true);
+  const fin = cg.isOpenCodeWrapUpToolCall("shell", { command: "npm run finalize -- --feature F-183" }, opts);
+  assert.strictEqual(fin.allow, true);
+  assert.strictEqual(fin.finalizing, true);
+  assert.strictEqual(cg.isOpenCodeWrapUpToolCall("shell", { command: "node scripts/checkpoint.js write --feature F-183" }, opts).allow, true);
+
+  state.requestTokens = 195000;
+  state.band = "hard";
+  assert.strictEqual(cg.evaluateOpenCodeContextGate(state, thresholds, { env: {} }).action, "hard");
+  assert.strictEqual(cg.evaluateOpenCodeContextGate(state, thresholds, { env: { AGENT_CONTEXT_CAP: "0" } }).active, false);
+  assert.strictEqual(
+    cg.durableContextResumePath("/tmp/repo/.worktrees/x", "F-183"),
+    path.join("/tmp/repo/.worktrees/x", ".serve/context-resume", "F-183.json"),
+    "a non-worktree path uses itself as the durable root"
+  );
 });
 
 test("context-guard injected block is labelled as a synthetic harness nudge, not a user message", () => {
@@ -11916,13 +11966,15 @@ test("context-guard plugin writes the context-resume marker only from a feature 
   assert.match(src, /CONTEXT_RESUME_REL/, "the runner and the guard share one marker path");
 });
 
-test("context-guard carries the finalization carve-out (run finalize, do not stop)", () => {
+test("context-guard scopes the finalization carve-out to the in-flight call (F-183)", () => {
   const core = read(path.join(h.TEMPLATES_DIR, "scripts", "qa", "context-guard-core.js"));
-  assert.match(core, /FINALIZATION CARVE-OUT/);
+  assert.match(core, /SCOPED finalization|scoped finalization carve-out/i);
+  assert.match(core, /FINALIZE_IN_FLIGHT_TEXT/);
   assert.match(core, /npm run finalize -- --feature/);
   const guard = require(path.join(h.TEMPLATES_DIR, "scripts", "qa", "context-guard-core.js"));
   assert.match(guard.BAND_TEXT.checkpoint, /npm run finalize/);
   assert.match(guard.BAND_TEXT.hard, /npm run finalize/);
+  assert.doesNotMatch(guard.BAND_TEXT.checkpoint, /FINALIZATION CARVE-OUT/);
 });
 
 test("context-guard arms a one-shot persona hint on the first mapped edit (F-025 S6)", () => {

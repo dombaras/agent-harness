@@ -1432,6 +1432,63 @@ function cmdWorktreePlan(state, argv) {
  * upstream (`origin/main`), not a stale local HEAD. `--no-track` keeps the
  * feature branch from silently tracking main (a bare `git push` in the worktree
  * can't target main). */
+/* Copy deployed harness files into a fresh worktree when they exist only in the
+ * main checkout (root deployment dirs are gitignored in the harness source
+ * repo). Without this, a linked worktree has no `.opencode` plugins or `scripts`,
+ * so OpenCode's worktree plugin reload fails ENOENT and context-resume state is
+ * orphaned. Existing files are never overwritten; session state is not copied. */
+function bootstrapHarnessDeployment(mainRoot, dir) {
+  const skippedRel = new Set([
+    "context-resume.json",
+    "guard-events.jsonl",
+    "guard-heartbeat.json",
+    "node_modules",
+    ".git",
+  ]);
+  const copyMissing = (rel) => {
+    const src = path.join(mainRoot, rel);
+    const dst = path.join(dir, rel);
+    if (!fs.existsSync(src)) return;
+    const walk = (from, to) => {
+      let st;
+      try {
+        st = fs.lstatSync(from);
+      } catch {
+        return;
+      }
+      if (st.isSymbolicLink()) return;
+      if (st.isDirectory()) {
+        if (skippedRel.has(path.basename(from))) return;
+        try {
+          fs.mkdirSync(to, { recursive: true });
+        } catch {
+          return;
+        }
+        let names = [];
+        try {
+          names = fs.readdirSync(from);
+        } catch {
+          return;
+        }
+        for (const name of names) walk(path.join(from, name), path.join(to, name));
+        return;
+      }
+      if (!st.isFile() || skippedRel.has(path.basename(from))) return;
+      if (fs.existsSync(to)) return;
+      try {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(from, to);
+      } catch {
+        /* best-effort bootstrap */
+      }
+    };
+    walk(src, dst);
+  };
+  for (const rel of [".opencode", ".agents", "scripts", "opencode.json", "AGENTS.md", ".harness.json"]) {
+    copyMissing(rel);
+  }
+}
+
 function cmdWorktreeApply(root, plan) {
   const base = currentUpstream(root) || "HEAD";
   const res = spawnSync("git", ["-C", root, "worktree", "add", "--no-track", "-b", plan.branch, plan.dirAbs, base], {
@@ -1444,6 +1501,7 @@ function cmdWorktreeApply(root, plan) {
 
   // Bootstrap the fresh checkout (node_modules / generated client / .env / hooks).
   runWorktreeSetup(root, plan.dirAbs);
+  bootstrapHarnessDeployment(root, plan.dirAbs);
 
   // Root this session's tool calls in the worktree even though opencode's
   // `context.worktree` stays pinned to the main tree it launched in. A bash
