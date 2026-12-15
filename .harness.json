@@ -1,11 +1,11 @@
 {
-  "version": "0.9.30",
+  "version": "0.9.31",
   "projectName": "agent-harness",
   "projectDomain": "",
   "initializedAt": "2026-11-20T15:28:27.274Z",
-  "updatedAt": "2026-12-15T18:46:40.146Z",
+  "updatedAt": "2026-12-15T19:35:14.888Z",
   "files": {
-    "package.json": "3186e9d1e3f92d805b76ede7b658570d30cfa103d60755b8a9f71112546494a3",
+    "package.json": "d9accbdfeae865f7160db64dc814114c58470ca6d77e3febaf44f06f211c979f",
     ".gitattributes": "12c4d531af67b819a562126556e8fc3565594a3593f2db9e1640baa9a87a48f7",
     ".ignore": "fbe125871ea72e7ca387e954eefca50eec09a8ec1e9cd98b00e7cb488d486d2f",
     ".agents/AGENTS.md": "0cfc077f3cd8da8178d379343b59f08ffceb0ef01f8fe88ed867445e1e8cb034",
@@ -118,7 +118,7 @@
     "scripts/qa/check-dispatch-config.js": "829b69772376814018c9ae9ebd9eef5bc6fd6237d736ea0f6a6cee0766c3fffe",
     "scripts/qa/check-docs.js": "1e4e2ce7346ec4dbf932dc3065d2a350cfbb4942f0c109d05a93714a230a2696",
     "scripts/qa/check-feedback.js": "4a88c553b39ff6ea1098e7934181f942d4fadfe35fdc53377b8f6d3e0d767d9d",
-    "scripts/qa/check-heal-sources.js": "77eb62856417b9694b68b5afe9083fa0996fa50a28e5e99f2d19ca520b896dce",
+    "scripts/qa/check-heal-sources.js": "35139b5bf4fb40e17208be549dc9c78ed07ef1c91ccd549b6f17ab534a99953b",
     "scripts/qa/check-integrate.js": "c0b5aebdce8333bbf2c3d71af871f2cefffc4347a6afd6d455dfb3f015c7b720",
     "scripts/qa/check-linger.js": "079e56eb349f947dfeb71ab0b0755874a4a76c52c113ec32bbcdbe8f19506827",
     "scripts/qa/check-opencode-compat.js": "6ece7c36f35d8786f26f738fad2daa37ee54cc949ca6f9b160148838e92728fd",
