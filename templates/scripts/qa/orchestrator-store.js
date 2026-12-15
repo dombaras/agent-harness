@@ -35,7 +35,7 @@ const JobRecordSchema = z
     phase: z.string().optional(),
     state: z.string().optional(),
     step: z.number().optional(),
-    attempts: z.number().optional(),
+    attempts: z.union([z.number(), z.array(z.any())]).optional(),
     risk: z.string().nullable().optional(),
     tier: z.string().nullable().optional(),
     kind: z.string().nullable().optional(),

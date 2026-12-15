@@ -11287,6 +11287,23 @@ test("test:qa-plan treats harness-shipped top-level scripts as tooling, not unco
     path.join(h.TEMPLATES_DIR, "scripts", "qa", "check-qa-plan.js"),
     path.join(target, "scripts", "qa", "check-qa-plan.js")
   );
+  fs.copyFileSync(
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "artifact-verify-lib.js"),
+    path.join(target, "scripts", "qa", "artifact-verify-lib.js")
+  );
+  fs.copyFileSync(
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "feature-scaffold.js"),
+    path.join(target, "scripts", "qa", "feature-scaffold.js")
+  );
+  fs.copyFileSync(
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "diagnosis-lib.js"),
+    path.join(target, "scripts", "qa", "diagnosis-lib.js")
+  );
+  fs.mkdirSync(path.join(target, "scripts", "qa", "vendor"), { recursive: true });
+  fs.copyFileSync(
+    path.join(h.TEMPLATES_DIR, "scripts", "qa", "vendor", "picomatch.cjs"),
+    path.join(target, "scripts", "qa", "vendor", "picomatch.cjs")
+  );
   execFileSync("git", ["init", "-q", "-b", "main"], { cwd: target });
   execFileSync("git", ["config", "user.email", "t@t.t"], { cwd: target });
   execFileSync("git", ["config", "user.name", "t"], { cwd: target });
