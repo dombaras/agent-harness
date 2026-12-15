@@ -273,7 +273,7 @@ _Rows: `| F-002 | epic-key | short desc | why + reopen condition (required) |`_
 | F-185 | parallel-orchestration | F-181 v4-plan gap closure: wire runWorker through worker-adapter streaming (real opencode --standalone --format json --auto argv), write/pass WORKER_RESULT_SCHEMA production path, add JobBriefSchema/PreflightSchema + tighten StateSchema, consume shared artifact-verify-lib in check-qa-plan, and add vendor existence/parity/build-determinism checks to test:sources. | shipped |
 | F-186 | ? | [feedback:ci:dcaf577b] [ci] CI failed @ 1385a00 (product/low) | shipped |
 | F-187 | ? | --help | accidental probe row from add --help; no work; superseded by F-188 |
-| F-188 | parallel-orchestration | Close remaining F-181 plan-v4 gaps from code audit @ 51d9fce (shared verifier, stall mtime, daemon abort/quota, pre-land conflict repair, preflight/lease, context pack, unattended env, routing, view, traces, print-timeout, brief, snapshot, untracked test audit, T2 scope) | deferred (checkpoint) |
+| F-188 | parallel-orchestration | Close remaining F-181 plan-v4 gaps from code audit @ 51d9fce (shared verifier, stall mtime, daemon abort/quota, pre-land conflict repair, preflight/lease, context pack, unattended env, routing, view, traces, print-timeout, brief, snapshot, untracked test audit, T2 scope) | shipped — landed on main as 866164c; CI green |
 
 _Rows: `| F-003 | epic-key | short desc | shipped/done + date/commit |`_
 
